@@ -36,8 +36,19 @@ export function homeFor(s: Session): string {
   if (s.passengerOrder) return '/pages/passenger/index'
   return preferredRole() === 'driver' ? '/pages/driver/index' : '/pages/passenger/index'
 }
+// Resolves once the home page opens; rejects if WeChat refuses the navigation.
 export function goHome(s: Session) {
-  wx.reLaunch({ url: homeFor(s) })
+  const url = homeFor(s)
+  return new Promise<void>((resolve, reject) =>
+    wx.reLaunch({
+      url,
+      success: () => resolve(),
+      fail: (e) => {
+        console.error('reLaunch failed', url, e.errMsg)
+        reject(Error('页面打开失败，请重试'))
+      },
+    }),
+  )
 }
 export function switchRole(role: Role) {
   setRole(role)

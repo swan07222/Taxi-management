@@ -36,7 +36,7 @@ Page({
     this.setData({ view: 'loading' })
     try {
       const s = await signIn()
-      if (s.verified) goHome(s)
+      if (s.verified) await goHome(s)
       else this.setData({ view: 'bind' })
     } catch (e) {
       this.setData({ view: 'error', error: message(e) })
@@ -99,10 +99,12 @@ Page({
     this.setData({ busy: true })
     try {
       await request('bindPhone', { phone, code })
-      goHome(await signIn())
     } catch (e) {
       toast(message(e))
-      this.setData({ busy: false })
+      return this.setData({ busy: false })
     }
+    // Bound: from here on a failure only needs 重试 of sign-in and navigation, never the SMS code.
+    this.setData({ busy: false })
+    await this.start()
   },
 })

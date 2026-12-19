@@ -10,7 +10,12 @@ global.wx = {
 function role(role) {
   demo.save({ ...demo.load(), role })
 }
-test.beforeEach(() => demo.reset())
+// A fresh demo starts off duty; these rules are about a driver who tapped 开始接单.
+test.beforeEach(() => {
+  demo.reset()
+  const s = demo.load()
+  demo.save({ ...s, driver: { ...s.driver, online: true } })
+})
 test('radius is inclusive and checked before rounding', () => {
   const d = demo.load().driver
   d.place = { latitude: 0, longitude: 0, name: 'origin' }

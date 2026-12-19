@@ -127,3 +127,24 @@ test('phone check accepts 11-digit mobiles and the shared test number only', () 
   for (const ok of ['13800138000', '1234567890']) assert.equal(validPhone(ok), true, ok)
   for (const bad of ['', '123456789', '23800138000', '138001380001', '+8613800138000']) assert.equal(validPhone(bad), false, bad)
 })
+test('repaints send only changed fields', () => {
+  const { changes } = require('../.test-build/services/task')
+  const shown = { note: '3 秒前更新', offers: [{ id: 'a' }], phase: 'listening' }
+  assert.deepEqual(changes(shown, { note: '4 秒前更新', offers: [{ id: 'a' }], phase: 'listening' }), { note: '4 秒前更新' })
+  assert.deepEqual(changes(shown, { ...shown }), {})
+})
+test('a fresh demo login lands on the passenger page, not on duty', () => {
+  const { load } = require('../.test-build/services/demo')
+  const { homeFor } = require('../.test-build/services/session')
+  const state = load()
+  assert.equal(state.driver.online, false)
+  assert.equal(homeFor({ verified: true, driver: state.driver, driverOrder: '', passengerOrder: '' }), '/pages/passenger/index')
+})
+test('a refused navigation after login becomes a readable error', async () => {
+  const { goHome } = require('../.test-build/services/session')
+  global.wx.reLaunch = ({ fail }) => fail({ errMsg: 'reLaunch:fail timeout' })
+  await assert.rejects(goHome({ verified: true, driver: null }), /页面打开失败/)
+  global.wx.reLaunch = ({ success }) => success()
+  await goHome({ verified: true, driver: null })
+  delete global.wx.reLaunch
+})

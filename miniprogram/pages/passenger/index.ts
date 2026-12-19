@@ -1,4 +1,5 @@
 import { PassengerController } from './controller'
+import { changes } from '../../services/task'
 import { call, emergency } from '../../services/device'
 import { switchRole } from '../../services/session'
 
@@ -8,7 +9,10 @@ Page({
   data: { ready: false, error: '', busy: false, connection: '', phase: 'idle', mapLat: 0, mapLng: 0 },
   onLoad() {
     ride = new PassengerController({
-      render: (data) => this.setData(data),
+      render: (data) => {
+        const diff = changes(this.data, data)
+        if (Object.keys(diff).length) this.setData(diff)
+      },
       leave: (url) => wx.reLaunch({ url }),
     })
     map = wx.createMapContext('map', this)

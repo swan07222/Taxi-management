@@ -1,4 +1,5 @@
 import { DriverController } from './controller'
+import { changes } from '../../services/task'
 import { reasons } from '../../services/dispatch'
 import { driverSteps } from '../../services/guide'
 import { call, emergency, navigate } from '../../services/device'
@@ -29,7 +30,10 @@ Page({
     this.setData({ theme })
     paintChrome(theme)
     duty = new DriverController({
-      render: (data) => this.setData(data),
+      render: (data) => {
+        const diff = changes(this.data, data)
+        if (Object.keys(diff).length) this.setData(diff)
+      },
       leave: (url) => wx.reLaunch({ url }),
     })
   },

@@ -18,7 +18,8 @@ export const places: Place[] = [
   { name: '火车站 · 出站口', latitude: 42.892, longitude: 129.513 },
 ]
 export const radius = 2500
-const key = 'jdl-demo-v2'
+// v3: the demo driver starts off duty, so a fresh login lands on the passenger page.
+const key = 'jdl-demo-v3'
 const passenger = 'demo-rider'
 export interface DemoState {
   verified: boolean
@@ -43,7 +44,7 @@ function initial(): DemoState {
       phone: '138****6789',
       place: { latitude: 42.9015, longitude: 129.495, name: '文化路' },
       enabled: true,
-      online: true,
+      online: false,
       activeId: '',
     },
     orders: [],

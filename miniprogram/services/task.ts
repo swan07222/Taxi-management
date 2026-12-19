@@ -72,3 +72,12 @@ export class Actions {
     }
   }
 }
+
+// Only the fields that differ from what the page already shows, so a once-a-second repaint
+// sends a few bytes (or nothing) instead of the whole screen.
+export function changes(shown: Record<string, unknown>, next: Record<string, unknown>) {
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(next))
+    if (JSON.stringify(shown[k]) !== JSON.stringify(next[k])) out[k] = next[k]
+  return out
+}
