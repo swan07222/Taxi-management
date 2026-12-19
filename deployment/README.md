@@ -20,6 +20,7 @@ Build with `npm run build` before deployment. Deploy both folders with their pin
 | orders | APP_ENV | `dev` or `prod`. In prod the development SMS provider is refused. |
 | orders | SMS_PROVIDER | Name of the SMS adapter in cloudfunctions/orders/sms.js. `dev` only logs the code. Add the client's provider as a new entry and keep its keys in environment variables. |
 | orders | SMS_CODE_SECRET | Random secret of at least 16 bytes. Codes are stored only as HMAC hashes. |
+| orders | TEST_PHONE, TEST_CODE | Shared test account that gets no SMS and may be bound by several WeChat accounts. Outside prod it defaults to `1234567890` / `123456`. In prod it is on only when both are set (for example during WeChat review); remove them afterwards. `TEST_PHONE=off` turns it off anywhere. |
 | orders | TENCENT_MAP_KEY | Server-side Tencent reverse geocoding. Confirm authorization and quota first. Without it, select a named pickup manually. |
 | orders | ACCEPT_TEMPLATE_ID | Same approved one-time subscription template ID as the Mini Program. |
 | orders | ACCEPT_TEMPLATE_FIELDS | JSON mapping approved template field IDs to the values name, plate, pickup, status or phone. For example, use `{"thing1":"plate"}` only if that field actually represents the vehicle plate. |

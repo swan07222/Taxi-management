@@ -197,6 +197,38 @@ test('SMS codes expire, lock after five wrong tries and cannot be resent within 
   await assert.rejects(call('p', 'bindPhone', { phone: passengerPhone, code: inbox[passengerPhone] }))
   assert.equal(JSON.stringify(tables.smsCodes).includes(inbox[passengerPhone] + '"'), false)
 })
+test('the test number 1234567890 binds with 123456 for several accounts, sends no SMS and is off in production', async () => {
+  const { call, inbox, tables } = fixture()
+  const phone = '1234567890'
+  for (const user of ['r1', 'r2']) {
+    await call(user, 'login')
+    await call(user, 'sendCode', { phone })
+    await call(user, 'sendCode', { phone }) // no resend limit for the test number
+    await assert.rejects(call(user, 'bindPhone', { phone, code: '000000' }), (e) => e.code === 'CODE_INVALID')
+    await call(user, 'bindPhone', { phone, code: '123456' })
+    assert.equal(tables.users[user].phone, phone)
+  }
+  assert.equal(inbox[phone], undefined)
+  assert.equal(Object.keys(tables.smsCodes).length, 0)
+  const saved = { ...process.env }
+  try {
+    process.env.APP_ENV = 'prod'
+    await call('r3', 'login')
+    await assert.rejects(call('r3', 'sendCode', { phone }), (e) => e.code === 'INVALID')
+    Object.assign(process.env, { TEST_PHONE: '13312345678', TEST_CODE: '654321' })
+    await call('r3', 'sendCode', { phone: '13312345678' })
+    await call('r3', 'bindPhone', { phone: '13312345678', code: '654321' })
+    process.env.APP_ENV = ''
+    process.env.TEST_PHONE = 'off'
+    await call('r4', 'login')
+    await assert.rejects(call('r4', 'sendCode', { phone }), (e) => e.code === 'INVALID')
+  } finally {
+    for (const k of ['APP_ENV', 'TEST_PHONE', 'TEST_CODE']) {
+      if (saved[k] === undefined) delete process.env[k]
+      else process.env[k] = saved[k]
+    }
+  }
+})
 test('a phone binds to one WeChat account and drivers exist only after an application', async () => {
   const { call, verify, tables } = fixture()
   await call('a', 'login')

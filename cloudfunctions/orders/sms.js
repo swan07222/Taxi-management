@@ -11,6 +11,19 @@ const MAX_TRIES = 5
 const DAILY_PER_USER = 10
 const DAILY_PER_PHONE = 10
 
+// Shared test account (testing, WeChat review): that number never gets an SMS, skips rate limits
+// and accepts only its fixed code. Outside production it defaults to 1234567890 / 123456; in
+// production it is on only when TEST_PHONE and TEST_CODE are set. TEST_PHONE=off turns it off.
+const TEST_DEFAULT = { phone: '1234567890', code: '123456' }
+function testAccount() {
+  const prod = process.env.APP_ENV === 'prod'
+  const phone = process.env.TEST_PHONE || (prod ? '' : TEST_DEFAULT.phone)
+  const code = process.env.TEST_CODE || (prod ? '' : TEST_DEFAULT.code)
+  return /^\d{10,11}$/.test(phone) && /^\d{6}$/.test(code) ? { phone, code } : null
+}
+const isTestPhone = (phone) => !!phone && testAccount()?.phone === phone
+const validPhone = (phone) => typeof phone === 'string' && (PHONE.test(phone) || isTestPhone(phone))
+
 function dayStart(now) {
   return Math.floor((now + 28800000) / 86400000) * 86400000 - 28800000
 }
@@ -42,8 +55,17 @@ function provider() {
   return send
 }
 
-async function sendCode(db, uid, phone, send = provider()) {
-  check(typeof phone === 'string' && PHONE.test(phone), '请输入正确的手机号', 'INVALID')
+/** @param {(phone: string, code: string) => Promise<void>} [send] */
+async function sendCode(db, uid, phone, send) {
+  check(validPhone(phone), '请输入正确的手机号', 'INVALID')
+  if (isTestPhone(phone)) {
+    await transact(db, async (repo) => {
+      const user = await repo.read('users', uid)
+      check(user && user.status === 'active', '账号不可用，请联系客服')
+    })
+    return { resendAfter: RESEND / 1000 }
+  }
+  const deliver = send || provider()
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
   const hash = digest(phone, code)
   await transact(db, async (repo, now) => {
@@ -73,7 +95,7 @@ async function sendCode(db, uid, phone, send = provider()) {
     })
   })
   try {
-    await send(phone, code)
+    await deliver(phone, code)
   } catch (error) {
     if (error && error.business) throw error
     console.error(JSON.stringify({ level: 'error', event: 'sms.failed', reason: error && error.name }))
@@ -84,8 +106,12 @@ async function sendCode(db, uid, phone, send = provider()) {
 
 // Returns true once the code matches. A wrong code is counted and committed before the error.
 async function consumeCode(db, uid, phone, code) {
-  check(typeof phone === 'string' && PHONE.test(phone), '请输入正确的手机号', 'INVALID')
+  check(validPhone(phone), '请输入正确的手机号', 'INVALID')
   check(typeof code === 'string' && /^\d{6}$/.test(code), '请输入 6 位验证码', 'CODE_INVALID')
+  if (isTestPhone(phone)) {
+    check(code === testAccount()?.code, '验证码不正确', 'CODE_INVALID')
+    return true
+  }
   const outcome = await transact(db, async (repo, now) => {
     const record = await repo.read('smsCodes', uid)
     if (!record || record.phone !== phone || record.expiresAt <= now) return 'expired'
@@ -103,4 +129,4 @@ async function consumeCode(db, uid, phone, code) {
   return true
 }
 
-module.exports = { sendCode, consumeCode, providers, dayStart, TTL, MAX_TRIES }
+module.exports = { sendCode, consumeCode, providers, dayStart, isTestPhone, validPhone, TTL, MAX_TRIES }

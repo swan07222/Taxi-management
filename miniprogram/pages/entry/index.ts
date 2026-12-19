@@ -1,11 +1,11 @@
 // Sign-in: privacy consent, WeChat login, then SMS phone binding. Routes each user to their side.
 import { configured, message, request, simulator, toast } from '../../services/api'
 import { goHome, signIn } from '../../services/session'
+import { validPhone } from '../../services/dispatch'
 
 type PrivacyReply = (answer: { event: 'agree' | 'disagree'; buttonId?: string }) => void
 let consent: PrivacyReply | undefined
 let timer: number | undefined
-const PHONE = /^1\d{10}$/
 
 Page({
   data: {
@@ -69,12 +69,12 @@ Page({
   async send() {
     const { phone, wait, busy } = this.data
     if (wait || busy) return
-    if (!PHONE.test(phone)) return toast('请输入正确的手机号')
+    if (!validPhone(phone)) return toast('请输入正确的手机号')
     this.setData({ busy: true })
     try {
       const { resendAfter } = await request('sendCode', { phone })
       this.countdown(resendAfter)
-      toast('验证码已发送')
+      toast(simulator ? '演示模式验证码：123456' : '验证码已发送')
     } catch (e) {
       toast(message(e))
     } finally {
@@ -93,7 +93,7 @@ Page({
   async bind() {
     const { phone, code, agreed, busy } = this.data
     if (busy) return
-    if (!PHONE.test(phone)) return toast('请输入正确的手机号')
+    if (!validPhone(phone)) return toast('请输入正确的手机号')
     if (!/^\d{6}$/.test(code)) return toast('请输入 6 位验证码')
     if (!agreed) return toast('请先阅读并同意服务协议和隐私政策')
     this.setData({ busy: true })

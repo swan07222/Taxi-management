@@ -4,7 +4,7 @@
 const { repository, transact } = require('./repository')
 const { expire, decode } = require('./service')
 const { check } = require('./errors')
-const { consumeCode, dayStart } = require('./sms')
+const { consumeCode, dayStart, isTestPhone, validPhone } = require('./sms')
 
 const mask = (phone) => (phone ? phone.slice(0, 3) + '****' + phone.slice(-4) : '')
 const PLATE = /^[\u4e00-\u9fa5][A-Z][A-Z0-9·]{5,7}$/
@@ -46,9 +46,12 @@ async function ensureUser(db, uid) {
   })
 }
 async function bindPhone(db, uid, { phone, code }) {
-  check(typeof phone === 'string' && /^1\d{10}$/.test(phone), '请输入正确的手机号', 'INVALID')
-  const taken = (await db.collection('users').where({ phone }).limit(1).get()).data[0]
-  check(!taken || taken._id === uid, '该手机号已绑定其他微信账号', 'INVALID')
+  check(validPhone(phone), '请输入正确的手机号', 'INVALID')
+  // The shared test number may be bound by several WeChat accounts (e.g. each reviewer).
+  if (!isTestPhone(phone)) {
+    const taken = (await db.collection('users').where({ phone }).limit(1).get()).data[0]
+    check(!taken || taken._id === uid, '该手机号已绑定其他微信账号', 'INVALID')
+  }
   await consumeCode(db, uid, phone, code)
   return transact(db, async (repo) => {
     const user = await repo.read('users', uid)

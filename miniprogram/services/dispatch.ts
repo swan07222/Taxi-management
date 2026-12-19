@@ -65,6 +65,12 @@ export interface BusinessError extends Error {
 export function fail(message: string, code: ErrorCode = 'FORBIDDEN'): never {
   throw Object.assign(Error(message), { code, business: true as const })
 }
+// A Chinese mobile number (11 digits from 1), or the shared test number. The server decides
+// whether the test number is enabled; its fixed SMS code is 123456.
+export const TEST_PHONE = '1234567890'
+export function validPhone(phone: string) {
+  return /^1\d{10}$/.test(phone) || phone === TEST_PHONE
+}
 // Geohash cells for the live offer feed. Precision 4 is about 39 km x 20 km, so a 2.5 km
 // circle touches at most four cells and a driver keeps one to four equality watches open.
 const base32 = '0123456789bcdefghjkmnpqrstuvwxyz'

@@ -1,5 +1,5 @@
 import { load, save, places, radius, offers, call, act, today, reset } from './demo'
-import { active, eligible, distance, Role } from './dispatch'
+import { active, eligible, distance, validPhone, Role } from './dispatch'
 import type { Operations, Request } from './contract'
 type Command = { [K in keyof Operations]: { action: K } & Operations[K][0] }[keyof Operations]
 function execute(input: Command): unknown {
@@ -39,10 +39,10 @@ function execute(input: Command): unknown {
       return { address: distance(nearest, input.location) < 400 ? nearest.name : '文化路附近' }
     }
     case 'sendCode':
-      if (!/^1\d{10}$/.test(input.phone)) throw Error('请输入正确的手机号')
-      wx.showModal({ title: '演示验证码', content: '演示模式不发送短信，验证码为 123456', showCancel: false })
+      if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
       return { resendAfter: 60 }
     case 'bindPhone':
+      if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
       if (input.code !== '123456') throw Error('验证码不正确')
       save({ ...s, verified: true })
       return { phone: '139****1234' }

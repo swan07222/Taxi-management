@@ -122,3 +122,8 @@ test('arrival estimate is whole minutes and never zero', () => {
   assert.equal(eta(1000), 4)
   assert.equal(eta(2500), 9)
 })
+test('phone check accepts 11-digit mobiles and the shared test number only', () => {
+  const { validPhone } = require('../.test-build/services/dispatch')
+  for (const ok of ['13800138000', '1234567890']) assert.equal(validPhone(ok), true, ok)
+  for (const bad of ['', '123456789', '23800138000', '138001380001', '+8613800138000']) assert.equal(validPhone(bad), false, bad)
+})

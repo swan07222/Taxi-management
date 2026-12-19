@@ -1,7 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.cellPrecision = exports.reasons = exports.labels = void 0;
+exports.cellPrecision = exports.TEST_PHONE = exports.reasons = exports.labels = void 0;
 exports.fail = fail;
+exports.validPhone = validPhone;
 exports.cell = cell;
 exports.cellsAround = cellsAround;
 exports.distance = distance;
@@ -21,6 +22,12 @@ exports.labels = {
 exports.reasons = ['车辆故障', '无法联系乘客', '乘客要求取消', '道路无法通行'];
 function fail(message, code = 'FORBIDDEN') {
     throw Object.assign(Error(message), { code, business: true });
+}
+// A Chinese mobile number (11 digits from 1), or the shared test number. The server decides
+// whether the test number is enabled; its fixed SMS code is 123456.
+exports.TEST_PHONE = '1234567890';
+function validPhone(phone) {
+    return /^1\d{10}$/.test(phone) || phone === exports.TEST_PHONE;
 }
 // Geohash cells for the live offer feed. Precision 4 is about 39 km x 20 km, so a 2.5 km
 // circle touches at most four cells and a driver keeps one to four equality watches open.
