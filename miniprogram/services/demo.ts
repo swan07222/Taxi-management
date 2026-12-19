@@ -1,0 +1,98 @@
+import {
+  Place,
+  Driver,
+  Order,
+  EventName,
+  Role,
+  change,
+  active,
+  newOrder,
+  eligible,
+  distance,
+} from './dispatch'
+export const places: Place[] = [
+  { name: '人民广场 · 南门', latitude: 42.9, longitude: 129.5 },
+  { name: '市人民医院 · 正门', latitude: 42.904, longitude: 129.491 },
+  { name: '中央市场 · 东门', latitude: 42.898, longitude: 129.508 },
+  { name: '滨河公园 · 北门', latitude: 42.895, longitude: 129.496 },
+  { name: '火车站 · 出站口', latitude: 42.892, longitude: 129.513 },
+]
+export const radius = 2500
+const key = 'jdl-demo-v1'
+const passenger = 'demo-rider'
+export interface DemoState {
+  role: Role
+  driver: Driver
+  orders: Order[]
+  pickup: Place
+  destination: Place | null
+  feedback: string[]
+}
+function initial(): DemoState {
+  return {
+    role: 'passenger',
+    driver: {
+      id: 'demo-driver',
+      name: '王师傅',
+      plate: '吉H·12345',
+      model: '大众捷达',
+      phone: '138****6789',
+      place: { latitude: 42.9015, longitude: 129.495, name: '文化路' },
+      enabled: true,
+      online: true,
+      activeId: '',
+    },
+    orders: [],
+    pickup: places[0],
+    destination: null,
+    feedback: [],
+  }
+}
+export function load(): DemoState {
+  const state: DemoState = wx.getStorageSync(key) || initial()
+  const o = state.orders[0]
+  if (o?.status === 'pending' && Date.now() >= o.expiresAt) {
+    state.orders[0] = change(o, 'expire', '', null, Date.now(), radius)
+    save(state)
+  }
+  return state
+}
+export function save(state: DemoState) {
+  wx.setStorageSync(key, state)
+}
+export function reset() {
+  save(initial())
+}
+export function call() {
+  const state = load()
+  if (state.role !== 'passenger' || state.orders.some(active)) throw Error('已有进行中的叫车')
+  const now = Date.now()
+  const o = newOrder('test-' + now, passenger, state.pickup, state.destination, now, 300)
+  state.orders = [o, ...state.orders.slice(0, 99)]
+  save(state)
+}
+export function act(id: string, event: EventName, reason = '') {
+  const s = load(),
+    o = s.orders[0]
+  if (!o || o.id !== id || !active(o)) throw Error('订单已结束')
+  const driver = s.role === 'driver' ? s.driver : null
+  const next = change(o, event, driver ? driver.id : passenger, driver, Date.now(), radius, reason)
+  s.orders[0] = next
+  if (driver && next.status === 'accepted') s.driver.activeId = id
+  if (!active(next)) s.driver.activeId = ''
+  save(s)
+}
+export function offers(s: DemoState) {
+  return s.orders
+    .filter(
+      (o) => o.status === 'pending' && o.expiresAt > Date.now() && eligible(s.driver, o.pickup, radius),
+    )
+    .sort((a, b) => distance(a.pickup, s.driver.place) - distance(b.pickup, s.driver.place))
+}
+export function today(s: DemoState) {
+  const d = new Date().toDateString()
+  return s.orders.filter((o) => o.completedAt && new Date(o.completedAt).toDateString() === d).length
+}
+export function enabled() {
+  return wx.getAccountInfoSync().miniProgram.envVersion === 'develop'
+}

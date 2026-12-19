@@ -1,0 +1,115 @@
+import { config } from '../config'
+
+export interface Announcement {
+  id: string
+  text: string
+}
+interface Speech {
+  textToSpeech(options: {
+    lang: 'zh_CN'
+    tts: boolean
+    content: string
+    success: (res: { retcode: number; filename: string }) => void
+    fail: () => void
+  }): void
+}
+const chime = '/assets/call.wav'
+const rings = 3
+const gap = 10000
+
+// New-call alerts for drivers: vibrate, then speak or chime, repeated until the driver reacts.
+export class Alerts {
+  private audio?: WechatMiniprogram.InnerAudioContext
+  private ids = new Set<string>()
+  private awake = false
+  private repeat?: number
+  private left = 0
+  private current: Announcement | null = null
+  sound = wx.getStorageSync('driver-sound') !== false
+  // Create the player inside a driver's tap so iOS allows later playback, even with the mute switch on.
+  prepare() {
+    if (this.audio) return
+    wx.setInnerAudioOption({ obeyMuteSwitch: false, mixWithOther: true })
+    this.audio = wx.createInnerAudioContext()
+    this.audio.src = chime
+  }
+  toggle() {
+    this.sound = !this.sound
+    wx.setStorageSync('driver-sound', this.sound)
+    if (this.sound) {
+      this.prepare()
+      this.play(chime)
+    } else this.audio?.stop()
+  }
+  screen(enabled: boolean) {
+    if (enabled === this.awake) return
+    this.awake = enabled
+    wx.setKeepScreenOn({ keepScreenOn: enabled })
+  }
+  // Returns the first call the driver has not been alerted about yet.
+  offers(list: Announcement[]) {
+    const fresh = list.find((o) => !this.ids.has(o.id)) || null
+    this.ids = new Set(list.map((o) => o.id))
+    if (this.current && !this.ids.has(this.current.id)) this.quiet()
+    if (fresh) {
+      this.quiet()
+      this.current = fresh
+      this.left = rings
+      this.ring()
+      this.repeat = setInterval(() => this.ring(), gap)
+    }
+    return fresh
+  }
+  quiet() {
+    clearInterval(this.repeat)
+    this.repeat = undefined
+    this.current = null
+    this.left = 0
+  }
+  stop() {
+    this.quiet()
+    this.screen(false)
+    this.audio?.destroy()
+    this.audio = undefined
+  }
+  private ring() {
+    if (!this.current || this.left <= 0) {
+      this.quiet()
+      return
+    }
+    this.left--
+    wx.vibrateLong({})
+    if (this.sound) this.speak(this.current.text)
+  }
+  private speak(text: string) {
+    if (!config.voice) {
+      this.play(chime)
+      return
+    }
+    try {
+      const plugin = requirePlugin('WechatSI') as Speech
+      plugin.textToSpeech({
+        lang: 'zh_CN',
+        tts: true,
+        content: text,
+        success: (res) => this.play(res.retcode === 0 && res.filename ? res.filename : chime),
+        fail: () => this.play(chime),
+      })
+    } catch {
+      this.play(chime)
+    }
+  }
+  private play(src: string) {
+    this.prepare()
+    const audio = this.audio!
+    audio.stop()
+    audio.src = src
+    audio.play()
+  }
+}
+
+// "附近有人叫车，距离440米，人民广场南门"
+export function announce(meters: number, pickup: string) {
+  const far = meters >= 1000 ? (meters / 1000).toFixed(1) + '公里' : Math.round(meters) + '米'
+  return '附近有人叫车，距离' + far + '，' + pickup.replace(/\s*·\s*/g, '')
+}

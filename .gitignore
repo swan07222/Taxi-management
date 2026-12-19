@@ -1,0 +1,14 @@
+node_modules/
+.test-build/
+quickstart-backup/
+project.private.config.json
+*.log
+.env*
+miniprogram/miniprogram_npm/
+admin/dist/
+release/
+deployment.local.json
+deployment.*.local.json
+cloudfunctions/*/node_modules/
+admin/node_modules/
+miniprogram/node_modules/

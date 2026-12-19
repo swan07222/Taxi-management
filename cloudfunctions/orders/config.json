@@ -1,0 +1,4 @@
+{
+  "permissions": { "openapi": ["phonenumber.getPhoneNumber", "subscribeMessage.send"] },
+  "triggers": [{ "name": "expireOrders", "type": "timer", "config": "0 * * * * * *" }]
+}

@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "scripts": {
+    "components": "node scripts/components.cjs",
+    "build": "tsc && node scripts/package-orders.cjs",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "verify": "npm run components && npm test && npm --prefix admin run build",
+    "package:wechat": "npm run components && npm run build && node scripts/release.cjs"
+  },
+  "devDependencies": {
+    "miniprogram-api-typings": "^5.3.2",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  }
+}

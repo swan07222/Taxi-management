@@ -1,0 +1,69 @@
+import type { Status, Place, Role } from './dispatch'
+export interface Session {
+  uid: string
+  verified: boolean
+  blocked: boolean
+  phone: string
+  driver: null | { name: string; plate: string; online: boolean; count: number }
+  passengerOrder: string
+  driverOrder: string
+  radius: number
+  announcement: string
+  city: string
+}
+export interface Ticket {
+  id: string
+  status: Status
+  createdAt: number
+  expiresAt: number
+}
+export interface Detail extends Ticket {
+  pickup: Place
+  destination: Place | null
+  driver?: { name: string; model: string; plate: string; phone: string; location: Place | null }
+  phone?: string
+  cancelBy?: Role
+  reason?: string
+}
+export interface Offer {
+  id: string
+  pickup: string
+  destination: string
+  meters: number
+  createdAt: number
+}
+export interface History {
+  _id: string
+  pickupAddress: string
+  destinationAddress?: string
+  createdAt: number
+  status: Status
+}
+export interface Operations {
+  login: [{ code?: string }, Session]
+  availability: [{ location: Place }, { available: number }]
+  reverse: [{ location: Place }, { address: string }]
+  nearby: [{ location: Place }, Offer[]]
+  report: [{ location: Place }, unknown]
+  duty: [{ online: boolean; location?: Place }, unknown]
+  create: [{ pickup: Place; destination: Place | null; requestId: string; subscribed: boolean }, Ticket]
+  get: [{ id: string }, Detail]
+  accept: [{ id: string; location: Place }, Ticket]
+  arrive: [{ id: string }, Ticket]
+  complete: [{ id: string }, Ticket]
+  cancel: [{ id: string; reason?: string }, Ticket]
+  history: [{ offset: number }, History[]]
+  feedback: [{ content: string }, unknown]
+}
+export type Request = <K extends keyof Operations>(
+  action: K,
+  input: Operations[K][0],
+) => Promise<Operations[K][1]>
+export interface Simulator {
+  request: Request
+  places: Place[]
+  role: () => Role
+  changeRole: (role: Role) => void
+  reset: () => void
+  driverLocation: () => Place
+}

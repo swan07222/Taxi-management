@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>金达莱出行 · 司机使用说明</title>
+<!-- One A4 page for printing or sending in WeChat. Keep the steps in step with miniprogram/services/guide.ts. -->
+<style>
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; color: #132e29; }
+  .page { width: 186mm; margin: 0 auto; }
+  header { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 3px solid #008c60; padding-bottom: 3mm; }
+  h1 { margin: 0; font-size: 30px; }
+  header span { font-size: 17px; color: #39635b; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; margin-top: 5mm; }
+  .step { text-align: center; }
+  .step img { width: 100%; border: 1px solid #d5e2de; border-radius: 4mm; }
+  .num { display: inline-block; flex: none; text-align: center; width: 9mm; height: 9mm; line-height: 9mm; border-radius: 50%; background: #008c60; color: #fff; font-weight: 700; font-size: 18px; }
+  .step h2 { margin: 2mm 0 1mm; font-size: 20px; }
+  .step p { margin: 0; font-size: 15px; line-height: 1.5; text-align: left; }
+  .finish { margin-top: 5mm; display: flex; gap: 4mm; align-items: center; background: #f2fbf7; border-radius: 4mm; padding: 4mm 5mm; }
+  .finish .num { flex: none; }
+  .finish p { margin: 0; font-size: 17px; line-height: 1.55; }
+  .tips { margin-top: 5mm; border: 2px solid #f0c36d; background: #fff8e6; border-radius: 4mm; padding: 3mm 5mm; }
+  .tips h3 { margin: 0 0 1mm; font-size: 19px; color: #704709; }
+  .tips ul { margin: 0; padding-left: 6mm; font-size: 16px; line-height: 1.65; }
+  footer { margin-top: 4mm; font-size: 13px; color: #6a7774; text-align: center; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>金达莱出行 · 司机使用说明</h1>
+    <span>微信搜索「金达莱出行」小程序</span>
+  </header>
+
+  <div class="steps">
+    <div class="step">
+      <img src="1-start.jpg" alt="未开始接单页面">
+      <div class="num">1</div>
+      <h2>开始接单</h2>
+      <p>用微信登录并验证手机号后，点绿色大按钮「开始接单」。</p>
+    </div>
+    <div class="step">
+      <img src="2-listening.jpg" alt="正在听单页面">
+      <div class="num">2</div>
+      <h2>保持页面打开</h2>
+      <p>看到「正在听单」就是在等单。不要切走、不要锁屏，手机连接充电。</p>
+    </div>
+    <div class="step">
+      <img src="3-new-call.jpg" alt="新叫车提醒页面">
+      <div class="num">3</div>
+      <h2>抢单</h2>
+      <p>有人叫车时手机响铃、震动，屏幕显示距离和地点，点「抢单」。</p>
+    </div>
+    <div class="step">
+      <img src="4-pickup.jpg" alt="前往上车点页面">
+      <div class="num">4</div>
+      <h2>去接乘客</h2>
+      <p>点「导航去上车点」。到了点「已到达」，找不到乘客点「联系乘客」。</p>
+    </div>
+  </div>
+
+  <div class="finish">
+    <div class="num">5</div>
+    <p><b>乘客上车后</b>点「乘客已上车（完成）」，会自动继续听单。<b>收工时</b>点「停止接单」。</p>
+  </div>
+
+  <div class="tips">
+    <h3>注意</h3>
+    <ul>
+      <li>接单时小程序必须开着。切到别的应用或锁屏，就收不到新单。</li>
+      <li>屏幕会一直亮着，比较费电，请一直插着充电。</li>
+      <li>没有声音？看右上角「声音提醒：开」，并把手机音量调大。</li>
+      <li>只能抢 2.5 公里以内的叫车。遇到危险点「紧急求助」。</li>
+    </ul>
+  </div>
+
+  <footer>如有问题请联系运营方 · 小程序内「我的 → 使用说明」可再次查看</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,70 @@
+.container {
+  padding: 32rpx;
+  line-height: 1.8;
+}
+.profile {
+  padding: 36rpx 14rpx 48rpx;
+}
+.avatar {
+  width: 108rpx;
+  height: 108rpx;
+  border-radius: 50%;
+  background: #d7f4e7;
+  margin-right: 28rpx;
+}
+.avatar image {
+  height: 60rpx;
+  width: 60rpx;
+}
+.muted {
+  font-size: 28rpx;
+  color: #677572;
+}
+.box {
+  background: white;
+  border-radius: 26rpx;
+  margin-bottom: 28rpx;
+  padding: 24rpx 32rpx;
+}
+.item {
+  height: 95rpx;
+  width: 100%;
+}
+.item + .item {
+  border-top: 1px solid #f1f4f3;
+}
+.item .icon {
+  margin-right: 20rpx;
+}
+.item .mini {
+  margin-left: auto;
+}
+.clear {
+  text-align: center;
+  color: #b44440;
+  width: 100%;
+  line-height: 95rpx;
+}
+.step {
+  align-items: flex-start;
+  padding: 18rpx 0;
+}
+.num {
+  flex: none;
+  width: 52rpx;
+  height: 52rpx;
+  line-height: 52rpx;
+  border-radius: 50%;
+  background: #008c60;
+  color: white;
+  font-weight: 700;
+  margin: 6rpx 20rpx 0 0;
+}
+.step-title {
+  font-size: 34rpx;
+  font-weight: 700;
+}
+textarea {
+  width: 100%;
+  margin: 14rpx 0 24rpx;
+}

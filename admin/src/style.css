@@ -1,0 +1,236 @@
+body {
+  margin: 0;
+  background: #f3f7f6;
+  color: #122e29;
+  font:
+    15px/1.6 'Microsoft YaHei',
+    sans-serif;
+  --td-brand-color: #008561;
+  --td-brand-color-hover: #087858;
+  --td-brand-color-active: #006b50;
+}
+* {
+  box-sizing: border-box;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+p,
+dt,
+small {
+  color: #5f7770;
+}
+small {
+  display: block;
+  font-size: 11px;
+}
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at top, #daf3ea, transparent 68%);
+}
+.login form {
+  width: min(410px, 95vw);
+  padding: 38px 44px 46px;
+}
+.login img {
+  display: block;
+  margin: auto;
+  width: 96px;
+}
+.login h1,
+.login p {
+  text-align: center;
+}
+.login p {
+  margin: 3px 0 26px;
+}
+.card,
+dialog {
+  background: white;
+  border: 1px solid #dfeae6;
+  border-radius: 18px;
+  padding: 26px;
+  box-shadow: 0 10px 25px #07332506;
+}
+label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+input:not(.t-input__inner),
+select,
+textarea {
+  background: white;
+  border: 1px solid #c8d8d3;
+  padding: 9px 12px;
+  border-radius: 7px;
+  font: inherit;
+  max-width: 100%;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 224px 1fr;
+  min-height: 100vh;
+}
+aside {
+  background: white;
+  border-right: 1px solid #dde9e4;
+  padding: 26px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.identity,
+header,
+.tools,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.identity {
+  font-size: 20px;
+  margin: 0 6px 28px;
+}
+.identity img {
+  width: 48px;
+}
+button {
+  color: #007b5d;
+  cursor: pointer;
+  background: none;
+  font: inherit;
+  border: 0;
+}
+aside button {
+  color: #354e47;
+  text-align: left;
+  padding: 12px 20px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+aside button:last-child {
+  margin-top: auto;
+}
+aside button:hover,
+.selected {
+  background: #e3f6ee;
+  color: #007653;
+  font-weight: 600;
+}
+.work {
+  min-width: 0;
+  padding: 36px 4vw;
+}
+header {
+  justify-content: space-between;
+  margin-bottom: 28px;
+}
+h1 {
+  font-size: 26px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 18px;
+}
+.stats strong {
+  display: block;
+  font-size: 42px;
+  margin-top: 22px;
+}
+.stats article:first-child {
+  background: #006f53;
+  color: white;
+}
+.stats article:first-child p {
+  color: white;
+}
+.records {
+  overflow: auto;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 650px;
+}
+.tools + table {
+  margin-top: 24px;
+}
+td,
+th {
+  text-align: left;
+  padding: 16px 12px;
+  border-bottom: 1px solid #e6eeeb;
+  max-width: 350px;
+  overflow-wrap: anywhere;
+}
+th {
+  background: #f6f9f8;
+  color: #507168;
+  font-weight: 500;
+}
+td.actions {
+  white-space: nowrap;
+}
+.empty {
+  text-align: center;
+  padding: 64px;
+}
+footer {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+dialog {
+  width: min(480px, 95vw);
+  color: inherit;
+}
+dialog::backdrop {
+  background: #0c262560;
+}
+dl {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings {
+  max-width: 580px;
+}
+@media (max-width: 760px) {
+  .layout {
+    display: block;
+  }
+  aside {
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding: 12px;
+    gap: 3px;
+  }
+  .identity {
+    margin: 0;
+    width: 100%;
+  }
+  aside button {
+    padding: 8px;
+    font-size: 14px;
+  }
+  .work {
+    padding: 20px;
+  }
+  .card {
+    padding: 15px;
+  }
+}

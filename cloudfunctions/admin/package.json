@@ -1,0 +1,10 @@
+{
+  "name": "jindalai-admin-api",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "^3.0.1",
+    "bcryptjs": "^3.0.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "jindalai-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "tdesign-vue-next": "1.15.1",
+    "vue": "3.5.18",
+    "write-excel-file": "^2.3.10"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.4",
+    "rollup": "4.59.0",
+    "typescript": "^5.9.0",
+    "vite": "6.4.1",
+    "vue-tsc": "3.0.8"
+  },
+  "overrides": {
+    "@vue/compiler-dom": "3.5.18",
+    "@vue/compiler-sfc": "3.5.18"
+  }
+}
