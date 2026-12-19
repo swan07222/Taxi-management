@@ -18,14 +18,16 @@
   background: linear-gradient(var(--surface) 55%, transparent);
 }
 .chip {
+  display: flex;
+  align-items: center;
   min-height: 64rpx;
-  padding: 0 var(--sp-3);
+  padding: var(--sp-1) var(--sp-3);
   margin-left: var(--sp-2);
   border-radius: 32rpx;
   background: var(--surface);
   border: 2rpx solid var(--line);
   font-size: var(--fs-s);
-  line-height: 60rpx;
+  line-height: 1.2;
 }
 .chip.icon {
   width: 64rpx;
@@ -97,6 +99,7 @@
   border-top: 2rpx solid var(--line);
 }
 .alert {
+  gap: var(--sp-2);
   margin-bottom: var(--sp-3);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-s);
@@ -161,4 +164,42 @@
   height: var(--tap-l);
   border-radius: 50%;
   background: var(--brand-tint);
+}
+.fix {
+  min-height: 72rpx;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-s);
+  background: var(--danger);
+  color: var(--surface);
+  font-size: var(--fs-s);
+  line-height: 72rpx;
+  flex: none;
+}
+.notice .lead {
+  margin: var(--sp-2) 0 var(--sp-4);
+}
+.recent {
+  display: flex;
+  flex-direction: row;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  white-space: nowrap;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 320rpx;
+  min-height: 64rpx;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: 32rpx;
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: var(--fs-s);
+  line-height: 1.2;
+  flex: none;
+}
+.eta {
+  margin-top: var(--sp-1);
+  color: var(--brand);
 }

@@ -88,6 +88,9 @@ function execute(input: Command): unknown {
       s.feedback.unshift(input.content)
       save(s)
       return {}
+    case 'deleteAccount':
+      reset()
+      return { deleted: true }
   }
 }
 // Demo stand-in for the live offer feed: notices when the set of open demo calls changes.

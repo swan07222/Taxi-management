@@ -15,6 +15,7 @@ function fixture() {
     smsPhones: {},
     settings: { default: { radiusMeters: 2500, orderTimeoutSeconds: 300 } },
     drivers: {},
+    feedback: {},
   }
   const messages = []
   const verifications = []
@@ -84,6 +85,10 @@ function fixture() {
             },
             get: async () => ({ data }),
             count: async () => ({ total: data.length }),
+            update: async ({ data: patch }) => {
+              for (const row of data) Object.assign(rows[row._id], patch)
+              return { stats: { updated: data.length } }
+            },
           }
         },
         aggregate() {
@@ -211,4 +216,37 @@ test('a phone binds to one WeChat account and drivers exist only after an applic
   assert.equal((await call('a', 'login')).application.reason, '车牌照片不清晰')
   await call('a', 'apply', { name: '张三', plate: '吉H54321', model: '捷达' })
   assert.equal(tables.drivers[id].status, 'pending')
+})
+test('account deletion erases personal data, waits for active trips and cannot lift a ban', async () => {
+  const { call, tables, verify, becomeDriver } = fixture()
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  await call('d', 'duty', { online: true, location: Place })
+  const { id } = await call('p', 'create', { pickup: Place, requestId: 'delete-001', subscribed: false })
+  await call('p', 'feedback', { content: '很好' })
+  await assert.rejects(call('p', 'deleteAccount'), { code: 'ACTIVE_ORDER' })
+  await call('d', 'accept', { id, location: Place })
+  await assert.rejects(call('d', 'deleteAccount'), { code: 'ACTIVE_ORDER' })
+  await call('d', 'arrive', { id })
+  await call('d', 'complete', { id })
+  await call('p', 'deleteAccount')
+  assert.equal(tables.users.p, undefined)
+  assert.equal(tables.orders[id].passengerPhone, '')
+  assert.equal(tables.orders[id].passengerOpenid, '')
+  assert.ok(Object.values(tables.feedback).every((f) => f.openid === ''))
+  // Signing in again starts a fresh, unverified account; the old phone is free to bind.
+  assert.equal((await call('p', 'login')).verified, false)
+  await call('d', 'duty', { online: false })
+  const driverId = tables.users.d.driverId
+  await call('d', 'deleteAccount')
+  assert.equal(tables.drivers[driverId].status, 'deleted')
+  assert.equal(tables.drivers[driverId].phone, '')
+  assert.equal(tables.drivers[driverId].boundOpenid, '')
+  // A banned passenger keeps the ban after deleting.
+  await verify('b', '13700000000')
+  tables.users.b.status = 'blocked'
+  await call('b', 'deleteAccount')
+  assert.equal(tables.users.b.status, 'blocked')
+  assert.equal(tables.users.b.phone, '')
+  await assert.rejects(call('b', 'sendCode', { phone: '13700000000' }))
 })

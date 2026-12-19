@@ -58,7 +58,7 @@ async function notify(cloud, db, id) {
   await cloud.openapi.subscribeMessage.send({
     touser: order.passengerOpenid,
     templateId,
-    page: 'pages/index/index',
+    page: 'pages/passenger/index',
     data,
   })
 }

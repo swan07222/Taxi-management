@@ -10,12 +10,13 @@ page {
 .field {
   display: flex;
   align-items: center;
-  height: var(--tap);
+  min-height: var(--tap);
+  padding: var(--sp-1) 0;
   border-bottom: 2rpx solid var(--line);
   font-size: var(--fs-l);
 }
 .label {
-  width: 160rpx;
+  width: 4.5em;
   color: var(--ink-2);
   flex: none;
 }

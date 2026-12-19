@@ -41,6 +41,15 @@ Page({
   clear() {
     ride.clearDestination()
   },
+  searchPickup() {
+    void ride.search('pickup')
+  },
+  settings() {
+    ride.openSettings()
+  },
+  pickRecent(e: WechatMiniprogram.TouchEvent) {
+    ride.pickRecent(Number(e.currentTarget.dataset.index))
+  },
   callTaxi() {
     void ride.actions.run(() => ride.call(), ride.failed)
   },

@@ -70,6 +70,8 @@ const labels: Record<string, string> = {
   saveDriver: '更新司机',
   reviewDriver: '审核司机',
   rejected: '未通过',
+  deleted: '已注销',
+  deleteAccount: '注销账号',
   saveSettings: '保存设置',
   orderDetail: '查看订单详情',
   exportOrders: '导出订单',

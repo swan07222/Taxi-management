@@ -1,20 +1,20 @@
-/* Page background behind the dark theme; matches .theme-dark --canvas in app.wxss. */
-page {
-  background: #0b100f;
-}
 .page {
   min-height: 100vh;
+  background: var(--canvas);
   display: flex;
   flex-direction: column;
 }
 .chip {
+  display: flex;
+  align-items: center;
   min-height: 64rpx;
-  padding: 0 var(--sp-3);
+  padding: var(--sp-1) var(--sp-3);
   margin-left: var(--sp-2);
   border-radius: 32rpx;
   border: 2rpx solid var(--line);
+  color: var(--ink);
   font-size: var(--fs-s);
-  line-height: 60rpx;
+  line-height: 1.2;
 }
 .chip.icon {
   width: 64rpx;
@@ -101,4 +101,7 @@ page {
 .hint {
   margin-top: var(--sp-3);
   text-align: center;
+}
+.fixloc {
+  margin-top: var(--sp-5);
 }

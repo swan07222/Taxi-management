@@ -7,6 +7,10 @@ import type { Phase } from './controller'
 export function meters(n: number) {
   return n >= 1000 ? (n / 1000).toFixed(1) + ' 公里' : Math.round(n) + ' 米'
 }
+// Rough city estimate: about 400 m a minute, roads about 1.4x the straight line.
+export function eta(straight: number) {
+  return Math.max(1, Math.round((straight * 1.4) / 400))
+}
 export function clock(then: number) {
   const s = Math.max(0, Math.floor((now() - then) / 1000))
   return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2)
@@ -27,8 +31,11 @@ export function present(input: {
   destination: Place | null
   available: number
   resolving: boolean
+  notified: number
+  locationOff: boolean
+  recent: Place[]
 }) {
-  const { session, phase, order, pickup, destination, available, resolving } = input
+  const { session, phase, order, pickup, destination, available, resolving, notified } = input
   const d = order?.driver
   const start = order?.pickup || pickup
   const markers: Record<string, unknown>[] = []
@@ -61,6 +68,15 @@ export function present(input: {
     driverName: d?.name || '',
     model: d?.model || '',
     away: d?.location && start && phase === 'matched' ? meters(distance(d.location, start)) : '',
+    eta:
+      d?.location && start && phase === 'matched'
+        ? '约 ' + eta(distance(d.location, start)) + ' 分钟到达'
+        : '',
+    notified: notified
+      ? '已通知附近 ' + notified + ' 位司机'
+      : '附近暂无空车，有司机上线会立即收到您的叫车',
+    locationOff: input.locationOff && !pickup && phase === 'idle',
+    recent: phase === 'idle' && !destination ? input.recent.map((p) => p.name) : [],
     step: phase === 'matched' ? 0 : phase === 'arrived' ? 1 : 2,
     reason: order?.reason && order.cancelBy === 'driver' ? order.reason : '',
     markers,

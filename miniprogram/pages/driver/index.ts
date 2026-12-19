@@ -6,9 +6,28 @@ import { switchRole } from '../../services/session'
 
 type Tap = WechatMiniprogram.CustomEvent<{ id?: string; index?: number }>
 let duty: DriverController
+type Theme = 'dark' | 'light'
+// Night driving defaults to dark; bright midday sun can wash a dark screen out, so drivers can switch.
+function paintChrome(theme: Theme) {
+  const dark = theme === 'dark'
+  wx.setNavigationBarColor({ frontColor: dark ? '#ffffff' : '#000000', backgroundColor: dark ? '#0b100f' : '#f3f5f4' })
+  wx.setBackgroundColor({ backgroundColor: dark ? '#0b100f' : '#f3f5f4' })
+}
 Page({
-  data: { ready: false, error: '', busy: false, phase: 'offline', sheet: false, reasons, steps: driverSteps },
+  data: {
+    ready: false,
+    error: '',
+    busy: false,
+    phase: 'offline',
+    sheet: false,
+    reasons,
+    steps: driverSteps,
+    theme: 'dark' as Theme,
+  },
   onLoad() {
+    const theme: Theme = wx.getStorageSync('driver-theme') === 'light' ? 'light' : 'dark'
+    this.setData({ theme })
+    paintChrome(theme)
     duty = new DriverController({
       render: (data) => this.setData(data),
       leave: (url) => wx.reLaunch({ url }),
@@ -72,6 +91,15 @@ Page({
   },
   toggleSound() {
     duty.toggleSound()
+  },
+  toggleTheme() {
+    const theme: Theme = this.data.theme === 'dark' ? 'light' : 'dark'
+    wx.setStorageSync('driver-theme', theme)
+    this.setData({ theme })
+    paintChrome(theme)
+  },
+  settings() {
+    duty.openSettings()
   },
   finishGuide() {
     duty.finishGuide()

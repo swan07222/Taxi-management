@@ -26,6 +26,10 @@ export class DriverController {
   private updatedAt = 0
   private away = false
   private connection = ''
+  private locationOff = false
+  private online$: WechatMiniprogram.OnNetworkStatusChangeCallback = ({ isConnected }) => {
+    if (isConnected) this.poller.soon()
+  }
   private guided = !!wx.getStorageSync('driver-guide-v1')
   private tracker = new DutyTracker()
   private alerts = new Alerts()
@@ -58,6 +62,7 @@ export class DriverController {
         current: this.current,
         updatedAt: this.updatedAt,
         connection: this.connection,
+        locationOff: this.locationOff,
         sound: this.alerts.sound,
         firstRun: !this.guided,
         now: now(),
@@ -83,6 +88,7 @@ export class DriverController {
         if (this.phase === 'listening') toast('离开期间可能错过叫车，已刷新')
       }
       this.poller.start()
+      wx.onNetworkStatusChange?.(this.online$)
       if (this.online) await this.track()
     } catch (e) {
       if (!this.epoch.stale(token)) this.view.render({ ready: false, error: message(e) })
@@ -95,6 +101,8 @@ export class DriverController {
     this.closeFeed()
     this.alerts.quiet()
     this.alerts.screen(false)
+    // The typings give on/off different callback types for the same function.
+    wx.offNetworkStatusChange?.(this.online$ as unknown as WechatMiniprogram.OffNetworkStatusChangeCallback)
   }
   // The page went to the background: warn about missed calls on return.
   leave() {
@@ -112,11 +120,19 @@ export class DriverController {
         this.paint()
       })
       this.current = this.tracker.get() || (await position(true))
+      this.locationOff = false
       this.poller.soon()
     } catch {
-      this.connection = '无法定位，请检查定位授权'
+      this.locationOff = true
       this.paint()
     }
+  }
+  openSettings() {
+    wx.openSetting({
+      success: ({ authSetting }) => {
+        if (authSetting['scope.userLocation']) void this.track()
+      },
+    })
   }
   private closeFeed() {
     this.feed?.stop()
@@ -195,6 +211,8 @@ export class DriverController {
   async accept(id: string) {
     this.alerts.quiet()
     const ticket = await request('accept', { id, location: await position(true) })
+    // Confirmation the driver can feel without looking at the screen.
+    if (ticket.status === 'accepted') wx.vibrateShort?.({ type: 'heavy' })
     this.spotlight = ''
     if (ticket.status === 'expired') toast('订单已超时')
     await this.show()

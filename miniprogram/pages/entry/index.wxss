@@ -14,7 +14,8 @@ page {
   margin: var(--sp-2) 0 var(--sp-6);
 }
 .field {
-  height: var(--tap);
+  min-height: var(--tap);
+  padding: var(--sp-1) 0;
   border-bottom: 2rpx solid var(--line);
   font-size: var(--fs-l);
   gap: var(--sp-3);
@@ -27,8 +28,10 @@ page {
 }
 .send {
   flex: none;
+  display: flex;
+  align-items: center;
   min-height: var(--tap);
-  line-height: var(--tap);
+  line-height: 1.2;
   color: var(--brand);
   font-size: var(--fs-m);
   font-weight: 600;

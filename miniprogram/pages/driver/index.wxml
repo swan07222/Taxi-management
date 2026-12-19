@@ -1,4 +1,4 @@
-<view class="theme-dark page">
+<view class="{{theme==='dark'?'theme-dark':''}} page">
  <view wx:if="{{!ready}}" class="state">
   <image class="logo" src="/assets/logo.png"/>
   <view class="t-xl">金达莱出行 · 司机</view>
@@ -8,6 +8,7 @@
  <block wx:else>
   <nav-bar title="金达莱 · 司机">
    <view slot="right" class="row">
+    <button class="chip" bindtap="toggleTheme" aria-label="切换日间或夜间显示">{{theme==='dark'?'日间':'夜间'}}</button>
     <button wx:if="{{phase==='offline'}}" class="chip" bindtap="ride">乘客端</button>
     <button class="chip icon center" aria-label="我的" bindtap="account"><t-icon name="user" size="40rpx" color="var(--ink)"/></button>
    </view>
@@ -26,9 +27,15 @@
    <scroll-view wx:if="{{offers.length}}" class="list" scroll-y bindtouchstart="silence">
     <offer-card wx:for="{{offers}}" wx:key="id" offer="{{item}}" busy="{{busy}}" bind:grab="grab"/>
    </scroll-view>
+   <view wx:elif="{{locationOff}}" class="empty">
+    <view class="t-xxl">无法定位</view>
+    <view class="muted t-l lead">需要您的位置才能收到附近叫车。请允许微信使用位置信息，并打开手机定位。</view>
+    <button class="btn btn-primary fixloc" bindtap="settings">打开定位设置</button>
+   </view>
    <view wx:else class="empty">
-    <view class="t-xxl">{{phase==='offline'?'未开始接单':connection?'请检查网络':'附近暂无叫车'}}</view>
-    <view class="muted t-l lead">{{phase==='offline'?'点下方按钮开始接单':connection?'恢复后自动重新查找':'有新叫车会立即提醒'}}</view>
+    <view class="t-xxl">{{phase==='offline'?'未开始接单':connection?'网络断了':'附近暂无叫车'}}</view>
+    <view class="muted t-l lead">{{phase==='offline'?'点下方按钮开始接单':connection?'网络恢复后会自动重新查找':'有新叫车会立即提醒'}}</view>
+    <button wx:if="{{connection&&phase!=='offline'}}" class="btn btn-outline fixloc" bindtap="retry">立即重试</button>
    </view>
    <view class="dock">
     <button wx:if="{{phase==='listening'}}" class="btn btn-outline btn-xl" disabled="{{busy}}" bindtap="toggleDuty">停止接单</button>

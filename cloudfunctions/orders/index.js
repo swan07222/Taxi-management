@@ -4,7 +4,7 @@ const cloud = require('wx-server-sdk')
 const { repository, transact } = require('./repository')
 const { handle, decode, expire } = require('./service')
 const { check } = require('./errors')
-const { login, bindPhone, apply } = require('./session')
+const { login, bindPhone, apply, deleteAccount } = require('./session')
 const { sendCode } = require('./sms')
 const { duty, report, nearby } = require('./fleet')
 const { reverse, notify } = require('./integrations')
@@ -51,6 +51,8 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
       return bindPhone(db, uid, input)
     case 'apply':
       return apply(db, uid, input)
+    case 'deleteAccount':
+      return deleteAccount(db, uid)
     case 'duty':
       return duty(db, uid, input)
     case 'report':

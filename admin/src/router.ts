@@ -22,6 +22,9 @@ export const router = createRouter({
     { path: '/:rest(.*)', redirect: '/dashboard' },
   ],
 })
+// Keep the review badge fresh as staff move around; also every minute while the console is open.
+router.afterEach(() => void import('./session').then((s) => s.refreshPending()))
+setInterval(() => void import('./session').then((s) => s.refreshPending()), 60000)
 router.beforeEach((to) => {
   if (!to.meta.public && !loggedIn()) return '/login'
   if (to.path === '/login' && loggedIn()) return '/dashboard'

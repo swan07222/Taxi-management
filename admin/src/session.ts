@@ -1,10 +1,20 @@
 // Shared request state for every view: one busy flag, one error path, one sign-out.
 import { ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { loggedIn, logout } from './api'
+import { api, loggedIn, logout } from './api'
 import { router } from './router'
 
 export const busy = ref(false)
+// Applications waiting for review, shown as a badge on 司机审核 in the sidebar.
+export const pending = ref(0)
+export async function refreshPending() {
+  if (!loggedIn()) return
+  try {
+    pending.value = (await api<{ pending: number }>('dashboard')).pending
+  } catch {
+    // The badge is a hint; a failed refresh must not interrupt the page.
+  }
+}
 export function signOut() {
   logout()
   void router.replace('/login')

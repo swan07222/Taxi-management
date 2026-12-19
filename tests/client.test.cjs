@@ -116,3 +116,9 @@ test('passenger picks up the map point, calls after subscription refusal, watche
     global.setInterval = timer
   }
 })
+const { eta } = require('../.test-build/pages/passenger/view')
+test('arrival estimate is whole minutes and never zero', () => {
+  assert.equal(eta(0), 1)
+  assert.equal(eta(1000), 4)
+  assert.equal(eta(2500), 9)
+})

@@ -24,14 +24,27 @@
  </view>
 
  <view class="sheet">
-  <button wx:if="{{connection}}" class="alert" bindtap="retry">{{connection}}，点击重试</button>
+  <view wx:if="{{connection}}" class="alert row">
+   <t-icon name="error-circle" size="40rpx"/>
+   <view class="grow"><view>网络连接不稳定</view><view class="t-s">{{connection}}</view></view>
+   <button class="fix" bindtap="retry">重试</button>
+  </view>
   <view wx:if="{{blocked}}" class="alert">账号已停用，请联系客服</view>
 
-  <block wx:if="{{phase==='idle'}}">
+  <view wx:if="{{locationOff}}" class="notice">
+   <view class="t-xl">无法获取您的位置</view>
+   <view class="muted lead">请允许微信使用位置信息，并确认手机定位已打开。也可以手动选择上车点。</view>
+   <button class="btn btn-primary" bindtap="settings">打开定位设置</button>
+   <button class="btn-text" bindtap="searchPickup">手动选择上车点</button>
+  </view>
+  <block wx:elif="{{phase==='idle'}}">
    <view wx:if="{{announcement}}" class="t-s muted note">{{announcement}}</view>
    <place-row kind="pickup" label="上车地点" value="{{pickup}}" placeholder="拖动地图或点此搜索" bind:choose="choose"/>
    <view class="divider"/>
    <place-row kind="destination" value="{{destination}}" placeholder="去哪儿（选填）" clearable bind:choose="choose" bind:clear="clear"/>
+   <scroll-view wx:if="{{recent.length}}" class="recent" scroll-x enable-flex>
+    <button wx:for="{{recent}}" wx:key="*this" class="pill" data-index="{{index}}" bindtap="pickRecent"><t-icon name="time" size="28rpx"/><text class="ellipsis">{{item}}</text></button>
+   </scroll-view>
    <view class="nearby row t-s"><view class="dot {{available?'on':''}}"/>{{nearby}}</view>
    <button wx:if="{{!blocked}}" class="btn btn-primary btn-xl" disabled="{{busy||!pickup}}" bindtap="callTaxi">叫车</button>
   </block>
@@ -41,6 +54,7 @@
     <view class="t-xl">{{title}}</view>
     <text class="t-l num muted">{{elapsed}}</text>
    </view>
+   <view class="muted">{{notified}}</view>
    <view class="progress"><view class="bar"/></view>
    <view class="trip">
     <view class="t-l">{{pickup}}</view>
@@ -51,6 +65,7 @@
 
   <block wx:elif="{{phase==='matched'||phase==='arrived'||phase==='done'}}">
    <view class="t-xl">{{title}}</view>
+   <view wx:if="{{eta}}" class="t-l eta num">{{eta}}<text class="muted t-m"> · {{away}}</text></view>
    <step-bar step="{{step}}"/>
    <block wx:if="{{phase!=='done'}}">
     <view class="driver row between">
@@ -60,7 +75,7 @@
      </view>
      <button class="round center" aria-label="联系司机" bindtap="callDriver"><t-icon name="call" size="48rpx" color="var(--brand)"/></button>
     </view>
-    <view class="muted t-s">上车地点 {{pickup}}<text wx:if="{{away}}"> · 司机距您 {{away}}</text></view>
+    <view class="muted t-s">上车地点 {{pickup}}</view>
     <button class="btn-text btn-danger" disabled="{{busy}}" bindtap="cancel">取消叫车</button>
    </block>
    <button wx:else class="btn btn-primary" bindtap="home">完成</button>

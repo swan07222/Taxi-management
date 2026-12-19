@@ -49,6 +49,7 @@ Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local
 ## 5. Connected acceptance
 
 - Use separate WeChat test identities. Check privacy consent, refusal, SMS binding (resend wait, wrong code, expiry, one phone per WeChat account), subsequent login, the driver application with approval and rejection, and passenger-only restrictions.
+- Account deletion (我的 → 注销账号): refused during an active trip; afterwards the phone is free to bind again, the order rows keep no phone, and a banned account stays banned. Turn location permission off and check the 打开定位设置 screens on both sides; turn the network off and on and check that the app recovers by itself.
 - Test a manual pickup away from the device and a destination-free call. Test inside and outside 2,500 metres. Verify that offline, stale, disabled and busy drivers are excluded.
 - Race two drivers for one pending order. Race two calls for one driver. Check the database reservations, cancellation at acceptance, server expiry at five minutes and recovery after a dropped connection.
 - Verify watch and fallback polling, contact visibility, subscription denial and delivery, cancellation reasons, physical-device audio and vibration, navigation handoff and boarding. Never place a test emergency call.

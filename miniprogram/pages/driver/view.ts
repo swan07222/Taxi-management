@@ -21,6 +21,7 @@ export function present(input: {
   current: Place | null
   updatedAt: number
   connection: string
+  locationOff: boolean
   sound: boolean
   firstRun: boolean
   now: number
@@ -42,7 +43,9 @@ export function present(input: {
   const status =
     phase === 'offline'
       ? { tone: 'idle', text: '未开始接单' }
-      : connection
+      : input.locationOff
+        ? { tone: 'warn', text: '无法定位，收不到叫车' }
+        : connection
         ? { tone: 'warn', text: '网络断了，正在重连' }
         : { tone: 'live', text: '正在听单' }
   return {
@@ -60,6 +63,7 @@ export function present(input: {
               ? '刚刚更新'
               : seconds + ' 秒前更新',
     connection,
+    locationOff: input.locationOff && phase === 'listening',
     offers: cards,
     focus: cards.find((c) => c.id === spotlight) || null,
     sound: input.sound,

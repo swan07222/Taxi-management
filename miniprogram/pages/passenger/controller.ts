@@ -39,6 +39,10 @@ export class PassengerController {
   destination: Place | null = null
   available = 0
   resolving = false
+  // Drivers who were near the pickup when the call went out, shown while waiting.
+  notified = 0
+  locationOff = false
+  recent: Place[] = []
   readonly actions: Actions
   private epoch = new Epoch()
   private poller = new Poller(
@@ -49,8 +53,15 @@ export class PassengerController {
   private watchedId = ''
   private selection = 0
   private requestKey = ''
+  // Retry at once when the phone gets its connection back.
+  private online: WechatMiniprogram.OnNetworkStatusChangeCallback = ({ isConnected }) => {
+    if (isConnected) this.poller.soon()
+  }
   constructor(private view: View) {
     this.actions = new Actions((busy) => view.render({ busy }))
+  }
+  private get recentKey() {
+    return 'recent-places-' + (this.session?.uid || '')
   }
   get phase() {
     return phaseOf(this.order)
@@ -69,6 +80,9 @@ export class PassengerController {
         destination: this.destination,
         available: this.available,
         resolving: this.resolving,
+        notified: this.notified,
+        locationOff: this.locationOff,
+        recent: this.recent,
       }),
     )
   }
@@ -83,6 +97,7 @@ export class PassengerController {
       if (this.epoch.stale(token)) return
       if (!s.verified) return this.view.leave('/pages/entry/index')
       this.session = s
+      this.recent = wx.getStorageSync(this.recentKey) || []
       const id = s.passengerOrder || (simulator ? '' : wx.getStorageSync(this.lastKey))
       if (id && !s.blocked) {
         const order = await request('get', { id })
@@ -95,6 +110,7 @@ export class PassengerController {
       this.view.render({ ready: true, error: '' })
       this.paint()
       this.poller.start()
+      wx.onNetworkStatusChange?.(this.online)
       if (this.phase === 'idle' && !this.pickup) await this.locate()
       else if (this.pickup) this.recenter(this.pickup)
     } catch (e) {
@@ -105,6 +121,8 @@ export class PassengerController {
     this.epoch.next()
     this.poller.stop()
     this.stopWatch()
+    // The typings give on/off different callback types for the same function.
+    wx.offNetworkStatusChange?.(this.online as unknown as WechatMiniprogram.OffNetworkStatusChangeCallback)
   }
   private stopWatch() {
     this.unwatch?.()
@@ -164,11 +182,33 @@ export class PassengerController {
     try {
       const p = await position()
       if (this.epoch.stale(token) || this.phase !== 'idle') return
+      this.locationOff = false
       this.recenter(p)
       await this.moved(p)
     } catch {
-      toast('请开启定位，或拖动地图选择上车点')
+      // Without a pickup the passenger needs a way forward, not a toast.
+      this.locationOff = true
+      this.paint()
     }
+  }
+  openSettings() {
+    wx.openSetting({
+      success: ({ authSetting }) => {
+        if (authSetting['scope.userLocation']) void this.locate()
+      },
+    })
+  }
+  pickRecent(index: number) {
+    const place = this.recent[index]
+    if (!place || this.phase !== 'idle' || place.name === this.pickup?.name) return
+    this.destination = place
+    this.requestKey = ''
+    this.paint()
+  }
+  private remember(place: Place | null) {
+    if (!place) return
+    this.recent = [place, ...this.recent.filter((p) => p.name !== place.name)].slice(0, 4)
+    wx.setStorageSync(this.recentKey, this.recent)
   }
   // The map stopped under the centre pin: that point is the pickup.
   async moved(p: Point) {
@@ -195,6 +235,7 @@ export class PassengerController {
       return
     }
     if (kind === 'pickup') {
+      this.locationOff = false
       this.selection++
       this.resolving = false
       this.pickup = place
@@ -221,6 +262,8 @@ export class PassengerController {
     this.requestKey ||= Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     const ticket = await request('create', { requestId: this.requestKey, pickup, destination, subscribed })
     this.requestKey = ''
+    this.notified = this.available
+    this.remember(destination)
     if (!simulator) wx.setStorageSync(this.lastKey, ticket.id)
     this.order = await request('get', { id: ticket.id })
     this.paint()

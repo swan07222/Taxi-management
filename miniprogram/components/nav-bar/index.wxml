@@ -1,5 +1,5 @@
 <view class="bar row" style="padding-top:{{top}}px;height:{{height}}px;padding-right:{{right}}px">
  <image class="mark" src="/assets/logo.png"/>
- <text class="name grow">{{title}}</text>
+ <text class="name grow ellipsis">{{title}}</text>
  <slot name="right"/>
 </view>

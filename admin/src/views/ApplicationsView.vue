@@ -4,7 +4,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type Row } from '../api'
 import { columns, display } from '../columns'
 import { usePagedList } from '../list'
-import { busy, run } from '../session'
+import { busy, refreshPending, run } from '../session'
 import Pager from './Pager.vue'
 
 // Drivers apply from the mini program after binding a phone; operators only approve or reject.
@@ -20,6 +20,7 @@ function approve(row: Row) {
     await api('reviewDriver', { id: row._id, approve: true })
     void MessagePlugin.success('已通过，司机重新打开小程序即可接单')
     await reload()
+    void refreshPending()
   })
 }
 function openReject(row: Row) {
@@ -35,6 +36,7 @@ function reject() {
     dialog.value?.close()
     void MessagePlugin.success('已驳回，申请人会看到驳回原因')
     await reload()
+    void refreshPending()
   })
 }
 </script>

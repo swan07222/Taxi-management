@@ -2,7 +2,7 @@ import { request, simulator, toast, message } from '../../services/api'
 import { config } from '../../config'
 import { labels } from '../../services/dispatch'
 import { driverSteps } from '../../services/guide'
-import { current, preferredRole, signIn, switchRole } from '../../services/session'
+import { current, forget, preferredRole, signIn, switchRole } from '../../services/session'
 import type { Session } from '../../services/contract'
 
 const sections: Record<string, string> = {
@@ -134,8 +134,33 @@ Page({
       const s = await signIn()
       if (s.driverOrder || s.passengerOrder) return toast('请先完成当前订单')
       if (s.driver?.online) await request('duty', { online: false })
-      wx.setStorageSync('signedOut', true)
+      forget()
       wx.reLaunch({ url: '/pages/entry/index' })
+    } catch (e) {
+      toast(message(e))
+    }
+  },
+  async deleteAccount() {
+    const first = await wx.showModal({
+      title: '注销账号',
+      content:
+        '注销后将删除您的手机号绑定、司机资料和反馈记录，且无法恢复。历史行程只保留不含个人信息的记录。',
+      confirmText: '继续注销',
+      confirmColor: '#c4342b',
+    })
+    if (!first.confirm) return
+    const second = await wx.showModal({
+      title: '确认注销？',
+      content: '此操作不可撤销。',
+      confirmText: '确认注销',
+      confirmColor: '#c4342b',
+    })
+    if (!second.confirm) return
+    try {
+      await request('deleteAccount', {})
+      forget()
+      wx.reLaunch({ url: '/pages/entry/index' })
+      toast('账号已注销')
     } catch (e) {
       toast(message(e))
     }

@@ -148,4 +148,42 @@ async function login(db, uid) {
     city: settings.serviceCity || '',
   }
 }
-module.exports = { login, bindPhone, apply, applicationInput, driverFor, ensureUser, dayStart, mask }
+// Account deletion (注销): required for a Mini Program with registration. Personal data is erased;
+// order rows stay for operations records but lose the phone and the link to the WeChat identity.
+async function deleteAccount(db, uid) {
+  await transact(db, async (repo, now) => {
+    const user = await repo.read('users', uid)
+    check(user, '账号不存在', 'INVALID')
+    if (user.activeOrderId) {
+      const order = await expire(repo, decode(await repo.read('orders', user.activeOrderId)), now)
+      check(!['pending', 'accepted', 'arrived'].includes(order.status), '请先完成或取消当前叫车', 'ACTIVE_ORDER')
+    }
+    const driverId = user.driverId || user.applicationId
+    if (driverId) {
+      const driver = await repo.read('drivers', driverId)
+      check(!driver?.activeOrderId, '请先完成当前订单', 'ACTIVE_ORDER')
+      if (driver)
+        await repo.update('drivers', driverId, {
+          status: 'deleted',
+          name: '已注销',
+          phone: '',
+          boundOpenid: '',
+          online: false,
+          lastSeenAt: 0,
+          deletedAt: now,
+        })
+    }
+    // A banned account keeps a bare record (WeChat ID only) so deleting cannot lift the ban.
+    if (user.status === 'blocked')
+      await repo.update('users', uid, { phone: '', driverId: '', applicationId: '', role: 'passenger', deletedAt: now })
+    else await repo.remove('users', uid)
+    if (await repo.read('smsCodes', uid)) await repo.remove('smsCodes', uid)
+  })
+  await db
+    .collection('orders')
+    .where({ passengerOpenid: uid })
+    .update({ data: { passengerOpenid: '', passengerPhone: '' } })
+  await db.collection('feedback').where({ openid: uid }).update({ data: { openid: '' } })
+  return { deleted: true }
+}
+module.exports = { login, deleteAccount, bindPhone, apply, applicationInput, driverFor, ensureUser, dayStart, mask }

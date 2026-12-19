@@ -16,13 +16,14 @@ const count = async (db, table, query) => (await db.collection(table).where(quer
 async function dashboard(db, now) {
   const c = db.command,
     midnight = Math.floor((now + 28800000) / 86400000) * 86400000 - 28800000
-  const [online, calls, completed, expired] = await Promise.all([
+  const [pending, online, calls, completed, expired] = await Promise.all([
+    count(db, 'drivers', { status: 'pending' }),
     count(db, 'drivers', { online: true, status: 'active', lastSeenAt: c.gte(now - 60000) }),
     ...['createdAt', 'completedAt', 'expiredAt'].map((field) =>
       count(db, 'orders', { [field]: c.gte(midnight) }),
     ),
   ])
-  return { online, calls, completed, expired }
+  return { pending, online, calls, completed, expired }
 }
 /**
  * @param {*} db

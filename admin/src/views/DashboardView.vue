@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { api } from '../api'
 import { busy, run } from '../session'
 const stats = ref<Record<string, number>>({})
-const counters = { online: '在线司机', calls: '今日叫车', completed: '今日完成', expired: '今日过期' }
+const counters = { pending: '待审核司机', online: '在线司机', calls: '今日叫车', completed: '今日完成', expired: '今日过期' }
 const load = () =>
   run(async () => {
     stats.value = await api('dashboard')

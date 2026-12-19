@@ -21,6 +21,7 @@
    <view class="item row between"><text>当前版本</text><text class="faint">{{version}}</text></view>
   </view>
   <button class="btn-text btn-danger" bindtap="logout">退出登录</button>
+  <button class="btn-text faint t-s" bindtap="deleteAccount">注销账号</button>
   <button wx:if="{{resettable}}" class="btn-text" bindtap="reset">重置演示数据</button>
  </block>
 

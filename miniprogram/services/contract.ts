@@ -59,6 +59,7 @@ export interface Operations {
   cancel: [{ id: string; reason?: string }, Ticket]
   history: [{ offset: number }, History[]]
   feedback: [{ content: string }, unknown]
+  deleteAccount: [Record<string, never>, { deleted: true }]
 }
 export type Request = <K extends keyof Operations>(
   action: K,

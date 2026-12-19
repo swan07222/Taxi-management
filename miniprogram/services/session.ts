@@ -14,6 +14,12 @@ export async function signIn(): Promise<Session> {
 export function current() {
   return cached
 }
+// After logout or account deletion: drop every local trace of the account.
+export function forget() {
+  cached = null
+  wx.clearStorageSync()
+  wx.setStorageSync('signedOut', true)
+}
 export function preferredRole(): Role {
   if (simulator) return simulator.role()
   return wx.getStorageSync(key) === 'driver' ? 'driver' : 'passenger'
