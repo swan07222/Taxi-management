@@ -9,6 +9,7 @@
   "dependencies": {
     "tdesign-vue-next": "1.15.1",
     "vue": "3.5.18",
+    "vue-router": "4.6.5",
     "write-excel-file": "^2.3.10"
   },
   "devDependencies": {

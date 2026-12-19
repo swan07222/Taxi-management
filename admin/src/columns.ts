@@ -1,6 +1,8 @@
 import type { Area, Row } from './api'
-export const sections: Record<Area, string> = {
+export type Section = Area | 'applications'
+export const sections: Record<Section, string> = {
   dashboard: '运营概况',
+  applications: '司机审核',
   drivers: '司机管理',
   passengers: '乘客管理',
   orders: '叫车订单',
@@ -8,7 +10,14 @@ export const sections: Record<Area, string> = {
   settings: '平台设置',
   logs: '操作日志',
 }
-export const columns: Partial<Record<Area, Record<string, string>>> = {
+export const columns: Partial<Record<Section, Record<string, string>>> = {
+  applications: {
+    createdAt: '提交时间',
+    name: '姓名',
+    phone: '手机号',
+    plate: '车牌',
+    vehicleModel: '车型',
+  },
   drivers: {
     name: '司机',
     phone: '手机号',
@@ -59,6 +68,8 @@ const labels: Record<string, string> = {
   blocked: '封禁',
   login: '登录',
   saveDriver: '更新司机',
+  reviewDriver: '审核司机',
+  rejected: '未通过',
   saveSettings: '保存设置',
   orderDetail: '查看订单详情',
   exportOrders: '导出订单',
@@ -66,8 +77,11 @@ const labels: Record<string, string> = {
   passengerStatus: '乘客状态变更',
   handleFeedback: '处理反馈',
 }
-export function display(row: Row, key: string) {
+// Driver records reuse the word "pending" for an application awaiting review.
+const driverLabels: Record<string, string> = { pending: '待审核' }
+export function display(row: Row, key: string, area = '') {
   const v = row[key]
+  if (area === 'drivers' && key === 'status' && driverLabels[String(v)]) return driverLabels[String(v)]
   if (typeof v === 'boolean') return key === 'online' ? (v ? '在线' : '离线') : v ? '已处理' : '待处理'
   if (v == null || v === '') return '—'
   if (key.endsWith('At'))

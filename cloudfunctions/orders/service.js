@@ -167,6 +167,7 @@ async function handle(repo, uid, input, now) {
   }
   if (action === 'get') {
     const current = await expire(repo, o, now)
+    /** @type {Record<string, any>} */
     const view = {
       ...result(current),
       pickup: current.pickup,

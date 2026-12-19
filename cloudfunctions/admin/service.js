@@ -24,6 +24,12 @@ async function dashboard(db, now) {
   ])
   return { online, calls, completed, expired }
 }
+/**
+ * @param {*} db
+ * @param {string} adminId
+ * @param {{ action: string, filter?: { date?: string, status?: string, driverId?: string, phone?: string }, offset?: number }} input
+ * @param {number} now
+ */
 async function list(db, adminId, { action, filter = {}, offset = 0 }, now) {
   requireValue(Number.isSafeInteger(offset) && offset >= 0)
   const table = {

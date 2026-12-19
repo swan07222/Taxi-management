@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "noImplicitThis": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["cloudfunctions/*/*.js"],
+  "exclude": ["cloudfunctions/*/node_modules", "cloudfunctions/orders/dispatch.js"]
+}

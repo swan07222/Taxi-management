@@ -12,6 +12,7 @@ export type Action =
   | 'orderDetail'
   | 'exportOrders'
   | 'saveDriver'
+  | 'reviewDriver'
   | 'saveSettings'
   | 'driverStatus'
   | 'passengerStatus'

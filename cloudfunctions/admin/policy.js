@@ -74,6 +74,7 @@ function orderView(row, detail = false) {
       }
     : summary
 }
+/** @param {{ date?: string, status?: string, driverId?: string, phone?: string }} filter */
 function filters({ date, status, driverId, phone }, command) {
   const query = {}
   if (date) {

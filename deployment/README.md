@@ -4,10 +4,11 @@ This repository contains code and configuration templates. No remote changes occ
 
 ## 1. WeChat and CloudBase
 
-- Verify the existing AppID in project.config.json. Confirm the approved service category, privacy guide for position and phone number, phone verification capability and quota, foreground location, place selection, and location update permissions.
+- Verify the existing AppID in project.config.json. Confirm the approved service category, the privacy guide for location and phone number, foreground location, place selection, and location update permissions. Users sign in with WeChat only and bind a phone by SMS through the client's provider. WeChat's paid getPhoneNumber is not used.
+- Use two CloudBase environments: **dev** for testing and **prod** for release. Copy deployment.example.json to deployment.dev.local.json and deployment.prod.local.json. Build with `npm run package:wechat -- dev` or `npm run package:wechat -- prod`. Never point a test build at prod.
 - Choose a new CloudBase environment associated with the Mini Program. Confirm support for Node transactions, geospatial indexes, geoNear and scheduled functions. Use document-level rules and watch only when supported. If watch is unavailable, turn it off and keep all direct database access denied.
-- Create the seven collections specified in [database.json](database.json). The JSON is a setup reference. Apply the indexes and permissions in the environment and verify their effective state. Unique driver phone and admin username indexes must be in place before accepting writes. Create settings/default from settingsDocument and enter the actual city. All timestamps are epoch milliseconds. The reporting day uses UTC+8.
-- Set every collection to deny direct reads and writes. When watch is enabled, apply only the orders read exception in database.json. Test that a second passenger cannot query another person's order. No client may write any collection. Administrative access is via the staff function only.
+- Create the collections specified (including offers, smsCodes and smsPhones) in [database.json](database.json). The JSON is a setup reference. Apply the indexes and permissions in the environment and verify their effective state. Unique user phone, driver phone and admin username indexes must be in place before accepting writes. Create settings/default from settingsDocument and enter the actual city. All timestamps are epoch milliseconds. The reporting day uses UTC+8.
+- Set every collection to deny direct reads and writes. When watch is enabled, apply only the orders and offers read exceptions in database.json. The offers collection holds only a map cell and timestamps. Pickup addresses and phone numbers never appear in it, so signed-in drivers can watch it safely. Test that a second passenger cannot query another person's order. No client may write any collection. Administrative access is via the staff function only.
 - Populate admins with a username and a bcrypt passwordHash generated locally using a trusted password tool. Use a private password of at most 72 UTF-8 bytes. Never place a cleartext password in the database or client build. Use a dedicated server-only random signing key and configure gateway login throttling.
 
 ## 2. Cloud functions
@@ -16,6 +17,9 @@ Build with `npm run build` before deployment. Deploy both folders with their pin
 
 | Function | Environment variable | Purpose |
 | --- | --- | --- |
+| orders | APP_ENV | `dev` or `prod`. In prod the development SMS provider is refused. |
+| orders | SMS_PROVIDER | Name of the SMS adapter in cloudfunctions/orders/sms.js. `dev` only logs the code. Add the client's provider as a new entry and keep its keys in environment variables. |
+| orders | SMS_CODE_SECRET | Random secret of at least 16 bytes. Codes are stored only as HMAC hashes. |
 | orders | TENCENT_MAP_KEY | Server-side Tencent reverse geocoding. Confirm authorization and quota first. Without it, select a named pickup manually. |
 | orders | ACCEPT_TEMPLATE_ID | Same approved one-time subscription template ID as the Mini Program. |
 | orders | ACCEPT_TEMPLATE_FIELDS | JSON mapping approved template field IDs to the values name, plate, pickup, status or phone. For example, use `{"thing1":"plate"}` only if that field actually represents the vehicle plate. |
@@ -25,6 +29,10 @@ Build with `npm run build` before deployment. Deploy both folders with their pin
 Use HTTPS gateway proxy integration for admin, passing the request body, Origin, Authorization and HTTP method. Permit POST and OPTIONS for the selected console origin. Restrict admin cloud invocation to the gateway. Verify preflight and successful and rejected sign-ins. A signed session expires after two hours. A notification failure does not undo an accepted pickup. Check function logs for failed sends. The timer processes up to 100 overdue calls per minute. Check backlog at expected peak volumes and adjust the batch before release if needed.
 
 For the first test, confirm that the gateway passes the original origin and authorization headers. Confirm that a timer invocation supplies Type equal to Timer and TriggerName equal to expireOrders. Never expose the cleanup handler as a second HTTP endpoint.
+
+Every request writes one JSON log line with `requestId`, `action`, a hashed actor, `ms`, `ok` and an error `code`. Errors shown in the app include the same request ID, so a user's screenshot leads straight to the log line. In the CloudBase console, add an alarm on the orders function's error rate and on any `"code":"INTERNAL"` log lines.
+
+Built-in limits: 6 calls an hour per passenger, 3 passenger cancellations in 30 minutes, and per SMS code 60 s between resends, 5 minutes to expire and 5 wrong tries. Each user and each phone can receive at most 10 SMS codes a day.
 
 ## 3. Mini Program packaging
 
@@ -36,11 +44,11 @@ Run `npm run package:wechat`. It creates a new timestamped release directory, ty
 
 ## 4. Staff site
 
-Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local, then run `npm --prefix admin run build`. Deploy admin/dist to the configured static site with its own approved domain. Do not put an admin password, map key or signing secret in a Vite variable. Verify that the deployed origin matches ADMIN_ORIGIN exactly. Add an initial driver using a test phone number controlled by the team. Use the phone number the driver will verify in WeChat.
+Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local, then run `npm --prefix admin run build`. Deploy admin/dist to the configured static site with its own approved domain. Do not put an admin password, map key or signing secret in a Vite variable. Verify that the deployed origin matches ADMIN_ORIGIN exactly. Staff cannot create users or drivers. A driver signs in to the mini program, binds a phone by SMS, then submits 我的 → 申请成为司机. Staff approve or reject (with a reason) under 司机审核. Staff can edit the name, plate and vehicle model, but the phone always comes from the SMS binding.
 
 ## 5. Connected acceptance
 
-- Use separate WeChat test identities. Check privacy consent, refusal, first phone authorization, subsequent login, verified driver binding and passenger-only restrictions.
+- Use separate WeChat test identities. Check privacy consent, refusal, SMS binding (resend wait, wrong code, expiry, one phone per WeChat account), subsequent login, the driver application with approval and rejection, and passenger-only restrictions.
 - Test a manual pickup away from the device and a destination-free call. Test inside and outside 2,500 metres. Verify that offline, stale, disabled and busy drivers are excluded.
 - Race two drivers for one pending order. Race two calls for one driver. Check the database reservations, cancellation at acceptance, server expiry at five minutes and recovery after a dropped connection.
 - Verify watch and fallback polling, contact visibility, subscription denial and delivery, cancellation reasons, physical-device audio and vibration, navigation handoff and boarding. Never place a test emergency call.
@@ -49,7 +57,7 @@ Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local
 
 ## 6. Local checks and their limits
 
-Run `npm run verify` to build and run the offline suite. The identity integration test sends two distinct identities through the actual request handlers with an in-memory repository and simulated WeChat APIs. The transaction tests simulate write conflicts. These checks cannot establish the behavior of a deployed database, physical GPS or WeChat account approvals.
+Run `npm run verify` to build, run the offline suite, type-check the cloud functions (JSDoc `checkJs`, not a full TypeScript conversion), and build the staff site. The identity integration test sends two distinct identities through the actual request handlers with an in-memory repository and simulated WeChat APIs. The transaction tests simulate write conflicts. These checks cannot establish the behavior of a deployed database, physical GPS or WeChat account approvals.
 
 The optional browser test uses a test-only build with network interception. Make Playwright available to Node and set CHROME_PATH to a local Chrome executable if the bundled browser is unavailable. Run the following in a fresh PowerShell session at the project root. Keep the fixture build separate from admin/dist.
 

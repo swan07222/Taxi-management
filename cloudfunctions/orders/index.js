@@ -98,6 +98,7 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
       return {}
     }
     default: {
+      /** @type {Record<string, any>} */
       const response = await transact(db, (repo, now) => handle(repo, uid, input, now))
       if (response.notify) {
         delete response.notify

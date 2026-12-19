@@ -107,8 +107,10 @@ button {
   font: inherit;
   border: 0;
 }
+aside a,
 aside button {
   color: #354e47;
+  text-decoration: none;
   text-align: left;
   padding: 12px 20px;
   border-radius: 10px;
@@ -117,6 +119,7 @@ aside button {
 aside button:last-child {
   margin-top: auto;
 }
+aside a:hover,
 aside button:hover,
 .selected {
   background: #e3f6ee;
@@ -178,6 +181,12 @@ th {
 td.actions {
   white-space: nowrap;
 }
+td.actions button + button {
+  margin-left: 8px;
+}
+.danger {
+  color: #c62f2f;
+}
 .empty {
   text-align: center;
   padding: 64px;
@@ -223,6 +232,7 @@ dd {
     margin: 0;
     width: 100%;
   }
+  aside a,
   aside button {
     padding: 8px;
     font-size: 14px;
