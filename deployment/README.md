@@ -57,6 +57,8 @@ Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local
 
 ## 6. Local checks and their limits
 
+The project is kept in local git with no hosted remote. After cloning or copying the folder, run `git config core.hooksPath .githooks` once. From then on every commit runs `npm run verify` first and is stopped if it fails. Back up the project folder, including the hidden .git folder, to keep the history.
+
 Run `npm run verify` to build, run the offline suite, type-check the cloud functions (JSDoc `checkJs`, not a full TypeScript conversion), and build the staff site. The identity integration test sends two distinct identities through the actual request handlers with an in-memory repository and simulated WeChat APIs. The transaction tests simulate write conflicts. These checks cannot establish the behavior of a deployed database, physical GPS or WeChat account approvals.
 
 The optional browser test uses a test-only build with network interception. Make Playwright available to Node and set CHROME_PATH to a local Chrome executable if the bundled browser is unavailable. Run the following in a fresh PowerShell session at the project root. Keep the fixture build separate from admin/dist.
