@@ -1,6 +1,6 @@
 const https = require('node:https')
 const { validPlace } = require('./dispatch')
-const { check } = require('./service')
+const { check } = require('./errors')
 const { repository } = require('./repository')
 function reverse(location) {
   check(validPlace(location))

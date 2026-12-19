@@ -1,5 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+process.env.SMS_CODE_SECRET = 'fixture-secret-0123456789'
 const { route, sweep } = require('../cloudfunctions/orders')
 const { distance } = require('../cloudfunctions/orders/dispatch')
 const Place = { name: '模拟上车点', latitude: 42, longitude: 129 }
@@ -9,18 +10,11 @@ function fixture() {
   const tables = {
     users: {},
     orders: {},
+    offers: {},
+    smsCodes: {},
+    smsPhones: {},
     settings: { default: { radiusMeters: 2500, orderTimeoutSeconds: 300 } },
-    drivers: {
-      car: {
-        _id: 'car',
-        status: 'active',
-        name: '测试司机',
-        plate: '测试车牌',
-        phone: driverPhone,
-        vehicleModel: '测试车型',
-        online: false,
-      },
-    },
+    drivers: {},
   }
   const messages = []
   const verifications = []
@@ -69,6 +63,9 @@ function fixture() {
             async update({ data }) {
               Object.assign(rows[id], data)
             },
+            async remove() {
+              delete rows[id]
+            },
           }
         },
         async add({ data }) {
@@ -112,21 +109,38 @@ function fixture() {
       }
     },
   }
-  const call = (user, action, fields = {}) => route(db, user, { action, ...fields }, wechat)
-  return { db, tables, call, verifications, messages }
+  const inbox = {}
+  const sms = async (phone, code) => {
+    inbox[phone] = code
+  }
+  const call = (user, action, fields = {}) => route(db, user, { action, ...fields }, wechat, sms)
+  // SMS binding as a user does it: request a code, then submit it.
+  async function verify(user, phone) {
+    await call(user, 'login')
+    await call(user, 'sendCode', { phone })
+    return call(user, 'bindPhone', { phone, code: inbox[phone] })
+  }
+  // In-app application, then the approval an administrator makes in the console.
+  async function becomeDriver(user, phone) {
+    await verify(user, phone)
+    await call(user, 'apply', { name: '测试司机', plate: '吉H12345', model: '测试车型' })
+    const id = tables.users[user].applicationId
+    tables.drivers[id].status = 'active'
+    Object.assign(tables.users[user], { role: 'driver', driverId: id })
+  }
+  return { db, tables, call, verifications, messages, verify, becomeDriver, inbox }
 }
 test('two distinct identities complete a pickup through the cloud routes, including one post-commit notification', async () => {
-  const { call, messages, verifications } = fixture()
+  const { call, messages, verify, becomeDriver } = fixture()
   process.env.ACCEPT_TEMPLATE_ID = 'fixture'
   process.env.ACCEPT_TEMPLATE_FIELDS = '{"thing1":"plate"}'
   const passenger = await call('p', 'login', { role: 'driver' })
   assert.equal(passenger.driver, null)
   await assert.rejects(call('p', 'create', { pickup: Place, requestId: 'without-phone' }))
-  await call('p', 'login', { code: 'rider' })
-  await call('p', 'login', { code: 'rider' })
-  const driver = await call('d', 'login', { code: 'driver' })
-  assert.equal(driver.driver.plate, '测试车牌')
-  assert.deepEqual(verifications, ['rider', 'driver'])
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  const driver = await call('d', 'login')
+  assert.equal(driver.driver.plate, '吉H12345')
   await assert.rejects(call('p', 'duty', { online: true, location: Place }))
   await call('d', 'duty', { online: true, location: Place })
   assert.equal((await call('p', 'availability', { location: Place })).available, 1)
@@ -151,12 +165,50 @@ test('two distinct identities complete a pickup through the cloud routes, includ
   assert.equal((await call('p', 'availability', { location: Place })).available, 1)
 })
 test('scheduled cleanup expires overdue calls without an open client', async () => {
-  const { call, tables, db } = fixture()
-  await call('p', 'login', { code: 'rider' })
+  const { call, tables, db, verify } = fixture()
+  await call('p', 'login')
+  await verify('p', passengerPhone)
   const { id } = await call('p', 'create', { pickup: Place, requestId: 'fixture-002' })
   tables.orders[id].expiresAt = Date.now() - 10
   await sweep(db)
   assert.equal(tables.orders[id].status, 'expired')
   assert.equal(tables.users.p.activeOrderId, '')
   assert.equal((await sweep(db)).checked, 0)
+})
+
+test('SMS codes expire, lock after five wrong tries and cannot be resent within 60 s', async () => {
+  const { call, inbox, tables } = fixture()
+  await call('p', 'login')
+  await call('p', 'sendCode', { phone: passengerPhone })
+  await assert.rejects(call('p', 'sendCode', { phone: passengerPhone }), (e) => e.code === 'RATE_LIMITED')
+  const wrong = inbox[passengerPhone] === '000000' ? '111111' : '000000'
+  for (let i = 0; i < 5; i++)
+    await assert.rejects(call('p', 'bindPhone', { phone: passengerPhone, code: wrong }), (e) => e.code === 'CODE_INVALID')
+  await assert.rejects(call('p', 'bindPhone', { phone: passengerPhone, code: inbox[passengerPhone] }))
+  assert.equal(tables.users.p.phone, '')
+  tables.smsCodes.p.sentAt -= 61000
+  await call('p', 'sendCode', { phone: passengerPhone })
+  tables.smsCodes.p.expiresAt = Date.now() - 1
+  await assert.rejects(call('p', 'bindPhone', { phone: passengerPhone, code: inbox[passengerPhone] }))
+  assert.equal(JSON.stringify(tables.smsCodes).includes(inbox[passengerPhone] + '"'), false)
+})
+test('a phone binds to one WeChat account and drivers exist only after an application', async () => {
+  const { call, verify, tables } = fixture()
+  await call('a', 'login')
+  await call('b', 'login')
+  await verify('a', passengerPhone)
+  await assert.rejects(verify('b', passengerPhone))
+  await assert.rejects(call('b', 'apply', { name: '张三', plate: '吉H12345', model: '捷达' }), (e) => e.code === 'PHONE_REQUIRED')
+  await assert.rejects(call('a', 'apply', { name: '张三', plate: 'bad', model: '捷达' }), (e) => e.code === 'INVALID')
+  await call('a', 'apply', { name: '张三', plate: '吉H12345', model: '捷达' })
+  await assert.rejects(call('a', 'apply', { name: '张三', plate: '吉H12345', model: '捷达' }))
+  const session = await call('a', 'login')
+  assert.equal(session.driver, null)
+  assert.equal(session.application.status, 'pending')
+  await assert.rejects(call('a', 'duty', { online: true, location: Place }))
+  const id = tables.users.a.applicationId
+  Object.assign(tables.drivers[id], { status: 'rejected', reason: '车牌照片不清晰' })
+  assert.equal((await call('a', 'login')).application.reason, '车牌照片不清晰')
+  await call('a', 'apply', { name: '张三', plate: '吉H54321', model: '捷达' })
+  assert.equal(tables.drivers[id].status, 'pending')
 })

@@ -1,66 +1,118 @@
+// @ts-check
+// Identity: every user is a WeChat user. A phone is bound by SMS code. Drivers apply in the
+// Mini Program and an administrator approves or rejects; administrators never create accounts.
 const { repository, transact } = require('./repository')
-const { expire, decode, check } = require('./service')
+const { expire, decode } = require('./service')
+const { check } = require('./errors')
+const { consumeCode, dayStart } = require('./sms')
+
 const mask = (phone) => (phone ? phone.slice(0, 3) + '****' + phone.slice(-4) : '')
-function dayStart(now) {
-  return Math.floor((now + 28800000) / 86400000) * 86400000 - 28800000
-}
+const PLATE = /^[\u4e00-\u9fa5][A-Z][A-Z0-9·]{5,7}$/
+
 async function driverFor(repo, uid, user) {
   check(user?.status === 'active' && user.role === 'driver' && user.driverId)
   const driver = await repo.read('drivers', user.driverId)
   check(
     driver?.boundOpenid === uid && driver.status === 'active' && driver.phone === user.phone,
     '接单资格已变更，请重新登录',
+    'DRIVER_REVOKED',
   )
   return driver
 }
-// An indexed lookup identifies a candidate. The transaction verifies the phone and exclusive binding again.
-async function bind(repo, uid, phone, candidate, now) {
-  const current = await repo.read('users', uid)
-  if (current?.status === 'blocked') return current
-  const user = current || {
-    _openid: uid,
-    role: 'passenger',
-    status: 'active',
-    createdAt: now,
-    activeOrderId: '',
-  }
-  if (user.phone && phone) check(user.phone === phone, '已验证的手机号不一致')
-  const number = user.phone || phone || ''
-  if (!phone && user.phone) return user
-  const driver = candidate ? await repo.read('drivers', candidate) : null
-  const eligible = number && driver?.phone === number && driver.status === 'active'
-  if (eligible) {
-    check(!driver.boundOpenid || driver.boundOpenid === uid, '司机账号已绑定，请联系客服')
-    if (!driver.boundOpenid) await repo.update('drivers', candidate, { boundOpenid: uid })
-  }
-  const patch = {
-    phone: number,
-    role: eligible ? 'driver' : 'passenger',
-    driverId: eligible ? candidate : '',
-  }
-  if (!current) await repo.set('users', uid, { ...user, ...patch })
-  else if (Object.keys(patch).some((k) => patch[k] !== user[k])) await repo.update('users', uid, patch)
-  return { ...user, ...patch }
-}
-async function login(db, cloud, uid, input) {
-  const repo = repository(db)
-  const previous = await repo.read('users', uid)
-  let number = previous?.phone
-  if (!number && input.code) {
-    check(typeof input.code === 'string' && input.code.length < 512)
-    const response = await cloud.openapi.phonenumber.getPhoneNumber({ code: input.code })
-    number = response.phoneInfo?.purePhoneNumber
-    check(typeof number === 'string' && /^1\d{10}$/.test(number), '手机号验证失败，请重试')
-  }
-  const candidate = number
-    ? (await db.collection('drivers').where({ phone: number, status: 'active' }).limit(1).get()).data[0]
-        ?._id
+// Like driverFor, but a suspended driver can still use the passenger side.
+async function activeDriver(repo, uid, user) {
+  if (user.status !== 'active' || user.role !== 'driver' || !user.driverId) return null
+  const driver = await repo.read('drivers', user.driverId)
+  return driver?.boundOpenid === uid && driver.status === 'active' && driver.phone === user.phone
+    ? driver
     : null
-  const user = await transact(db, (tx, now) => bind(tx, uid, number, candidate, now))
+}
+async function ensureUser(db, uid) {
+  return transact(db, async (repo, now) => {
+    const existing = await repo.read('users', uid)
+    if (existing) return existing
+    const row = {
+      _openid: uid,
+      role: 'passenger',
+      status: 'active',
+      phone: '',
+      driverId: '',
+      applicationId: '',
+      activeOrderId: '',
+      createdAt: now,
+    }
+    await repo.set('users', uid, row)
+    return row
+  })
+}
+async function bindPhone(db, uid, { phone, code }) {
+  check(typeof phone === 'string' && /^1\d{10}$/.test(phone), '请输入正确的手机号', 'INVALID')
+  const taken = (await db.collection('users').where({ phone }).limit(1).get()).data[0]
+  check(!taken || taken._id === uid, '该手机号已绑定其他微信账号', 'INVALID')
+  await consumeCode(db, uid, phone, code)
+  return transact(db, async (repo) => {
+    const user = await repo.read('users', uid)
+    check(user && user.status === 'active', '账号不可用，请联系客服')
+    check(!user.phone || user.phone === phone, '已绑定其他手机号，请联系客服', 'INVALID')
+    if (!user.phone) await repo.update('users', uid, { phone })
+    return { phone: mask(phone) }
+  })
+}
+function applicationInput(input) {
+  const text = (v) => (typeof v === 'string' ? v.trim() : '')
+  const name = text(input.name)
+  const plate = text(input.plate).toUpperCase().replace(/\s/g, '')
+  const model = text(input.model)
+  check(name.length >= 2 && name.length <= 30, '请填写真实姓名', 'INVALID')
+  check(PLATE.test(plate), '请填写正确的车牌号，如 吉H12345', 'INVALID')
+  check(model.length >= 2 && model.length <= 50, '请填写车型，如 大众捷达', 'INVALID')
+  return { name, plate, vehicleModel: model }
+}
+async function apply(db, uid, input) {
+  const fields = applicationInput(input)
+  return transact(db, async (repo, now) => {
+    const user = await repo.read('users', uid)
+    check(user && user.status === 'active', '账号不可用，请联系客服')
+    check(user.phone, '请先绑定手机号', 'PHONE_REQUIRED')
+    check(!user.driverId, '您已是认证司机', 'INVALID')
+    const reset = { ...fields, status: 'pending', reason: '', submittedAt: now }
+    if (user.applicationId) {
+      const current = await repo.read('drivers', user.applicationId)
+      check(current?.status !== 'pending', '申请正在审核中', 'INVALID')
+      if (current?.status === 'rejected') {
+        await repo.update('drivers', user.applicationId, reset)
+        return { status: 'pending' }
+      }
+    }
+    const id = await repo.insert('drivers', {
+      ...reset,
+      phone: user.phone,
+      boundOpenid: uid,
+      online: false,
+      lastSeenAt: 0,
+      activeOrderId: '',
+      createdAt: now,
+    })
+    await repo.update('users', uid, { applicationId: id })
+    return { status: 'pending' }
+  })
+}
+async function login(db, uid) {
+  const repo = repository(db)
+  const user = (await repo.read('users', uid)) || (await ensureUser(db, uid))
   const settings = await repo.read('settings', 'default')
-  check(settings?.radiusMeters > 0 && settings.orderTimeoutSeconds > 0, '请联系管理员完成平台设置')
-  const driver =
-    user.role === 'driver' && user.status === 'active' ? await driverFor(repo, uid, user) : null
+  check(
+    settings?.radiusMeters > 0 && settings.orderTimeoutSeconds > 0,
+    '请联系管理员完成平台设置',
+    'NOT_CONFIGURED',
+  )
+  const driver = await activeDriver(repo, uid, user)
+  let application = null
+  if (!driver && user.applicationId) {
+    const record = await repo.read('drivers', user.applicationId)
+    if (record && (record.status === 'pending' || record.status === 'rejected'))
+      application = { status: record.status, reason: record.reason || '' }
+  }
   let activeId = user.activeOrderId || ''
   if (activeId) {
     const current = await transact(db, async (tx, now) =>
@@ -90,9 +142,10 @@ async function login(db, cloud, uid, input) {
     driver: driver
       ? { name: driver.name, plate: driver.plate, online: driver.online === true, count }
       : null,
+    application,
     radius: settings.radiusMeters,
     announcement: settings.announcement || '',
     city: settings.serviceCity || '',
   }
 }
-module.exports = { login, bind, driverFor, dayStart }
+module.exports = { login, bindPhone, apply, applicationInput, driverFor, ensureUser, dayStart, mask }

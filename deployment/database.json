@@ -1,5 +1,8 @@
 {
-  "defaultRules": { "read": false, "write": false },
+  "defaultRules": {
+    "read": false,
+    "write": false
+  },
   "ordersRulesWhenWatchEnabled": {
     "read": "auth != null && auth.openid == doc.passengerOpenid",
     "write": false
@@ -12,28 +15,150 @@
     "announcement": ""
   },
   "indexes": {
-    "users": [{ "fields": { "role": 1, "createdAt": -1, "_id": -1 } }],
+    "users": [
+      {
+        "fields": {
+          "role": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "fields": {
+          "phone": 1
+        }
+      }
+    ],
     "drivers": [
-      { "fields": { "phone": 1 }, "unique": true },
-      { "fields": { "location": "2dsphere" } },
-      { "fields": { "status": 1, "online": 1, "lastSeenAt": -1 } },
-      { "fields": { "createdAt": -1, "_id": -1 } }
+      {
+        "fields": {
+          "phone": 1
+        },
+        "unique": true
+      },
+      {
+        "fields": {
+          "location": "2dsphere"
+        }
+      },
+      {
+        "fields": {
+          "status": 1,
+          "online": 1,
+          "lastSeenAt": -1
+        }
+      },
+      {
+        "fields": {
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "fields": {
+          "status": 1,
+          "createdAt": -1
+        }
+      }
     ],
     "orders": [
-      { "fields": { "pickup": "2dsphere" } },
-      { "fields": { "status": 1, "expiresAt": 1 } },
-      { "fields": { "passengerOpenid": 1, "createdAt": -1 } },
-      { "fields": { "driverId": 1, "status": 1, "completedAt": -1 } },
-      { "fields": { "driverId": 1, "createdAt": -1 } },
-      { "fields": { "passengerPhone": 1, "createdAt": -1 } },
-      { "fields": { "status": 1, "createdAt": -1 } },
-      { "fields": { "createdAt": -1, "_id": -1 } },
-      { "fields": { "completedAt": -1 } },
-      { "fields": { "expiredAt": -1 } }
+      {
+        "fields": {
+          "pickup": "2dsphere"
+        }
+      },
+      {
+        "fields": {
+          "status": 1,
+          "expiresAt": 1
+        }
+      },
+      {
+        "fields": {
+          "passengerOpenid": 1,
+          "createdAt": -1
+        }
+      },
+      {
+        "fields": {
+          "driverId": 1,
+          "status": 1,
+          "completedAt": -1
+        }
+      },
+      {
+        "fields": {
+          "driverId": 1,
+          "createdAt": -1
+        }
+      },
+      {
+        "fields": {
+          "passengerPhone": 1,
+          "createdAt": -1
+        }
+      },
+      {
+        "fields": {
+          "status": 1,
+          "createdAt": -1
+        }
+      },
+      {
+        "fields": {
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "fields": {
+          "completedAt": -1
+        }
+      },
+      {
+        "fields": {
+          "expiredAt": -1
+        }
+      }
     ],
-    "admins": [{ "fields": { "username": 1 }, "unique": true }],
-    "feedback": [{ "fields": { "createdAt": -1, "_id": -1 } }],
-    "adminLogs": [{ "fields": { "createdAt": -1, "_id": -1 } }],
-    "settings": []
+    "admins": [
+      {
+        "fields": {
+          "username": 1
+        },
+        "unique": true
+      }
+    ],
+    "feedback": [
+      {
+        "fields": {
+          "createdAt": -1,
+          "_id": -1
+        }
+      }
+    ],
+    "adminLogs": [
+      {
+        "fields": {
+          "createdAt": -1,
+          "_id": -1
+        }
+      }
+    ],
+    "settings": [],
+    "offers": [
+      {
+        "fields": {
+          "cell": 1
+        }
+      }
+    ],
+    "smsCodes": [],
+    "smsPhones": []
+  },
+  "offersRules": {
+    "read": "auth != null",
+    "write": false,
+    "_comment": "Holds only a geohash cell and times. Drivers watch it to hear new calls without polling."
   }
 }

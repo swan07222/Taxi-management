@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { bind, driverFor, dayStart } = require('../cloudfunctions/orders/session')
+const { driverFor, dayStart, applicationInput } = require('../cloudfunctions/orders/session')
 const { presenceUpdate } = require('../cloudfunctions/orders/fleet')
 const {
   mask,
@@ -30,27 +30,26 @@ function repo() {
     },
   }
 }
-test('only an active driver with a verified matching number binds once', async () => {
+test('driver rights need an approved record bound to the same verified phone', async () => {
   const db = repo()
-  const unverified = await bind(db, 'a', null, 'd', 1)
-  assert.equal(unverified.role, 'passenger')
-  const other = await bind(db, 'b', '13900000000', 'd', 2)
-  assert.equal(other.role, 'passenger')
-  const driver = await bind(db, 'a', phone, 'd', 3)
-  assert.equal(driver.role, 'driver')
-  assert.equal((await driverFor(db, 'a', driver)).boundOpenid, 'a')
-  await assert.rejects(bind(db, 'b', phone, 'd', 4))
-  await assert.rejects(bind(db, 'x', phone, 'd', 4))
-  db.store.drivers.d.status = 'disabled'
-  await assert.rejects(driverFor(db, 'a', driver))
-  assert.equal((await bind(db, 'a', phone, 'd', 5)).role, 'passenger')
+  db.store.drivers.d.boundOpenid = 'a'
+  const user = { role: 'driver', status: 'active', driverId: 'd', phone }
+  assert.equal((await driverFor(db, 'a', user)).boundOpenid, 'a')
+  await assert.rejects(driverFor(db, 'b', user))
+  await assert.rejects(driverFor(db, 'a', { ...user, phone: '13900000000' }))
+  db.store.drivers.d.status = 'pending'
+  await assert.rejects(driverFor(db, 'a', user), (e) => e.code === 'DRIVER_REVOKED')
+  db.store.drivers.d.status = 'active'
+  await assert.rejects(driverFor(db, 'a', { ...user, status: 'blocked' }))
 })
-test('blocked identity cannot acquire driver rights', async () => {
-  const db = repo()
-  db.store.users.p = { role: 'passenger', status: 'blocked' }
-  const s = await bind(db, 'p', phone, 'd', 1)
-  assert.equal(s.status, 'blocked')
-  assert.equal(db.store.drivers.d.boundOpenid, '')
+test('driver applications are validated server side', () => {
+  assert.deepEqual(applicationInput({ name: ' 王师傅 ', plate: '吉h 12345', model: '大众捷达' }), {
+    name: '王师傅',
+    plate: '吉H12345',
+    vehicleModel: '大众捷达',
+  })
+  assert.throws(() => applicationInput({ name: '王', plate: '吉H12345', model: '捷达' }))
+  assert.throws(() => applicationInput({ name: '王师傅', plate: '12345', model: '捷达' }))
 })
 test('driver location throttling preserves stationary presence', () => {
   const d = { location: { longitude: 129, latitude: 42 }, lastSeenAt: 100, locationUpdatedAt: 100 }
@@ -126,5 +125,39 @@ test('status updates are audited and cannot leave an active pickup stranded', as
   assert.equal(db.drivers.d.online, false)
   assert.equal(db.drivers.d.status, 'disabled')
   assert.equal(db.adminLogs[0].adminId, 'a')
+  delete process.env.ADMIN_TOKEN_SECRET
+})
+test('administrators approve or reject applications but can never create a driver', async () => {
+  process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
+  const admin = { _id: 'a', passwordHash: await bcrypt.hash('local-test', 4) }
+  const token = 'Bearer ' + (await issue(admin, 'local-test'))
+  const db = {
+    admins: { a: admin },
+    users: { u: { _id: 'u', status: 'active', phone, driverId: '', role: 'passenger' } },
+    drivers: {
+      d: { status: 'pending', phone, boundOpenid: 'u' },
+      r: { status: 'pending', phone: '13900000000', boundOpenid: 'v' },
+    },
+    adminLogs: [],
+  }
+  const fake = {
+    runTransaction: (fn) => fn(fake),
+    collection: (t) => ({
+      doc: (id) => ({
+        get: async () => ({ data: db[t][id] }),
+        update: async ({ data }) => Object.assign(db[t][id], data),
+      }),
+      add: async ({ data }) => db[t].push(data),
+    }),
+  }
+  await assert.rejects(handleAdmin(fake, token, { action: 'saveDriver', data: { name: '新司机' } }))
+  await assert.rejects(handleAdmin(fake, token, { action: 'reviewDriver', id: 'r', approve: false }))
+  await handleAdmin(fake, token, { action: 'reviewDriver', id: 'r', approve: false, reason: '资料不全' })
+  assert.equal(db.drivers.r.status, 'rejected')
+  await handleAdmin(fake, token, { action: 'reviewDriver', id: 'd', approve: true })
+  assert.equal(db.drivers.d.status, 'active')
+  assert.deepEqual([db.users.u.role, db.users.u.driverId], ['driver', 'd'])
+  await assert.rejects(handleAdmin(fake, token, { action: 'reviewDriver', id: 'd', approve: true }))
+  assert.equal(db.adminLogs.length, 2)
   delete process.env.ADMIN_TOKEN_SECRET
 })

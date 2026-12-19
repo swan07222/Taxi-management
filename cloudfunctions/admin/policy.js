@@ -7,11 +7,10 @@ function value(s, max = 80, optional = false) {
   requireValue(typeof s === 'string' && (optional || s.trim().length > 0) && s.length <= max)
   return s.trim()
 }
+// Drivers apply in the Mini Program with an SMS-verified phone. Administrators can correct the
+// vehicle details but never set or change the phone, and never create an account.
 function driverInput(data) {
-  const phone = value(data.phone, 11)
-  requireValue(/^1\d{10}$/.test(phone), '请填写正确的手机号码')
   return {
-    phone,
     name: value(data.name, 30),
     plate: value(data.plate, 14).toUpperCase(),
     vehicleModel: value(data.vehicleModel, 50),

@@ -1,6 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.reasons = exports.labels = void 0;
+exports.cellPrecision = exports.reasons = exports.labels = void 0;
+exports.fail = fail;
+exports.cell = cell;
+exports.cellsAround = cellsAround;
 exports.distance = distance;
 exports.validPlace = validPlace;
 exports.newOrder = newOrder;
@@ -16,6 +19,43 @@ exports.labels = {
     expired: '无人接单',
 };
 exports.reasons = ['车辆故障', '无法联系乘客', '乘客要求取消', '道路无法通行'];
+function fail(message, code = 'FORBIDDEN') {
+    throw Object.assign(Error(message), { code, business: true });
+}
+// Geohash cells for the live offer feed. Precision 4 is about 39 km x 20 km, so a 2.5 km
+// circle touches at most four cells and a driver keeps one to four equality watches open.
+const base32 = '0123456789bcdefghjkmnpqrstuvwxyz';
+exports.cellPrecision = 4;
+function cell(p, precision = exports.cellPrecision) {
+    let lat = [-90, 90], lng = [-180, 180], hash = '', bits = 0, value = 0, even = true;
+    while (hash.length < precision) {
+        const range = even ? lng : lat;
+        const v = even ? p.longitude : p.latitude;
+        const mid = (range[0] + range[1]) / 2;
+        value = value * 2 + (v >= mid ? 1 : 0);
+        if (v >= mid)
+            range[0] = mid;
+        else
+            range[1] = mid;
+        even = !even;
+        if (++bits === 5) {
+            hash += base32[value];
+            bits = 0;
+            value = 0;
+        }
+    }
+    return hash;
+}
+// Every cell that a circle of `radius` metres around p can touch.
+function cellsAround(p, radius) {
+    const dLat = radius / 111320;
+    const dLng = radius / (111320 * Math.max(0.01, Math.cos((p.latitude * Math.PI) / 180)));
+    const set = new Set();
+    for (const a of [-dLat, 0, dLat])
+        for (const b of [-dLng, 0, dLng])
+            set.add(cell({ latitude: p.latitude + a, longitude: p.longitude + b }));
+    return [...set].sort();
+}
 function distance(a, b) {
     const r = Math.PI / 180;
     const h = Math.sin(((a.latitude - b.latitude) * r) / 2) ** 2 +
@@ -36,7 +76,7 @@ function validPlace(p) {
 }
 function newOrder(id, passenger, pickup, destination, now, seconds) {
     if (!validPlace(pickup) || (destination !== null && !validPlace(destination)))
-        throw Error('请选择有效的地点');
+        fail('请选择有效的地点', 'INVALID');
     return {
         id,
         passenger,
@@ -68,9 +108,9 @@ function change(o, event, actor, driver, now, radius, reason = '') {
             if (assigned && active(o))
                 return o;
             if (o.status !== 'pending')
-                throw Error('已被其他司机接单或订单已结束');
+                fail('已被其他司机接单或订单已结束', 'ORDER_TAKEN');
             if (!driver || owner || !eligible(driver, o.pickup, radius))
-                throw Error('当前无法接单，请检查接单状态和距离');
+                fail('当前无法接单，请检查接单状态和距离', 'OUT_OF_RANGE');
             return { ...o, status: 'accepted', driverId: driver.id, acceptedAt: now };
         case 'arrive':
             if (assigned && o.status === 'accepted')
@@ -83,7 +123,7 @@ function change(o, event, actor, driver, now, radius, reason = '') {
         case 'cancel':
             if (active(o) && (owner || assigned)) {
                 if (!owner && !exports.reasons.includes(reason))
-                    throw Error('请选择取消原因');
+                    fail('请选择取消原因', 'INVALID');
                 return {
                     ...o,
                     status: 'cancelled',
@@ -94,5 +134,5 @@ function change(o, event, actor, driver, now, radius, reason = '') {
             }
             break;
     }
-    throw Error('订单状态已变化，请刷新');
+    return fail('订单状态已变化，请刷新', 'STATE_CHANGED');
 }

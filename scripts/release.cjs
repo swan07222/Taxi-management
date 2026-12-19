@@ -80,16 +80,19 @@ function stage(input, out) {
   if (bytes >= 2000000) throw Error('Source package exceeds 2 MB')
   return bytes
 }
-if (require.main === module) {
-  if (!fs.existsSync('deployment.local.json'))
-    throw Error(
-      'Copy deployment.example.json to deployment.local.json and supply approved settings first',
-    )
-  const out = path.join('release', 'wechat-' + Date.now())
-  console.log(
-    out,
-    stage(JSON.parse(fs.readFileSync('deployment.local.json', 'utf8')), out),
-    'source bytes',
-  )
+// Usage: npm run package:wechat -- dev|prod   (reads deployment.<env>.local.json)
+// Each environment is a separate CloudBase environment, so testing never touches production data.
+function configFile(env) {
+  if (!env) return 'deployment.local.json'
+  if (!/^(dev|prod)$/.test(env)) throw Error('Environment must be dev or prod')
+  return 'deployment.' + env + '.local.json'
 }
-module.exports = { stage, publicConfig }
+if (require.main === module) {
+  const env = process.argv[2]
+  const file = configFile(env)
+  if (!fs.existsSync(file))
+    throw Error('Copy deployment.example.json to ' + file + ' and supply approved settings first')
+  const out = path.join('release', 'wechat-' + (env || 'default') + '-' + Date.now())
+  console.log(out, stage(JSON.parse(fs.readFileSync(file, 'utf8')), out), 'source bytes')
+}
+module.exports = { stage, publicConfig, configFile }

@@ -36,8 +36,13 @@ async function list(db, adminId, { action, filter = {}, offset = 0 }, now) {
   }[action]
   requireValue(typeof table === 'string')
   const limit = action === 'exportOrders' ? 100 : 20
-  const query =
-    table === 'orders' ? filters(filter, db.command) : table === 'users' ? { role: 'passenger' } : {}
+  let query = {}
+  if (table === 'orders') query = filters(filter, db.command)
+  else if (table === 'users') query = { role: 'passenger' }
+  else if (table === 'drivers' && filter.status) {
+    requireValue(['pending', 'active', 'disabled', 'rejected'].includes(filter.status))
+    query = { status: filter.status }
+  }
   if (action === 'exportOrders' && offset === 0) await log(db, adminId, action, table, '筛选导出')
   const { data } = await db
     .collection(table)
@@ -48,7 +53,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0 }, now) {
     .limit(limit)
     .get()
   const items = data.map((row) => {
-    const { _id, createdAt, phone, name, plate, vehicleModel, status, content, handled } = row
+    const { _id, createdAt, phone, name, plate, vehicleModel, status, content, handled, reason } = row
     switch (table) {
       case 'users':
         return { _id, phone: mask(phone), status, createdAt }
@@ -60,6 +65,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0 }, now) {
           plate,
           vehicleModel,
           status,
+          reason: reason || '',
           online: status === 'active' && !!row.online && row.lastSeenAt >= now - 60000,
         }
       case 'orders':
@@ -73,48 +79,42 @@ async function list(db, adminId, { action, filter = {}, offset = 0 }, now) {
   return { items, more: data.length === limit }
 }
 // Serialize roster changes with bindings and active order reservations.
-async function mutate(db, adminId, { action, id, data = {}, enabled }) {
-  if (action !== 'saveSettings' && !(action === 'saveDriver' && !id)) value(id, 128)
+async function mutate(db, adminId, input) {
+  const { action, id, data = {}, enabled } = input
+  if (action !== 'saveSettings') value(id, 128)
   return db.runTransaction(async (tx) => {
     let target = id,
       detail = ''
     if (action === 'saveDriver') {
       const fields = driverInput(data)
-      if (!id) {
-        const added = await tx
-          .collection('drivers')
-          .add({
-            data: {
-              ...fields,
-              createdAt: Date.now(),
-              online: false,
-              lastSeenAt: 0,
-              status: 'active',
-              boundOpenid: '',
-              activeOrderId: '',
-            },
-          })
-        target = added._id
-        detail = '新增司机'
+      const record = await read(tx, 'drivers', id)
+      requireValue(record && !record.activeOrderId, '司机不存在或正在接单中')
+      await tx.collection('drivers').doc(id).update({ data: fields })
+      detail = '更新车辆及司机资料'
+    } else if (action === 'reviewDriver') {
+      requireValue(typeof input.approve === 'boolean')
+      const record = await read(tx, 'drivers', id)
+      requireValue(record && record.status === 'pending', '申请不存在或已处理')
+      const reviewedAt = Date.now()
+      if (input.approve) {
+        const user = await read(tx, 'users', record.boundOpenid)
+        requireValue(
+          user && user.status === 'active' && user.phone === record.phone && !user.driverId,
+          '申请人账号状态已变化，无法通过',
+        )
+        await tx.collection('drivers').doc(id).update({ data: { status: 'active', reviewedAt } })
+        await tx
+          .collection('users')
+          .doc(user._id)
+          .update({ data: { role: 'driver', driverId: id } })
+        detail = '通过司机申请'
       } else {
-        const record = await read(tx, 'drivers', id)
-        requireValue(record && !record.activeOrderId, '司机正在接单中')
-        const changed = record.phone !== fields.phone
-        if (changed && record.boundOpenid) {
-          const user = await read(tx, 'users', record.boundOpenid)
-          if (user?.driverId === id)
-            await tx
-              .collection('users')
-              .doc(user._id)
-              .update({ data: { driverId: '', role: 'passenger' } })
-        }
+        const reason = value(input.reason, 60)
         await tx
           .collection('drivers')
           .doc(id)
-          .update({
-            data: { ...fields, ...(changed ? { boundOpenid: '', online: false, lastSeenAt: 0 } : {}) },
-          })
-        detail = '更新车辆及司机资料'
+          .update({ data: { status: 'rejected', reason, reviewedAt } })
+        detail = '驳回：' + reason
       }
     } else if (action === 'driverStatus' || action === 'passengerStatus') {
       requireValue(typeof enabled === 'boolean')
@@ -125,6 +125,7 @@ async function mutate(db, adminId, { action, id, data = {}, enabled }) {
         record && (driver || record.role === 'passenger') && !record.activeOrderId,
         '账号类型不符或已有进行中的订单',
       )
+      if (driver) requireValue(['active', 'disabled'].includes(record.status), '请先审核该申请')
       const status = enabled ? 'active' : driver ? 'disabled' : 'blocked'
       await tx
         .collection(table)
@@ -176,6 +177,7 @@ async function handleAdmin(db, auth, input) {
     }
     case 'saveSettings':
     case 'saveDriver':
+    case 'reviewDriver':
     case 'driverStatus':
     case 'passengerStatus':
     case 'handleFeedback':

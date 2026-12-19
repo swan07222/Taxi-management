@@ -14,6 +14,7 @@ function fixture() {
     users: {},
     orders: {},
     drivers: {},
+    offers: {},
   }
   for (const id of ['r1', 'r2', 'd1', 'd2']) {
     const driver = id.startsWith('d')
@@ -43,9 +44,15 @@ function fixture() {
         point,
         read: async (table, id) => structuredClone(s[table][id]),
         update: async (table, id, patch) => Object.assign(s[table][id], patch),
-        insert: async (row) => {
-          const id = 'o' + Object.keys(s.orders).length
-          s.orders[id] = { ...row, _id: id }
+        set: async (table, id, row) => {
+          s[table][id] = { ...row, _id: id }
+        },
+        remove: async (table, id) => {
+          delete s[table][id]
+        },
+        insert: async (table, row) => {
+          const id = 'o' + Object.keys(s[table]).length
+          s[table][id] = { ...row, _id: id }
           return id
         },
       }
@@ -119,4 +126,32 @@ test('expiry releases the passenger even without a running client', async () => 
   const next = await send('r1', { ...create, requestId: 'request2' }, expiresAt)
   assert.equal(data.orders[id].status, 'expired')
   assert.equal(data.users.r1.activeOrderId, next.id)
+})
+
+test('offer feed holds only a grid cell and is withdrawn once taken', async () => {
+  const { data, send } = fixture()
+  const { id } = await send('r1', create)
+  assert.deepEqual(Object.keys(data.offers[id]).sort(), ['_id', 'cell', 'createdAt', 'expiresAt'])
+  assert.equal(data.offers[id].cell.length, 4)
+  await send('d1', { action: 'accept', id, location: pickup })
+  assert.equal(data.offers[id], undefined)
+})
+test('passengers cannot flood drivers with calls or call-and-cancel loops', async () => {
+  const { send } = fixture()
+  let now = 1000
+  for (let i = 0; i < 3; i++) {
+    const { id } = await send('r1', { ...create, requestId: 'cancel-loop-' + i }, now)
+    await send('r1', { action: 'cancel', id }, now + 1)
+    now += 10
+  }
+  await assert.rejects(send('r1', { ...create, requestId: 'cancel-loop-x' }, now), (e) => e.code === 'RATE_LIMITED')
+  const later = now + 31 * 60000
+  const { id } = await send('r1', { ...create, requestId: 'after-wait' }, later)
+  assert.ok(id)
+})
+test('business errors carry stable codes', async () => {
+  const { send } = fixture()
+  const { id } = await send('r1', create)
+  await send('d1', { action: 'accept', id, location: pickup })
+  await assert.rejects(send('d2', { action: 'accept', id, location: pickup }), (e) => e.code === 'ORDER_TAKEN')
 })
