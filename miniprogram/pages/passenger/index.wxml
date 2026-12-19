@@ -10,7 +10,7 @@
   <nav-bar>
    <view slot="right" class="row">
     <button wx:if="{{canDrive&&phase==='idle'}}" class="chip" bindtap="drive">司机端</button>
-    <button class="chip icon center" aria-label="我的" bindtap="account"><t-icon name="user" size="40rpx"/></button>
+    <button class="chip icon center" aria-label="我的" bindtap="account"><app-icon name="user" size="40rpx" color="var(--ink)"/></button>
    </view>
   </nav-bar>
  </view>
@@ -20,12 +20,12 @@
  </view>
  <view class="floats">
   <button class="float center sos" aria-label="紧急求助" bindtap="sos">SOS</button>
-  <button wx:if="{{phase==='idle'}}" class="float center" aria-label="回到当前位置" bindtap="locate"><t-icon name="gps" size="44rpx"/></button>
+  <button wx:if="{{phase==='idle'}}" class="float center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="44rpx" color="var(--ink)"/></button>
  </view>
 
  <view class="sheet">
   <view wx:if="{{connection}}" class="alert row">
-   <t-icon name="error-circle" size="40rpx"/>
+   <app-icon name="error-circle" size="40rpx" color="var(--danger)"/>
    <view class="grow"><view>网络连接不稳定</view><view class="t-s">{{connection}}</view></view>
    <button class="fix" bindtap="retry">重试</button>
   </view>
@@ -43,7 +43,7 @@
    <view class="divider"/>
    <place-row kind="destination" value="{{destination}}" placeholder="去哪儿（选填）" clearable bind:choose="choose" bind:clear="clear"/>
    <scroll-view wx:if="{{recent.length}}" class="recent" scroll-x enable-flex>
-    <button wx:for="{{recent}}" wx:key="*this" class="pill" data-index="{{index}}" bindtap="pickRecent"><t-icon name="time" size="28rpx"/><text class="ellipsis">{{item}}</text></button>
+    <button wx:for="{{recent}}" wx:key="*this" class="pill" data-index="{{index}}" bindtap="pickRecent"><app-icon name="time" size="28rpx" color="var(--ink-2)"/><text class="ellipsis">{{item}}</text></button>
    </scroll-view>
    <view class="nearby row t-s"><view class="dot {{available?'on':''}}"/>{{nearby}}</view>
    <button wx:if="{{!blocked}}" class="btn btn-primary btn-xl" disabled="{{busy||!pickup}}" bindtap="callTaxi">叫车</button>
@@ -73,7 +73,7 @@
       <plate-badge plate="{{plate}}"/>
       <view class="muted car">{{model}} · {{driverName}}</view>
      </view>
-     <button class="round center" aria-label="联系司机" bindtap="callDriver"><t-icon name="call" size="48rpx" color="var(--brand)"/></button>
+     <button class="round center" aria-label="联系司机" bindtap="callDriver"><app-icon name="call" size="48rpx" color="var(--brand)"/></button>
     </view>
     <view class="muted t-s">上车地点 {{pickup}}</view>
     <button class="btn-text btn-danger" disabled="{{busy}}" bindtap="cancel">取消叫车</button>

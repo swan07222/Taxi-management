@@ -11,7 +11,7 @@
   background: var(--canvas);
   color: var(--ink);
 }
-.label {
+.ct-label {
   font-size: var(--fs-l);
   font-weight: 700;
   color: var(--brand);
@@ -32,7 +32,7 @@
 .km {
   margin-top: var(--sp-6);
 }
-.place {
+.ct-place {
   margin-top: var(--sp-3);
   font-size: var(--fs-xxl);
   font-weight: 700;

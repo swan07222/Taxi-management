@@ -148,3 +148,42 @@ test('a refused navigation after login becomes a readable error', async () => {
   await goHome({ verified: true, driver: null })
   delete global.wx.reLaunch
 })
+test('page styles never collide with component class names (components share page styles)', () => {
+  const fs = require('node:fs'), path = require('node:path')
+  const classes = (f) => {
+    const s = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const out = new Set()
+    for (const [, sel] of s.matchAll(/([^{}]+)\{/g)) {
+      if (/^\s*(@|from|to|\d+%)/.test(sel)) continue
+      for (const [, c] of sel.matchAll(/\.([a-zA-Z][\w-]*)/g)) out.add(c)
+    }
+    return out
+  }
+  const dir = (d) => fs.readdirSync(d).map((n) => path.join(d, n, 'index.wxss')).filter(fs.existsSync)
+  for (const p of dir('miniprogram/pages'))
+    for (const c of dir('miniprogram/components')) {
+      const pc = classes(p)
+      const hit = [...classes(c)].filter((x) => pc.has(x))
+      assert.deepEqual(hit, [], p + ' vs ' + c)
+    }
+})
+test('every icon the screens use is bundled', () => {
+  const fs = require('node:fs'), path = require('node:path')
+  const { names, src } = require('../.test-build/components/app-icon/glyphs')
+  const { files } = require('../scripts/icons.cjs')
+  // the shipped files match glyphs.ts (regenerate with node scripts/icons.cjs)
+  for (const [f, body] of Object.entries(files()))
+    assert.equal(fs.readFileSync('miniprogram/assets/icons/' + f, 'utf8'), body, f + ' is stale')
+  const glyph = (n) => src(n, 'var(--ink-3)', false)
+  for (const d of ['miniprogram/pages', 'miniprogram/components'])
+    for (const n of fs.readdirSync(d)) {
+      const f = path.join(d, n, 'index.wxml')
+      if (!fs.existsSync(f)) continue
+      for (const [, expr] of fs.readFileSync(f, 'utf8').matchAll(/<app-icon[^>]*name="([^"]+)"/g)) {
+        // static names, or every quoted name inside a {{ }} expression
+        const list = expr.includes('{{') ? [...expr.matchAll(/'([^']+)'/g)].map((m) => m[1]) : [expr]
+        for (const name of list) assert.ok(names.includes(name) && fs.existsSync('miniprogram' + glyph(name)), f + ': ' + name)
+      }
+    }
+  assert.equal(glyph('missing'), '')
+})

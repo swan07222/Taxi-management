@@ -6,7 +6,8 @@ import { switchRole } from '../../services/session'
 let ride: PassengerController
 let map: WechatMiniprogram.MapContext
 Page({
-  data: { ready: false, error: '', busy: false, connection: '', phase: 'idle', mapLat: 0, mapLng: 0 },
+  // Strings the first render binds into components, so they never receive null before the first paint.
+  data: { ready: false, error: '', busy: false, connection: '', phase: 'idle', mapLat: 0, mapLng: 0, pickup: '', destination: '' },
   onLoad() {
     ride = new PassengerController({
       render: (data) => {

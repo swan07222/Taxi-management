@@ -9,15 +9,15 @@
   </view>
 
   <view class="group">
-   <button wx:if="{{role==='driver'}}" class="item row" data-page="guide" bindtap="open"><text class="grow">使用说明</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
-   <button wx:else class="item row" data-page="history" bindtap="open"><text class="grow">我的行程</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
-   <button wx:if="{{isDriver}}" class="item row" bindtap="swap"><text class="grow">切换到{{role==='driver'?'乘客端':'司机端'}}</text><t-icon name="swap" size="40rpx" color="var(--ink-3)"/></button>
-   <button wx:else class="item row" bindtap="apply"><text class="grow">申请成为司机</text><text class="faint t-s">{{application}}</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
-   <button class="item row" data-page="feedback" bindtap="open"><text class="grow">意见反馈</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:if="{{role==='driver'}}" class="item row" data-page="guide" bindtap="open"><text class="grow">使用说明</text><app-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:else class="item row" data-page="history" bindtap="open"><text class="grow">我的行程</text><app-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:if="{{isDriver}}" class="item row" bindtap="swap"><text class="grow">切换到{{role==='driver'?'乘客端':'司机端'}}</text><app-icon name="swap" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:else class="item row" bindtap="apply"><text class="grow">申请成为司机</text><text class="faint t-s">{{application}}</text><app-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button class="item row" data-page="feedback" bindtap="open"><text class="grow">意见反馈</text><app-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
   </view>
   <view class="group">
-   <button class="item row" data-page="service" bindtap="open"><text class="grow">服务协议</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
-   <button class="item row" data-page="privacy" bindtap="open"><text class="grow">隐私政策</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button class="item row" data-page="service" bindtap="open"><text class="grow">服务协议</text><app-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button class="item row" data-page="privacy" bindtap="open"><text class="grow">隐私政策</text><app-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
    <view class="item row between"><text>当前版本</text><text class="faint">{{version}}</text></view>
   </view>
   <button class="btn-text btn-danger" bindtap="logout">退出登录</button>

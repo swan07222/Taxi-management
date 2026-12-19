@@ -24,6 +24,11 @@ Page({
     reasons,
     steps: driverSteps,
     theme: 'dark' as Theme,
+    // Bound into status-strip before the first paint.
+    tone: 'idle',
+    text: '',
+    meta: '',
+    note: '',
   },
   onLoad() {
     const theme: Theme = wx.getStorageSync('driver-theme') === 'light' ? 'light' : 'dark'

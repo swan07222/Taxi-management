@@ -3,4 +3,4 @@
  "place-row":"/components/place-row/index",
  "step-bar":"/components/step-bar/index",
  "plate-badge":"/components/plate-badge/index",
- "t-icon":"/miniprogram_npm/tdesign-miniprogram/icon/icon"}}
+ "app-icon":"/components/app-icon/index"}}

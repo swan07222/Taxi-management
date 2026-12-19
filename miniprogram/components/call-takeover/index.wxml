@@ -1,12 +1,12 @@
 <view class="takeover" bindtouchstart="touch" catchtouchmove="noop">
  <view class="head row between">
-  <text class="label">附近有人叫车</text>
+  <text class="ct-label">附近有人叫车</text>
   <view class="ring center" style="background:conic-gradient(var(--brand) {{offer.ring}}deg, var(--line) 0)">
    <view class="ring-inner center num">{{offer.remaining}}</view>
   </view>
  </view>
  <view class="t-display num km">{{offer.distance}}</view>
- <view class="place">{{offer.pickup}}</view>
+ <view class="ct-place">{{offer.pickup}}</view>
  <view wx:if="{{offer.destination}}" class="to">去 {{offer.destination}}</view>
  <view class="actions">
   <button class="btn btn-primary grab" disabled="{{busy}}" aria-label="抢单，{{offer.pickup}}，{{offer.distance}}" bindtap="grab">抢单</button>

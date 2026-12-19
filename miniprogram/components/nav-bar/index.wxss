@@ -1,4 +1,4 @@
-.bar {
+.nb-bar {
   padding-left: var(--sp-4);
   padding-bottom: var(--sp-2);
   gap: var(--sp-2);

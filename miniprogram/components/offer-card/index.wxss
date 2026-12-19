@@ -11,7 +11,7 @@
   font-size: var(--fs-s);
   color: var(--ink-3);
 }
-.place {
+.oc-place {
   margin-top: var(--sp-1);
   font-size: var(--fs-xl);
   font-weight: 600;

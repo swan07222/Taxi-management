@@ -3,7 +3,7 @@
   <text class="km num">{{offer.distance}}</text>
   <text class="age num">{{offer.age}}</text>
  </view>
- <view class="place">{{offer.pickup}}</view>
+ <view class="oc-place">{{offer.pickup}}</view>
  <view wx:if="{{offer.destination}}" class="to">去 {{offer.destination}}</view>
  <button class="btn btn-primary grab" disabled="{{busy}}" aria-label="抢单，{{offer.pickup}}，{{offer.distance}}" bindtap="grab">抢单</button>
 </view>

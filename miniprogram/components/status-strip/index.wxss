@@ -9,18 +9,18 @@
   font-size: var(--fs-xl);
   font-weight: 700;
 }
-.dot {
+.ss-dot {
   width: 20rpx;
   height: 20rpx;
   border-radius: 50%;
   background: var(--ink-3);
   flex: none;
 }
-.dot.live {
+.ss-dot.live {
   background: var(--brand);
   animation: breathe 2s ease-in-out infinite;
 }
-.dot.warn {
+.ss-dot.warn {
   background: var(--warn);
 }
 .meta {

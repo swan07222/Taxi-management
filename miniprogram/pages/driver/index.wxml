@@ -6,11 +6,11 @@
   <button wx:if="{{error}}" class="btn btn-primary" bindtap="retry">重新连接</button>
  </view>
  <block wx:else>
-  <nav-bar title="金达莱 · 司机">
+  <nav-bar title="司机">
    <view slot="right" class="row">
     <button class="chip" bindtap="toggleTheme" aria-label="切换日间或夜间显示">{{theme==='dark'?'日间':'夜间'}}</button>
     <button wx:if="{{phase==='offline'}}" class="chip" bindtap="ride">乘客端</button>
-    <button class="chip icon center" aria-label="我的" bindtap="account"><t-icon name="user" size="40rpx" color="var(--ink)"/></button>
+    <button class="chip icon center" aria-label="我的" bindtap="account"><app-icon dark="{{theme==='dark'}}" name="user" size="40rpx" color="var(--ink)"/></button>
    </view>
   </nav-bar>
 
@@ -20,7 +20,7 @@
     <text wx:if="{{phase==='listening'}}" class="t-s faint">保持本页打开 · 手机接上充电</text>
     <text wx:else class="t-s faint">有人叫车会响铃并全屏提醒</text>
     <button class="sound row" bindtap="toggleSound" aria-label="{{sound?'关闭声音提醒':'开启声音提醒'}}">
-     <t-icon name="{{sound?'sound':'sound-mute'}}" size="40rpx" color="{{sound?'var(--brand)':'var(--ink-3)'}}"/>
+     <app-icon dark="{{theme==='dark'}}" name="{{sound?'sound':'sound-mute'}}" size="40rpx" color="{{sound?'var(--brand)':'var(--ink-3)'}}"/>
      <text class="{{sound?'':'faint'}}">声音{{sound?'开':'关'}}</text>
     </button>
    </view>
@@ -50,9 +50,9 @@
    <view wx:if="{{destination}}" class="t-l muted">去 {{destination}}</view>
    <view wx:if="{{away&&phase==='enRoute'}}" class="t-l num away">距离 {{away}}</view>
    <view class="dock">
-    <button wx:if="{{phase==='enRoute'}}" class="btn btn-primary btn-xl row" bindtap="navigate"><t-icon name="navigation-arrow" size="44rpx" color="var(--on-brand)"/><text class="gap">导航去上车点</text></button>
+    <button wx:if="{{phase==='enRoute'}}" class="btn btn-primary btn-xl row" bindtap="navigate"><app-icon dark="{{theme==='dark'}}" name="navigation-arrow" size="44rpx" color="var(--on-brand)"/><text class="gap">导航去上车点</text></button>
     <view class="row pair">
-     <button class="btn btn-outline grow row" bindtap="callPassenger"><t-icon name="call" size="40rpx" color="var(--ink)"/><text class="gap">联系乘客</text></button>
+     <button class="btn btn-outline grow row" bindtap="callPassenger"><app-icon dark="{{theme==='dark'}}" name="call" size="40rpx" color="var(--ink)"/><text class="gap">联系乘客</text></button>
      <button wx:if="{{phase==='enRoute'}}" class="btn btn-outline grow" disabled="{{busy}}" bindtap="advance">已到达</button>
     </view>
     <button wx:if="{{phase==='waiting'}}" class="btn btn-primary btn-xl" disabled="{{busy}}" bindtap="advance">乘客已上车</button>

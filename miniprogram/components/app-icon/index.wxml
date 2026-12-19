@@ -1,0 +1,1 @@
+<image wx:if="{{src}}" class="app-icon" src="{{src}}" style="width:{{size}};height:{{size}}" aria-hidden="true"/>

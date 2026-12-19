@@ -1,6 +1,6 @@
 <view class="strip">
  <view class="row line">
-  <view class="dot {{tone}}"/>
+  <view class="ss-dot {{tone}}"/>
   <text class="text grow">{{text}}</text>
  </view>
  <view class="row between meta num">

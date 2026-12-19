@@ -1,4 +1,4 @@
-.place {
+.pr-place {
   min-height: var(--tap);
   gap: var(--sp-3);
 }
@@ -17,7 +17,7 @@
   min-height: var(--tap);
   gap: var(--sp-2);
 }
-.label {
+.pr-label {
   font-size: var(--fs-s);
   color: var(--ink-3);
 }
@@ -25,7 +25,7 @@
   font-size: var(--fs-l);
   font-weight: 600;
 }
-.value.empty {
+.value.pr-empty {
   font-weight: 400;
   color: var(--ink-3);
 }
