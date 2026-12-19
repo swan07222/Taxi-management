@@ -1,0 +1,57 @@
+.takeover {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding: 18vh var(--sp-5) var(--sp-6);
+  background: var(--canvas);
+  color: var(--ink);
+}
+.label {
+  font-size: var(--fs-l);
+  font-weight: 700;
+  color: var(--brand);
+}
+.ring {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
+}
+.ring-inner {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 50%;
+  background: var(--canvas);
+  font-size: var(--fs-s);
+  font-weight: 700;
+}
+.km {
+  margin-top: var(--sp-6);
+}
+.place {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-xxl);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.to {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-l);
+  color: var(--ink-2);
+}
+.actions {
+  margin-top: auto;
+}
+.grab {
+  min-height: 160rpx;
+  font-size: var(--fs-xxl);
+  font-weight: 800;
+  border-radius: var(--r-l);
+}
+.skip {
+  margin-top: var(--sp-2);
+}

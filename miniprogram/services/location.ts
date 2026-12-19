@@ -7,12 +7,24 @@ export async function position(driver = false): Promise<Place> {
   const p = await wx.getLocation({ type: 'gcj02' })
   return { latitude: p.latitude, longitude: p.longitude, name: '当前位置' }
 }
+// Name a point through the server-side map key. Falls back to a generic label.
+export async function describe(p: Omit<Place, 'name'>): Promise<Place> {
+  const fallback = { ...p, name: '地图选点' }
+  const info = await request('reverse', { location: fallback }).catch(() => ({ address: '' }))
+  return { ...p, name: info.address || fallback.name }
+}
 export async function address(): Promise<Place> {
   const p = await position()
   const info = await request('reverse', { location: p }).catch(() => ({ address: '' }))
   return { ...p, name: info.address || p.name }
 }
+// Search for a place. The simulator offers its sample places instead of the map picker.
 export async function choose(): Promise<Place> {
+  if (simulator) {
+    const list = simulator.places.slice(0, 6)
+    const { tapIndex } = await wx.showActionSheet({ itemList: list.map((p) => p.name) })
+    return list[tapIndex]
+  }
   const p = await wx.chooseLocation({})
   return { name: (p.name || p.address).slice(0, 120), latitude: p.latitude, longitude: p.longitude }
 }
@@ -69,19 +81,4 @@ export class DutyTracker {
     this.latest = null
     this.last = null
   }
-}
-export async function emergency() {
-  const p = await address().catch(() => null)
-  const text = p
-    ? p.name === '当前位置'
-      ? '经纬度：' + p.longitude.toFixed(6) + '，' + p.latitude.toFixed(6)
-      : p.name
-    : '无法获取当前位置'
-  const res = await wx.showModal({
-    title: '紧急求助',
-    content: '当前位置：' + text + '。' + (simulator ? '演示模式不会拨号。' : '是否拨打 110？'),
-    confirmText: simulator ? '知道了' : '拨打 110',
-    showCancel: !simulator,
-  })
-  if (res.confirm && !simulator) wx.makePhoneCall({ phoneNumber: '110' })
 }

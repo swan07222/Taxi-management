@@ -2,6 +2,9 @@ import { request, simulator, toast, message } from '../../services/api'
 import { config } from '../../config'
 import { labels } from '../../services/dispatch'
 import { driverSteps } from '../../services/guide'
+import { current, preferredRole, signIn, switchRole } from '../../services/session'
+import type { Session } from '../../services/contract'
+
 const sections: Record<string, string> = {
   guide: '使用说明',
   history: '我的行程',
@@ -9,38 +12,55 @@ const sections: Record<string, string> = {
   service: '服务协议',
   privacy: '隐私政策',
 }
+// Client-supplied texts go into deployment config; until then a placeholder is shown.
+const pending = '运营方正在准备正式文本，上线前将在此展示。'
+
 Page({
   data: {
     ready: false,
-    demo: !!simulator,
-    driver: false,
-    name: '',
-    sub: '',
-    count: 0,
     page: '',
+    role: 'passenger',
+    phone: '',
+    driverName: '',
+    plate: '',
+    count: 0,
+    isDriver: false,
+    application: '',
     message: '',
     more: false,
     busy: false,
+    resettable: !!simulator,
     version: wx.getAccountInfoSync().miniProgram.version || '开发版',
-    agreement: config.agreement || '服务协议待运营方确认，当前仅供内部测试。',
+    agreement: config.agreement || pending,
     steps: driverSteps,
     items: [] as { id: string; name: string; label: string; time: string; end: string }[],
   },
-  async onLoad({ role }) {
+  async onLoad({ page }) {
+    if (page) {
+      this.setData({ ready: true })
+      this.open({ currentTarget: { dataset: { page } } } as unknown as WechatMiniprogram.TouchEvent)
+      return
+    }
     try {
-      const s = await request('login', {})
-      const d = role === 'driver' ? s.driver : null
-      this.setData({
-        ready: true,
-        driver: !!d,
-        name: d?.name || '乘客',
-        sub: d?.plate || s.phone || '未验证手机号',
-        count: d?.count || 0,
-      })
+      this.fill(current() || (await signIn()))
     } catch (e) {
       toast(message(e))
       wx.navigateBack()
     }
+  },
+  fill(s: Session) {
+    const role = s.driver ? preferredRole() : 'passenger'
+    const a = s.application
+    this.setData({
+      ready: true,
+      role,
+      phone: s.phone,
+      isDriver: !!s.driver,
+      driverName: s.driver?.name || '',
+      plate: s.driver?.plate || '',
+      count: s.driver?.count || 0,
+      application: a ? (a.status === 'pending' ? '审核中' : '未通过') : '',
+    })
   },
   open(e: WechatMiniprogram.TouchEvent) {
     const page = String(e.currentTarget.dataset.page || '')
@@ -48,12 +68,22 @@ Page({
       wx.openPrivacyContract({})
       return
     }
-    wx.setNavigationBarTitle({ title: sections[page] || '个人中心' })
+    wx.setNavigationBarTitle({ title: sections[page] || '我的' })
     this.setData({ page })
     if (page === 'history') {
       this.setData({ items: [] })
       void this.history()
     }
+  },
+  back() {
+    wx.setNavigationBarTitle({ title: '我的' })
+    this.setData({ page: '' })
+  },
+  apply() {
+    wx.navigateTo({ url: '/pages/apply/index' })
+  },
+  swap() {
+    switchRole(this.data.role === 'driver' ? 'passenger' : 'driver')
   },
   async history() {
     if (this.data.busy) return
@@ -88,9 +118,9 @@ Page({
     this.setData({ busy: true })
     try {
       await request('feedback', { content })
-      this.setData({ message: '', page: '' })
-      wx.setNavigationBarTitle({ title: '个人中心' })
-      toast(simulator ? '已保存至本机' : '感谢您的反馈')
+      this.setData({ message: '' })
+      this.back()
+      toast('感谢您的反馈')
     } catch (e) {
       toast(message(e))
     } finally {
@@ -101,29 +131,24 @@ Page({
     const answer = await wx.showModal({ title: '退出登录', content: '下次打开时需要重新登录。' })
     if (!answer.confirm) return
     try {
-      const s = await request('login', {})
-      if (s.driverOrder || s.passengerOrder) {
-        toast('请先完成当前订单')
-        return
-      }
+      const s = await signIn()
+      if (s.driverOrder || s.passengerOrder) return toast('请先完成当前订单')
       if (s.driver?.online) await request('duty', { online: false })
-      wx.removeStorageSync('pickup-' + s.uid)
       wx.setStorageSync('signedOut', true)
-      wx.reLaunch({ url: '/pages/index/index' })
+      wx.reLaunch({ url: '/pages/entry/index' })
     } catch (e) {
       toast(message(e))
     }
   },
   reset() {
-    if (!simulator) return
     wx.showModal({
       title: '重置演示数据？',
-      content: '清除本机的模拟行程和反馈，回到乘客首页。',
+      content: '清除本机的模拟行程、反馈和登录状态。',
       confirmText: '重置',
       success: ({ confirm }) => {
         if (confirm) {
           simulator?.reset()
-          wx.reLaunch({ url: '/pages/index/index' })
+          wx.reLaunch({ url: '/pages/entry/index' })
         }
       },
     })

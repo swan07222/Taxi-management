@@ -1,0 +1,11 @@
+<view class="place row">
+ <view class="mark {{kind}}"/>
+ <button class="row grow body" bindtap="choose" aria-label="{{label}}：{{value||placeholder}}">
+  <view class="grow">
+   <view wx:if="{{label}}" class="label">{{label}}</view>
+   <view class="value ellipsis {{value?'':'empty'}}">{{value||placeholder}}</view>
+  </view>
+  <t-icon wx:if="{{!clearable||!value}}" name="chevron-right" size="40rpx" color="var(--ink-3)"/>
+ </button>
+ <button wx:if="{{clearable&&value}}" class="clear center" aria-label="清除{{label}}" bindtap="clear"><t-icon name="close" size="36rpx" color="var(--ink-3)"/></button>
+</view>

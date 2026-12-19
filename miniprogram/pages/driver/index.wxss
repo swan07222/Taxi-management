@@ -1,0 +1,104 @@
+/* Page background behind the dark theme; matches .theme-dark --canvas in app.wxss. */
+page {
+  background: #0b100f;
+}
+.page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.chip {
+  min-height: 64rpx;
+  padding: 0 var(--sp-3);
+  margin-left: var(--sp-2);
+  border-radius: 32rpx;
+  border: 2rpx solid var(--line);
+  font-size: var(--fs-s);
+  line-height: 60rpx;
+}
+.chip.icon {
+  width: 64rpx;
+  padding: 0;
+}
+.tools {
+  padding: 0 var(--sp-4);
+  min-height: var(--tap);
+}
+.sound {
+  min-height: var(--tap);
+  gap: var(--sp-1);
+  font-size: var(--fs-m);
+}
+.list {
+  flex: 1;
+  height: 0;
+  padding: 0 var(--sp-4);
+  box-sizing: border-box;
+}
+.empty {
+  flex: 1;
+  padding: 14vh var(--sp-4) 0;
+}
+.lead {
+  margin-top: var(--sp-2);
+}
+.dock {
+  padding: var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.job {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-5) var(--sp-4) 0;
+}
+.job .dock {
+  margin-top: auto;
+  padding-left: 0;
+  padding-right: 0;
+}
+.place {
+  margin: var(--sp-2) 0;
+}
+.away {
+  margin-top: var(--sp-3);
+  color: var(--brand);
+}
+.pair {
+  gap: var(--sp-2);
+}
+.gap {
+  margin-left: var(--sp-2);
+}
+.guide {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  padding: 16vh var(--sp-5) var(--sp-6);
+  background: var(--canvas);
+  overflow-y: auto;
+}
+.step {
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+}
+.index {
+  width: 56rpx;
+  font-size: var(--fs-xl);
+  font-weight: 800;
+  color: var(--brand);
+  flex: none;
+}
+.guide .btn {
+  margin-top: var(--sp-6);
+}
+.hint {
+  margin-top: var(--sp-3);
+  text-align: center;
+}

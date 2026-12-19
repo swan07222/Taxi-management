@@ -18,9 +18,11 @@ export const places: Place[] = [
   { name: '火车站 · 出站口', latitude: 42.892, longitude: 129.513 },
 ]
 export const radius = 2500
-const key = 'jdl-demo-v1'
+const key = 'jdl-demo-v2'
 const passenger = 'demo-rider'
 export interface DemoState {
+  verified: boolean
+  application: null | 'pending'
   role: Role
   driver: Driver
   orders: Order[]
@@ -30,6 +32,8 @@ export interface DemoState {
 }
 function initial(): DemoState {
   return {
+    verified: false,
+    application: null,
     role: 'passenger',
     driver: {
       id: 'demo-driver',

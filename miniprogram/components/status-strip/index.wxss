@@ -1,0 +1,38 @@
+.strip {
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 2rpx solid var(--line);
+}
+.line {
+  gap: var(--sp-2);
+}
+.text {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+}
+.dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background: var(--ink-3);
+  flex: none;
+}
+.dot.live {
+  background: var(--brand);
+  animation: breathe 2s ease-in-out infinite;
+}
+.dot.warn {
+  background: var(--warn);
+}
+.meta {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-s);
+  color: var(--ink-2);
+}
+.warn {
+  color: var(--warn);
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}

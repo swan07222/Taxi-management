@@ -1,0 +1,34 @@
+page {
+  background: var(--surface);
+}
+.wrap {
+  padding: var(--sp-6) var(--sp-5);
+}
+.lead {
+  margin: var(--sp-2) 0 var(--sp-5);
+}
+.field {
+  display: flex;
+  align-items: center;
+  height: var(--tap);
+  border-bottom: 2rpx solid var(--line);
+  font-size: var(--fs-l);
+}
+.label {
+  width: 160rpx;
+  color: var(--ink-2);
+  flex: none;
+}
+.hint {
+  color: var(--ink-3);
+}
+.alert {
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-3);
+  border-radius: var(--r-s);
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+.submit {
+  margin-top: var(--sp-6);
+}

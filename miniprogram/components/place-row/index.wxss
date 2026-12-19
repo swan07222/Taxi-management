@@ -1,0 +1,36 @@
+.place {
+  min-height: var(--tap);
+  gap: var(--sp-3);
+}
+.mark {
+  width: 18rpx;
+  height: 18rpx;
+  border-radius: 50%;
+  background: var(--brand);
+  flex: none;
+}
+.mark.destination {
+  border-radius: 4rpx;
+  background: var(--ink);
+}
+.body {
+  min-height: var(--tap);
+  gap: var(--sp-2);
+}
+.label {
+  font-size: var(--fs-s);
+  color: var(--ink-3);
+}
+.value {
+  font-size: var(--fs-l);
+  font-weight: 600;
+}
+.value.empty {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.clear {
+  width: var(--tap);
+  height: var(--tap);
+  margin-right: calc(-1 * var(--sp-3));
+}

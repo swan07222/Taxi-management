@@ -1,0 +1,9 @@
+<view class="steps row">
+ <block wx:for="{{labels}}" wx:key="*this">
+  <view wx:if="{{index}}" class="bar grow {{index<=step?'done':''}}"/>
+  <view class="step {{index<step?'done':index===step?'now':''}}">
+   <view class="dot"/>
+   <text class="name">{{item}}</text>
+  </view>
+ </block>
+</view>

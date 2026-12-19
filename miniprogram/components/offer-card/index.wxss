@@ -1,0 +1,28 @@
+.card {
+  padding: var(--sp-4) 0;
+  border-bottom: 2rpx solid var(--line);
+}
+.km {
+  font-size: var(--fs-xxl);
+  font-weight: 800;
+  line-height: 1.1;
+}
+.age {
+  font-size: var(--fs-s);
+  color: var(--ink-3);
+}
+.place {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.to {
+  margin-top: var(--sp-1);
+  color: var(--ink-2);
+}
+.grab {
+  margin-top: var(--sp-3);
+  min-height: var(--tap-l);
+  font-size: var(--fs-xl);
+}

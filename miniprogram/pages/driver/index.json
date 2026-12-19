@@ -1,0 +1,7 @@
+{"navigationStyle":"custom","navigationBarTextStyle":"white","backgroundColor":"#0b100f","backgroundColorTop":"#0b100f","usingComponents":{
+ "nav-bar":"/components/nav-bar/index",
+ "status-strip":"/components/status-strip/index",
+ "offer-card":"/components/offer-card/index",
+ "call-takeover":"/components/call-takeover/index",
+ "action-sheet":"/components/action-sheet/index",
+ "t-icon":"/miniprogram_npm/tdesign-miniprogram/icon/icon"}}

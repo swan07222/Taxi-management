@@ -1,0 +1,7 @@
+<view wx:if="{{show}}" class="scrim" catchtap="close" catchtouchmove="noop">
+ <view class="sheet" catchtap="noop">
+  <view class="title">{{title}}</view>
+  <button wx:for="{{options}}" wx:key="*this" class="option" data-i="{{index}}" bindtap="pick">{{item}}</button>
+  <button class="option cancel" bindtap="close">返回</button>
+ </view>
+</view>

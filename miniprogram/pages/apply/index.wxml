@@ -1,0 +1,18 @@
+<view wx:if="{{ready}}" class="wrap">
+ <block wx:if="{{status==='pending'}}">
+  <view class="t-xxl">审核中</view>
+  <view class="muted lead">已提交司机申请，运营方审核通过后，重新打开小程序即可进入司机端。</view>
+ </block>
+ <block wx:else>
+  <view wx:if="{{status==='rejected'}}" class="alert">
+   <view class="t-l">申请未通过</view>
+   <view class="t-s">{{reason||'请核对资料后重新提交'}}</view>
+  </view>
+  <view class="t-xl">填写车辆信息</view>
+  <view class="muted lead">手机号 {{phone}} 将作为接单联系电话。</view>
+  <view class="field"><text class="label">姓名</text><input class="grow" maxlength="30" placeholder="真实姓名" placeholder-class="hint" data-field="name" value="{{name}}" bindinput="input"/></view>
+  <view class="field"><text class="label">车牌号</text><input class="grow num" maxlength="10" placeholder="如 吉H12345" placeholder-class="hint" data-field="plate" value="{{plate}}" bindinput="input"/></view>
+  <view class="field"><text class="label">车型</text><input class="grow" maxlength="50" placeholder="如 大众捷达" placeholder-class="hint" data-field="model" value="{{model}}" bindinput="input"/></view>
+  <button class="btn btn-primary submit" disabled="{{busy}}" bindtap="submit">提交申请</button>
+ </block>
+</view>

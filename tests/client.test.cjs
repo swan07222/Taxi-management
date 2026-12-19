@@ -10,6 +10,8 @@ const session = {
   verified: true,
   blocked: false,
   driver: null,
+  application: null,
+  phone: '138****0000',
   passengerOrder: '',
   driverOrder: '',
   radius: 2500,
@@ -21,6 +23,7 @@ const timer = global.setInterval
 global.wx = {
   getStorageSync: () => false,
   setStorageSync: () => {},
+  removeStorageSync: () => {},
   requirePrivacyAuthorize: async () => {},
   getLocation: async () => location,
   requestSubscribeMessage: ({ fail }) => {
@@ -63,31 +66,51 @@ global.wx = {
     }),
   },
 }
-const { RideController } = require('../.test-build/pages/index/controller')
-test('live transport can call after subscription refusal, watch only own order, follow arrival and stop on hide', async () => {
+const { PassengerController, phaseOf } = require('../.test-build/pages/passenger/controller')
+const { homeFor } = require('../.test-build/services/session')
+test('passenger phases follow the order status', () => {
+  assert.equal(phaseOf(null), 'idle')
+  assert.deepEqual(
+    ['pending', 'accepted', 'arrived', 'completed', 'cancelled', 'expired'].map((status) => phaseOf({ status })),
+    ['calling', 'matched', 'arrived', 'done', 'closed', 'closed'],
+  )
+})
+test('login routes unverified users to binding and keeps drivers with work on the driver side', () => {
+  assert.equal(homeFor({ verified: false }), '/pages/entry/index')
+  assert.equal(homeFor({ verified: true, driver: null }), '/pages/passenger/index')
+  assert.equal(homeFor({ verified: true, driver: { online: true } }), '/pages/driver/index')
+  assert.equal(homeFor({ verified: true, driver: { online: false }, driverOrder: 'o' }), '/pages/driver/index')
+})
+test('passenger picks up the map point, calls after subscription refusal, watches only own order and stops on hide', async () => {
   const view = {}
-  const c = new RideController({ render: (data) => Object.assign(view, data) })
+  const left = []
+  const c = new PassengerController({ render: (data) => Object.assign(view, data), leave: (u) => left.push(u) })
   try {
     await c.show()
+    assert.equal(view.pickup, '取车点')
+    assert.equal(view.mapLat, 42)
+    await c['refresh']()
     assert.equal(view.available, 2)
-    assert.equal(view.canSwitch, false)
-    await c.run(() => c.primary())
+    await c.call()
     assert.deepEqual(calls.slice(-3), ['prompt', 'create', 'get'])
-    await c.refresh()
-    assert.equal(view.state, 'pending')
+    await c['refresh']()
+    assert.equal(view.phase, 'calling')
     active = {
       ...active,
       status: 'accepted',
-      driver: { name: '师傅', phone: 'test', plate: 'A', location },
+      driver: { name: '师傅', phone: 'test', plate: '吉H12345', model: '捷达', location },
     }
     listener.onChange()
-    await c.refresh()
-    assert.equal(view.phone, 'test')
+    await c['refresh']()
+    assert.equal(view.phase, 'matched')
+    assert.equal(view.plate, '吉H12345')
+    assert.equal(view.step, 0)
     assert.equal(closed, 1)
     c.hide()
     const count = calls.length
-    await c.refresh()
+    await new Promise((r) => setTimeout(r, 1300))
     assert.equal(calls.length, count)
+    assert.deepEqual(left, [])
   } finally {
     c.hide()
     global.setInterval = timer

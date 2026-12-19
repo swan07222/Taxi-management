@@ -5,6 +5,7 @@ export interface Session {
   blocked: boolean
   phone: string
   driver: null | { name: string; plate: string; online: boolean; count: number }
+  application: null | { status: 'pending' | 'rejected'; reason: string }
   passengerOrder: string
   driverOrder: string
   radius: number
@@ -31,6 +32,7 @@ export interface Offer {
   destination: string
   meters: number
   createdAt: number
+  expiresAt: number
 }
 export interface History {
   _id: string
@@ -40,7 +42,10 @@ export interface History {
   status: Status
 }
 export interface Operations {
-  login: [{ code?: string }, Session]
+  login: [Record<string, never>, Session]
+  sendCode: [{ phone: string }, { resendAfter: number }]
+  bindPhone: [{ phone: string; code: string }, { phone: string }]
+  apply: [{ name: string; plate: string; model: string }, { status: 'pending' }]
   availability: [{ location: Place }, { available: number }]
   reverse: [{ location: Place }, { address: string }]
   nearby: [{ location: Place }, Offer[]]
@@ -61,6 +66,8 @@ export type Request = <K extends keyof Operations>(
 ) => Promise<Operations[K][1]>
 export interface Simulator {
   request: Request
+  // Fake live offer feed: calls back when a demo call appears or ends.
+  watchOffers: (changed: () => void) => () => void
   places: Place[]
   role: () => Role
   changeRole: (role: Role) => void

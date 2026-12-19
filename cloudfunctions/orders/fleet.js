@@ -87,7 +87,7 @@ async function nearby(db, uid, { action, location }) {
       key: 'pickup',
       query: { status: 'pending', expiresAt: cmd.gt(now), passengerOpenid: cmd.neq(uid) },
     })
-    .project({ _id: 1, pickupAddress: 1, destinationAddress: 1, meters: 1, createdAt: 1 })
+    .project({ _id: 1, pickupAddress: 1, destinationAddress: 1, meters: 1, createdAt: 1, expiresAt: 1 })
     .end()
   return list.map((row) => ({
     id: row._id,
@@ -95,6 +95,7 @@ async function nearby(db, uid, { action, location }) {
     destination: row.destinationAddress || '',
     meters: row.meters,
     createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
   }))
 }
 module.exports = { duty, report, nearby, presenceUpdate }

@@ -1,0 +1,67 @@
+page {
+  background: var(--surface);
+}
+.bind {
+  padding: 22vh var(--sp-5) var(--sp-6);
+}
+.bind .logo {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: var(--r-l);
+  margin-bottom: var(--sp-4);
+}
+.lead {
+  margin: var(--sp-2) 0 var(--sp-6);
+}
+.field {
+  height: var(--tap);
+  border-bottom: 2rpx solid var(--line);
+  font-size: var(--fs-l);
+  gap: var(--sp-3);
+}
+.prefix {
+  color: var(--ink-2);
+}
+.hint {
+  color: var(--ink-3);
+}
+.send {
+  flex: none;
+  min-height: var(--tap);
+  line-height: var(--tap);
+  color: var(--brand);
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+.send.waiting {
+  color: var(--ink-3);
+}
+.consent {
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+  padding: var(--sp-1) 0;
+}
+.box {
+  width: 36rpx;
+  height: 36rpx;
+  margin-top: 2rpx;
+  border: 3rpx solid var(--ink-3);
+  border-radius: 50%;
+  flex: none;
+  box-sizing: border-box;
+  font-size: var(--fs-s);
+  color: var(--on-brand);
+}
+.box.on {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.submit {
+  margin-top: var(--sp-6);
+}
+.read {
+  margin-top: var(--sp-3);
+  min-height: var(--tap);
+  text-align: center;
+}

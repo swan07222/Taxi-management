@@ -10,8 +10,9 @@ function execute(input: Command): unknown {
     case 'login':
       return {
         uid: 'local',
-        phone: '139****1234',
-        verified: true,
+        phone: s.verified ? '139****1234' : '',
+        verified: s.verified,
+        application: s.application ? { status: s.application, reason: '' } : null,
         blocked: false,
         driver: { ...d, count: today(s) },
         driverOrder: d.activeId,
@@ -31,8 +32,23 @@ function execute(input: Command): unknown {
     }
     case 'availability':
       return { available: eligible(d, input.location, radius) ? 1 : 0 }
-    case 'reverse':
-      return { address: places[0].name }
+    case 'reverse': {
+      const nearest = [...places].sort(
+        (a, b) => distance(a, input.location) - distance(b, input.location),
+      )[0]
+      return { address: distance(nearest, input.location) < 400 ? nearest.name : '文化路附近' }
+    }
+    case 'sendCode':
+      if (!/^1\d{10}$/.test(input.phone)) throw Error('请输入正确的手机号')
+      wx.showModal({ title: '演示验证码', content: '演示模式不发送短信，验证码为 123456', showCancel: false })
+      return { resendAfter: 60 }
+    case 'bindPhone':
+      if (input.code !== '123456') throw Error('验证码不正确')
+      save({ ...s, verified: true })
+      return { phone: '139****1234' }
+    case 'apply':
+      save({ ...s, application: 'pending' })
+      return { status: 'pending' }
     case 'duty':
       s.driver.online = input.online
       save(s)
@@ -46,6 +62,7 @@ function execute(input: Command): unknown {
         destination: o.destination?.name || '',
         meters: distance(o.pickup, d.place),
         createdAt: o.createdAt,
+        expiresAt: o.expiresAt,
       }))
     case 'create':
       save({ ...s, pickup: input.pickup, destination: input.destination })
@@ -73,8 +90,21 @@ function execute(input: Command): unknown {
       return {}
   }
 }
+// Demo stand-in for the live offer feed: notices when the set of open demo calls changes.
+function watchOffers(changed: () => void) {
+  let last = offers(load()).map((o) => o.id).join()
+  const timer = setInterval(() => {
+    const next = offers(load()).map((o) => o.id).join()
+    if (next !== last) {
+      last = next
+      changed()
+    }
+  }, 2000)
+  return () => clearInterval(timer)
+}
 export const local = {
   request: (async (action, input) => execute({ ...input, action } as Command)) as Request,
+  watchOffers,
   places,
   role: () => load().role,
   changeRole: (role: Role) => save({ ...load(), role }),

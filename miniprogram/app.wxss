@@ -1,9 +1,80 @@
+/*
+ * Design tokens. Page and component styles use only these variables: no raw colours or sizes.
+ * Brand: replace --brand* with colours taken from the client's logo when it arrives.
+ */
 page {
-  background: #f3f6f5;
-  color: #132e29;
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-size: 32rpx;
+  --brand: #0b7a57;
+  --brand-strong: #075a40;
+  --brand-tint: #e7f1ed;
+  --on-brand: #ffffff;
+  --danger: #c4342b;
+  --danger-tint: #fbeceb;
+  --warn: #a95400;
+  --plate: #1c4fa6;
+  --on-plate: #ffffff;
+
+  --ink: #121917;
+  --ink-2: #4b5855;
+  --ink-3: #8b9794;
+  --line: #e2e7e5;
+  --surface: #ffffff;
+  --canvas: #f3f5f4;
+  --scrim: rgba(10, 16, 14, 0.48);
+
+  --fs-s: 26rpx;
+  --fs-m: 30rpx;
+  --fs-l: 34rpx;
+  --fs-xl: 44rpx;
+  --fs-xxl: 64rpx;
+  --fs-display: 112rpx;
+
+  --sp-1: 8rpx;
+  --sp-2: 16rpx;
+  --sp-3: 24rpx;
+  --sp-4: 32rpx;
+  --sp-5: 40rpx;
+  --sp-6: 48rpx;
+
+  --r-s: 12rpx;
+  --r-l: 28rpx;
+  --tap: 96rpx;
+  --tap-l: 120rpx;
+
+  --td-button-primary-bg-color: var(--brand);
+  --td-button-primary-border-color: var(--brand);
+  --td-button-primary-active-bg-color: var(--brand-strong);
+  --td-button-primary-active-border-color: var(--brand-strong);
+  --td-button-primary-color: var(--on-brand);
+  --td-button-large-height: var(--tap-l);
+  --td-button-large-font-size: var(--fs-l);
+
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: var(--fs-m);
+  line-height: 1.45;
 }
+
+/* Driver side: a dashboard tool, used at night. Same token names, darker values. */
+.theme-dark {
+  --brand: #36c48f;
+  --brand-strong: #27a676;
+  --brand-tint: #14302a;
+  --on-brand: #04130d;
+  --danger: #ff6a5f;
+  --danger-tint: #3a1715;
+  --warn: #ffb02e;
+  --ink: #f1f5f4;
+  --ink-2: #b0bcb9;
+  --ink-3: #74817e;
+  --line: #27302e;
+  --surface: #151b1a;
+  --canvas: #0b100f;
+  --scrim: rgba(0, 0, 0, 0.72);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
 button {
   padding: 0;
   margin: 0;
@@ -11,7 +82,7 @@ button {
   background: none;
   color: inherit;
   font-size: inherit;
-  line-height: 1.4;
+  line-height: inherit;
   border-radius: 0;
   text-align: left;
   overflow: visible;
@@ -20,57 +91,129 @@ button::after {
   border: none;
 }
 button[disabled] {
-  color: #adbbb7 !important;
+  opacity: 0.4;
 }
-.row,
-.center {
+
+.row {
   display: flex;
   align-items: center;
 }
 .center {
+  display: flex;
+  align-items: center;
   justify-content: center;
 }
 .between {
   justify-content: space-between;
 }
-.icon {
-  height: 46rpx;
-  width: 46rpx;
-  display: block;
-}
-.mini {
-  height: 37rpx;
-  width: 37rpx;
-  flex: none;
-}
-.title {
-  font-size: 38rpx;
-  font-weight: 700;
-  line-height: 1.36;
-}
-.small {
-  color: #5b706b;
-  font-size: 27rpx;
-}
-.green,
-.link {
-  color: #007f58;
-  font-weight: 600;
-}
-.link {
-  font-size: 29rpx;
-  padding: 16rpx 0 16rpx 20rpx;
-}
-.soft {
-  background: #e5f6ef;
-  color: #09543f;
-  border-radius: 22rpx;
-  font-weight: 600;
-  justify-content: center;
-  min-height: 88rpx;
+.grow {
   flex: 1;
+  min-width: 0;
 }
-.guard {
-  padding: 120rpx 40rpx;
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.t-display {
+  font-size: var(--fs-display);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -2rpx;
+}
+.t-xxl {
+  font-size: var(--fs-xxl);
+  font-weight: 800;
+  line-height: 1.1;
+}
+.t-xl {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.t-l {
+  font-size: var(--fs-l);
+  font-weight: 600;
+}
+.t-m {
+  font-size: var(--fs-m);
+}
+.t-s {
+  font-size: var(--fs-s);
+}
+.muted {
+  color: var(--ink-2);
+}
+.faint {
+  color: var(--ink-3);
+}
+
+/* Buttons: one primary per screen, then outline and text. Minimum target 96rpx. */
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-s);
+  font-size: var(--fs-l);
+  font-weight: 600;
   text-align: center;
+}
+.btn-primary {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.btn-primary.button-hover {
+  background: var(--brand-strong);
+}
+.btn-outline {
+  border: 2rpx solid var(--line);
+  color: var(--ink);
+}
+.btn-outline.button-hover {
+  background: var(--brand-tint);
+}
+.btn-danger {
+  color: var(--danger);
+}
+.btn-text {
+  min-height: var(--tap);
+  color: var(--ink-2);
+  font-size: var(--fs-m);
+  justify-content: center;
+  display: flex;
+  align-items: center;
+}
+.btn-xl {
+  min-height: var(--tap-l);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+}
+
+.link {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.state {
+  min-height: 100vh;
+  padding: 30vh var(--sp-6) 0;
+  box-sizing: border-box;
+  text-align: center;
+}
+.state .logo {
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: var(--r-l);
+}
+.state .t-xl {
+  margin: var(--sp-4) 0 var(--sp-2);
+}
+.state .btn {
+  margin-top: var(--sp-6);
 }

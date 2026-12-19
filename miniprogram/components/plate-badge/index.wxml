@@ -1,0 +1,1 @@
+<view class="plate"><view class="inner num">{{plate}}</view></view>

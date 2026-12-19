@@ -27,7 +27,6 @@ function stage(input, out) {
     'demo.ts',
     'local.ts',
     'runtime.ts',
-    'neighborhood.svg',
     'package.json',
     'package-lock.json',
     'config.ts',
@@ -48,11 +47,6 @@ function stage(input, out) {
   put(
     'miniprogram/services/runtime.ts',
     "import type {Simulator} from './contract'\nexport const simulator:Simulator|null=null\n",
-  )
-  const template = fs.readFileSync(path.join(client, 'pages/index/index.wxml'), 'utf8')
-  put(
-    'miniprogram/pages/index/index.wxml',
-    template.replace(/<block wx:if="{{demo}}">[\s\S]*?<\/block>/, ''),
   )
   const { cloudfunctionRoot, cloudfunctionTemplateRoot, ...project } = require('../project.config.json')
   put('project.config.json', { ...project, appid: config.appId })

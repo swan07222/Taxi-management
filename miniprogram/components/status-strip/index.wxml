@@ -1,0 +1,10 @@
+<view class="strip">
+ <view class="row line">
+  <view class="dot {{tone}}"/>
+  <text class="text grow">{{text}}</text>
+ </view>
+ <view class="row between meta num">
+  <text>{{meta}}</text>
+  <text class="{{tone==='warn'?'warn':''}}">{{note}}</text>
+ </view>
+</view>

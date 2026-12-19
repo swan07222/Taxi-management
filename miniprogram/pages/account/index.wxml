@@ -1,43 +1,49 @@
-<view wx:if="{{ready}}" class="container">
+<view wx:if="{{ready}}" class="wrap">
  <block wx:if="{{!page}}">
-  <view class="profile row">
-   <image class="avatar" src="/assets/logo.png"/>
-   <view><view class="title">{{name}}</view><view class="muted">{{sub}}{{demo?' · 演示账号':''}}</view></view>
+  <view class="profile">
+   <view class="t-xl">{{role==='driver'?driverName:'乘客'}}</view>
+   <view class="muted num">{{role==='driver'?plate+' · ':''}}{{phone}}</view>
   </view>
-  <view class="box">
-   <view wx:if="{{driver}}" class="row between item">今日完成<text class="green">{{count}} 单</text></view>
-   <button wx:if="{{driver}}" class="row item" data-page="guide" bindtap="open"><image class="icon" src="/assets/taxi.svg"/>使用说明<image class="mini" src="/assets/arrow.svg"/></button>
-   <button wx:else class="row item" data-page="history" bindtap="open"><image class="icon" src="/assets/clock.svg"/>我的行程<image class="mini" src="/assets/arrow.svg"/></button>
-   <button class="row item" data-page="feedback" bindtap="open"><image class="icon" src="/assets/chat.svg"/>意见反馈<image class="mini" src="/assets/arrow.svg"/></button>
+  <view wx:if="{{role==='driver'}}" class="stat row between">
+   <text class="muted">今日完成</text><text class="t-xl num">{{count}} 单</text>
   </view>
-  <view class="box">
-   <button class="row item" data-page="service" bindtap="open">服务协议<image class="mini" src="/assets/arrow.svg"/></button>
-   <button class="row item" data-page="privacy" bindtap="open">隐私政策<image class="mini" src="/assets/arrow.svg"/></button>
-   <view class="row item between">当前版本<text class="small">{{version}}</text></view>
+
+  <view class="group">
+   <button wx:if="{{role==='driver'}}" class="item row" data-page="guide" bindtap="open"><text class="grow">使用说明</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:else class="item row" data-page="history" bindtap="open"><text class="grow">我的行程</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:if="{{isDriver}}" class="item row" bindtap="swap"><text class="grow">切换到{{role==='driver'?'乘客端':'司机端'}}</text><t-icon name="swap" size="40rpx" color="var(--ink-3)"/></button>
+   <button wx:else class="item row" bindtap="apply"><text class="grow">申请成为司机</text><text class="faint t-s">{{application}}</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button class="item row" data-page="feedback" bindtap="open"><text class="grow">意见反馈</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
   </view>
-  <button class="clear" bindtap="logout">退出登录</button>
-  <button wx:if="{{demo}}" class="clear" bindtap="reset">重置演示数据</button>
+  <view class="group">
+   <button class="item row" data-page="service" bindtap="open"><text class="grow">服务协议</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <button class="item row" data-page="privacy" bindtap="open"><text class="grow">隐私政策</text><t-icon name="chevron-right" size="40rpx" color="var(--ink-3)"/></button>
+   <view class="item row between"><text>当前版本</text><text class="faint">{{version}}</text></view>
+  </view>
+  <button class="btn-text btn-danger" bindtap="logout">退出登录</button>
+  <button wx:if="{{resettable}}" class="btn-text" bindtap="reset">重置演示数据</button>
  </block>
+
  <block wx:else>
-  <button class="link" bindtap="open">返回个人中心</button>
   <block wx:if="{{page==='history'}}">
-   <view class="box" wx:if="{{!items.length&&!busy}}">暂无行程</view>
-   <view class="box" wx:for="{{items}}" wx:key="id">
-    <view class="row between"><text>{{item.name}}</text><text class="green">{{item.label}}</text></view>
-    <view wx:if="{{item.end}}">到 {{item.end}}</view><view class="small">{{item.time}}</view>
+   <view wx:if="{{!items.length&&!busy}}" class="empty muted">暂无行程</view>
+   <view wx:for="{{items}}" wx:key="id" class="trip">
+    <view class="row between"><text class="t-l grow ellipsis">{{item.name}}</text><text class="t-s muted">{{item.label}}</text></view>
+    <view wx:if="{{item.end}}" class="muted">到 {{item.end}}</view>
+    <view class="t-s faint num">{{item.time}}</view>
    </view>
-   <button wx:if="{{more}}" class="soft row" bindtap="history">加载更多</button>
+   <button wx:if="{{more}}" class="btn btn-outline" bindtap="history">加载更多</button>
   </block>
-  <view class="box" wx:elif="{{page==='guide'}}">
+  <view wx:elif="{{page==='guide'}}">
    <view wx:for="{{steps}}" wx:key="title" class="step row">
-    <view class="num center">{{index+1}}</view>
-    <view><view class="step-title">{{item.title}}</view><view class="muted">{{item.text}}</view></view>
+    <view class="index num">{{index+1}}</view>
+    <view class="grow"><view class="t-l">{{item.title}}</view><view class="muted">{{item.text}}</view></view>
    </view>
   </view>
-  <view class="box" wx:elif="{{page==='feedback'}}">
-   <textarea placeholder="请填写您的建议" maxlength="300" value="{{message}}" bindinput="input"/>
-   <button class="soft row" disabled="{{!message||busy}}" bindtap="send">{{demo?'保存至本机':'提交反馈'}}</button>
+  <view wx:elif="{{page==='feedback'}}">
+   <textarea class="input" placeholder="请填写您的建议（300 字以内）" maxlength="300" value="{{message}}" bindinput="input"/>
+   <button class="btn btn-primary" disabled="{{!message||busy}}" bindtap="send">提交反馈</button>
   </view>
-  <view wx:else class="box"><text selectable>{{page==='privacy'?'演示版使用模拟位置和虚构账号，行程和反馈保存在本机，可在个人中心重置。':agreement}}</text></view>
+  <view wx:else class="doc"><text selectable>{{agreement}}</text></view>
  </block>
 </view>

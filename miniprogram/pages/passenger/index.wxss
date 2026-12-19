@@ -1,0 +1,164 @@
+.screen {
+  position: relative;
+  height: 100vh;
+  overflow: hidden;
+}
+.map {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(var(--surface) 55%, transparent);
+}
+.chip {
+  min-height: 64rpx;
+  padding: 0 var(--sp-3);
+  margin-left: var(--sp-2);
+  border-radius: 32rpx;
+  background: var(--surface);
+  border: 2rpx solid var(--line);
+  font-size: var(--fs-s);
+  line-height: 60rpx;
+}
+.chip.icon {
+  width: 64rpx;
+  padding: 0;
+}
+
+/* Fixed centre pin: the map moves underneath it. Sits above the sheet's visual centre. */
+.pin {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.tag {
+  max-width: 480rpx;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-s);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.stem {
+  width: 4rpx;
+  height: 40rpx;
+  background: var(--ink);
+}
+.foot {
+  width: 16rpx;
+  height: 8rpx;
+  border-radius: 50%;
+  background: var(--scrim);
+}
+
+.floats {
+  position: absolute;
+  right: var(--sp-4);
+  bottom: 52vh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.float {
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2rpx solid var(--line);
+  color: var(--ink);
+}
+.sos {
+  color: var(--danger);
+  font-size: var(--fs-s);
+  font-weight: 800;
+}
+
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--sp-4) var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-radius: var(--r-l) var(--r-l) 0 0;
+  border-top: 2rpx solid var(--line);
+}
+.alert {
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-s);
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: var(--fs-s);
+}
+.note {
+  margin-bottom: var(--sp-2);
+}
+.divider {
+  height: 2rpx;
+  margin-left: 42rpx;
+  background: var(--line);
+}
+.nearby {
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+  color: var(--ink-2);
+}
+.dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.dot.on {
+  background: var(--brand);
+}
+.progress {
+  height: 6rpx;
+  margin: var(--sp-3) 0;
+  overflow: hidden;
+  border-radius: 3rpx;
+  background: var(--brand-tint);
+}
+.bar {
+  width: 30%;
+  height: 100%;
+  background: var(--brand);
+  animation: slide 1.6s ease-in-out infinite;
+}
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+.trip {
+  margin-bottom: var(--sp-4);
+}
+.driver {
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+.car {
+  margin-top: var(--sp-2);
+}
+.round {
+  width: var(--tap-l);
+  height: var(--tap-l);
+  border-radius: 50%;
+  background: var(--brand-tint);
+}

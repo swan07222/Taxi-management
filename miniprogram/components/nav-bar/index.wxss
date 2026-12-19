@@ -1,0 +1,16 @@
+.bar {
+  padding-left: var(--sp-4);
+  padding-bottom: var(--sp-2);
+  gap: var(--sp-2);
+  color: var(--ink);
+}
+.mark {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: var(--r-s);
+  flex: none;
+}
+.name {
+  font-size: var(--fs-l);
+  font-weight: 700;
+}
