@@ -1,15 +1,12 @@
-.plate {
+.pb-plate {
   display: inline-block;
-  padding: 6rpx;
-  border-radius: var(--r-s);
   background: var(--plate);
-}
-.inner {
-  padding: var(--sp-1) var(--sp-3);
-  border: 3rpx solid var(--on-plate);
-  border-radius: 8rpx;
   color: var(--on-plate);
-  font-size: var(--fs-xl);
-  font-weight: 800;
-  letter-spacing: 4rpx;
+  padding: 4px 12px;
+  font-size: var(--fs-xxl);
+  font-weight: 600;
+  letter-spacing: 1px;
+  line-height: 1.4;
+  border-radius: 5px;
+  word-break: break-all;
 }

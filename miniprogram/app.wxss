@@ -1,106 +1,136 @@
-/*
- * Design tokens. Page and component styles use only these variables: no raw colours or sizes.
- * Brand: replace --brand* with colours taken from the client's logo when it arrives.
- */
+/* Design 2. The masthead and primary action share taxi yellow in daylight. */
 page {
-  --brand: #0b7a57;
-  --brand-strong: #075a40;
-  --brand-tint: #e7f1ed;
-  --on-brand: #ffffff;
-  --danger: #c4342b;
-  --danger-tint: #fbeceb;
-  --warn: #a95400;
-  --plate: #1c4fa6;
-  --on-plate: #ffffff;
-
-  --ink: #121917;
-  --ink-2: #4b5855;
-  --ink-3: #8b9794;
-  --line: #e2e7e5;
-  --surface: #ffffff;
-  --canvas: #f3f5f4;
-  --scrim: rgba(10, 16, 14, 0.48);
-
-  --fs-s: 26rpx;
-  --fs-m: 30rpx;
-  --fs-l: 34rpx;
-  --fs-xl: 44rpx;
-  --fs-xxl: 64rpx;
-  --fs-display: 112rpx;
-
-  --sp-1: 8rpx;
-  --sp-2: 16rpx;
-  --sp-3: 24rpx;
-  --sp-4: 32rpx;
-  --sp-5: 40rpx;
-  --sp-6: 48rpx;
-
-  --r-s: 12rpx;
-  --r-l: 28rpx;
-  --tap: 96rpx;
-  --tap-l: 120rpx;
-
-  --td-button-primary-bg-color: var(--brand);
-  --td-button-primary-border-color: var(--brand);
-  --td-button-primary-active-bg-color: var(--brand-strong);
-  --td-button-primary-active-border-color: var(--brand-strong);
-  --td-button-primary-color: var(--on-brand);
+  --action: #ffce1f;
+  --action-down: #eab709;
+  --on-action: #16160f;
+  --mast: var(--action);
+  --brand: var(--ink);
+  --brand-strong: #0c0c08;
+  --brand-tint: #fff3bf;
+  --on-brand: #fff;
+  --secondary: #243a68;
+  --info: #22548c;
+  --success: #087343;
+  --warn: #925000;
+  --danger: #b62e31;
+  --danger-tint: #fff0ee;
+  --disabled: #dde4e6;
+  --disabled-ink: #54636b;
+  --pickup: #d53019;
+  --destination: #24579a;
+  --plate: #173d80;
+  --on-plate: #fff;
+  --ink: #16160f;
+  --ink-2: #444447;
+  --ink-3: #606166;
+  --line: #e5e5e1;
+  --border: #cbcbc6;
+  --surface: #fff;
+  --canvas: #f6f6f3;
+  --scrim: rgba(9, 23, 36, 0.48);
+  --pressed: #efefeb;
+  --fs-s: 14px;
+  --fs-m: 16px;
+  --fs-l: 18px;
+  --fs-xl: 22px;
+  --fs-xxl: 28px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --edge: 40rpx;
+  --r-s: 10px;
+  --r-l: 16px;
+  --tap: 48px;
+  --tap-l: 60px;
+  --safe: calc(12px + env(safe-area-inset-bottom));
+  --td-button-primary-bg-color: var(--action);
+  --td-button-primary-border-color: var(--action);
+  --td-button-primary-active-bg-color: var(--action-down);
+  --td-button-primary-active-border-color: var(--action-down);
+  --td-button-primary-color: var(--on-action);
+  --td-button-primary-disabled-color: var(--disabled-ink);
+  --td-button-primary-disabled-bg: var(--disabled);
+  --td-button-primary-disabled-border-color: var(--disabled);
   --td-button-large-height: var(--tap-l);
-  --td-button-large-font-size: var(--fs-l);
-
+  --td-button-large-font: 800 calc(var(--fs-xl) + 2px)/1.3 -apple-system, 'PingFang SC', sans-serif;
+  --td-button-border-radius: var(--r-s);
   background: var(--canvas);
   color: var(--ink);
-  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: var(--fs-m);
-  line-height: 1.45;
+  font:
+    normal var(--fs-m)/1.5 -apple-system,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
 }
-
-/* Driver side: a dashboard tool, used at night. Same token names, darker values. */
 .theme-dark {
-  --brand: #36c48f;
-  --brand-strong: #27a676;
-  --brand-tint: #14302a;
-  --on-brand: #04130d;
-  --danger: #ff6a5f;
-  --danger-tint: #3a1715;
-  --warn: #ffb02e;
-  --ink: #f1f5f4;
-  --ink-2: #b0bcb9;
-  --ink-3: #74817e;
-  --line: #27302e;
-  --surface: #151b1a;
-  --canvas: #0b100f;
-  --scrim: rgba(0, 0, 0, 0.72);
+  --mast: var(--surface);
+  --brand: #ffda58;
+  --brand-strong: #ffce1f;
+  --brand-tint: #423817;
+  --on-brand: #16160f;
+  --pickup: #ff917d;
+  --destination: #9ccaff;
+  --secondary: #c5d7fa;
+  --info: #97c9ff;
+  --success: #7adcad;
+  --danger: #ff9994;
+  --danger-tint: #411e21;
+  --warn: #ffd093;
+  --ink: #f1f5f8;
+  --ink-2: #c3cfd7;
+  --ink-3: #a6b5bf;
+  --line: #2a3945;
+  --border: #495966;
+  --surface: #15212c;
+  --canvas: #0d1620;
+  --scrim: rgba(0, 0, 0, 0.65);
+  --pressed: #263846;
+  --disabled: #30404c;
+  --disabled-ink: #c3cfd7;
   background: var(--canvas);
   color: var(--ink);
 }
-
+view,
+button,
+scroll-view {
+  box-sizing: border-box;
+}
 button {
   padding: 0;
   margin: 0;
   border: 0;
-  background: none;
+  background: transparent;
   color: inherit;
   font-size: inherit;
-  line-height: inherit;
+  line-height: 1.4;
   border-radius: 0;
+  font-family: inherit;
   text-align: left;
   overflow: visible;
+  transition: background-color 0.12s;
 }
 button::after {
-  border: none;
+  border: 0;
+}
+.button-hover {
+  background: var(--pressed);
 }
 button[disabled] {
-  opacity: 0.4;
+  color: var(--disabled-ink);
 }
-
-.row {
+.row,
+.center,
+.btn,
+.btn-text {
   display: flex;
   align-items: center;
 }
-.center {
-  display: flex;
-  align-items: center;
+.center,
+.btn,
+.btn-text {
   justify-content: center;
 }
 .between {
@@ -118,26 +148,25 @@ button[disabled] {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-
-.t-display {
-  font-size: var(--fs-display);
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -2rpx;
+.wrap-text {
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.t-xxl,
+.t-xl,
+.t-l {
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-all;
 }
 .t-xxl {
   font-size: var(--fs-xxl);
-  font-weight: 800;
-  line-height: 1.1;
 }
 .t-xl {
   font-size: var(--fs-xl);
-  font-weight: 700;
-  line-height: 1.25;
 }
 .t-l {
   font-size: var(--fs-l);
-  font-weight: 600;
 }
 .t-m {
   font-size: var(--fs-m);
@@ -151,69 +180,202 @@ button[disabled] {
 .faint {
   color: var(--ink-3);
 }
-
-/* Buttons: one primary per screen, then outline and text. Minimum target 96rpx. */
-.btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.is-status {
+  color: var(--success);
+  font-weight: 600;
+}
+.link {
+  color: var(--ink);
+  font-weight: 600;
+}
+.btn,
+.btn-text {
   min-height: var(--tap);
-  padding: 0 var(--sp-4);
+  padding: 8px 12px;
+  text-align: center;
   border-radius: var(--r-s);
+}
+.btn {
   font-size: var(--fs-l);
   font-weight: 600;
-  text-align: center;
 }
 .btn-primary {
-  background: var(--brand);
-  color: var(--on-brand);
+  background: var(--action);
+  color: var(--on-action);
 }
 .btn-primary.button-hover {
-  background: var(--brand-strong);
+  background: var(--action-down);
 }
 .btn-outline {
-  border: 2rpx solid var(--line);
+  border: 1px solid var(--border);
   color: var(--ink);
 }
 .btn-outline.button-hover {
-  background: var(--brand-tint);
-}
-.btn-danger {
-  color: var(--danger);
+  background: var(--pressed);
 }
 .btn-text {
-  min-height: var(--tap);
   color: var(--ink-2);
-  font-size: var(--fs-m);
-  justify-content: center;
-  display: flex;
-  align-items: center;
+}
+.btn-danger,
+.problem {
+  color: var(--danger);
 }
 .btn-xl {
   min-height: var(--tap-l);
-  font-size: var(--fs-xl);
-  font-weight: 700;
+  font-size: calc(var(--fs-xl) + 2px);
+  font-weight: 750;
 }
-
-.link {
-  color: var(--brand);
-  font-weight: 600;
+.btn[disabled] {
+  background: var(--disabled);
+  color: var(--disabled-ink);
 }
-
 .state {
   min-height: 100vh;
-  padding: 30vh var(--sp-6) 0;
-  box-sizing: border-box;
+  padding: 20vh var(--sp-6) var(--safe);
   text-align: center;
+  background: var(--surface);
 }
 .state .logo {
-  width: 128rpx;
-  height: 128rpx;
-  border-radius: var(--r-l);
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
 }
 .state .t-xl {
-  margin: var(--sp-4) 0 var(--sp-2);
+  margin: 14px 0 8px;
 }
 .state .btn {
-  margin-top: var(--sp-6);
+  margin-top: 24px;
+}
+.splash-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 28px;
+}
+.splash-dots view {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--action);
+  animation: splash-blink 1.2s ease-in-out infinite;
+}
+.splash-dots view:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.splash-dots view:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes splash-blink {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+.problem {
+  font-size: var(--fs-s);
+  margin: 10px 0;
+  word-break: break-all;
+}
+.nav-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  font-size: var(--fs-s);
+  font-weight: 500;
+  padding: 0 5px;
+  text-align: center;
+  color: var(--ink);
+}
+.nav-icon {
+  border-radius: 50%;
+  height: 44px;
+  width: 44px;
+}
+.form-row {
+  min-height: 58px;
+  margin-top: 12px;
+  border-radius: var(--r-s);
+  padding: 0 14px;
+  background: var(--canvas);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid transparent;
+}
+.form-row input {
+  height: 48px;
+  font-size: var(--fs-l);
+  min-width: 0;
+}
+.hint {
+  color: var(--ink-3);
+  font-size: var(--fs-m);
+}
+.form-row:focus-within {
+  border-color: var(--ink);
+}
+.form-row.invalid {
+  border-color: var(--danger);
+}
+.card {
+  background: var(--surface);
+  border-radius: var(--r-s);
+  padding: 14px 16px;
+}
+.surface {
+  background: var(--surface);
+}
+.enter {
+  animation: appear 0.16s ease-out;
+}
+@keyframes appear {
+  from {
+    opacity: 0.74;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.route-stop {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 4px solid var(--pickup);
+  border-radius: 50%;
+}
+.route-end {
+  border-color: var(--destination);
+  border-radius: 3px;
+}
+.route-line {
+  position: absolute;
+  width: 0;
+  border-left: 2px dotted var(--border);
+}
+
+/* Two staggered rows stay square on any screen width. */
+.taxi-stripe {
+  height: 12px;
+  flex: none;
+  background-color: var(--action);
+  background-image:
+    linear-gradient(90deg, var(--on-action) 50%, transparent 50%),
+    linear-gradient(90deg, var(--on-action) 50%, transparent 50%);
+  background-size: 12px 6px;
+  background-position: 0 0, 6px 6px;
+  background-repeat: repeat-x;
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-dots view, .enter { animation: none; }
+  button { transition: none; }
 }

@@ -1,6 +1,6 @@
-const cloud = require('wx-server-sdk')
+const { connect } = require('./postgres.cjs')
 const { handleAdmin } = require('./service')
-cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV, throwOnNotFound: false })
+let database
 exports.main = async (event) => {
   const origin = process.env.ADMIN_ORIGIN
   const headers = {
@@ -14,8 +14,14 @@ exports.main = async (event) => {
     headers,
     body: JSON.stringify(body),
   })
-  const incoming = event.headers || {}
-  if (!origin || origin === '*' || (incoming.origin || incoming.Origin) !== origin)
+  const incoming = event?.headers || {}
+  if (
+    !origin ||
+    origin === '*' ||
+    origin === 'null' ||
+    (process.env.APP_ENV === 'prod' && !origin.startsWith('https://')) ||
+    (incoming.origin || incoming.Origin) !== origin
+  )
     return respond(403, { message: '请检查管理端访问地址' })
   Object.assign(headers, {
     'Access-Control-Allow-Origin': origin,
@@ -28,19 +34,25 @@ exports.main = async (event) => {
     const raw = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body
     const input = typeof raw === 'string' ? JSON.parse(raw) : raw
     const data = await handleAdmin(
-      cloud.database({ throwOnNotFound: false }),
+      (database ||= connect()),
       incoming.authorization || incoming.Authorization,
       input,
     )
     return respond(200, { data })
   } catch (error) {
-    const duplicate = String(error.message).includes('E11000')
-    if (!error.safe) console.error('Admin operation failed', error.errCode || error.name)
+    const duplicate = error.code === '23505'
+    if (!error.safe)
+      console.error(
+        JSON.stringify({
+          event: 'admin.failed',
+          reason: error.code || error.errCode || error.name,
+        }),
+      )
     return respond(error.status || 400, {
       message: error.safe
         ? error.message
         : duplicate
-          ? '手机号已存在'
+          ? '该车牌已绑定其他司机，请核实'
           : '操作失败，请检查输入或稍后重试',
     })
   }

@@ -1,6 +1,6 @@
 import { config } from '../config'
 import { simulator } from './runtime'
-import { cellsAround, ErrorCode } from './dispatch'
+import { ErrorCode } from './dispatch'
 import type { Request, Operations } from './contract'
 
 export { simulator }
@@ -16,7 +16,9 @@ export class ApiError extends Error {
     super(message)
   }
 }
+const tickets = new WeakMap<object, string>()
 let offset = 0
+let lastServerTime = 0
 export const now = () => Date.now() + offset
 async function invoke<K extends keyof Operations>(
   action: K,
@@ -25,7 +27,7 @@ async function invoke<K extends keyof Operations>(
   if (!config.environment) throw new ApiError('平台尚未配置', 'NOT_CONFIGURED')
   let reply
   try {
-    reply = await wx.cloud.callFunction({ name: 'orders', data: { action, ...input } })
+    reply = await wx.cloud.callFunction({ name: 'orders', data: { ...input, action } })
   } catch {
     throw new ApiError('网络异常，请检查网络后重试', 'NETWORK')
   }
@@ -35,14 +37,45 @@ async function invoke<K extends keyof Operations>(
     message?: string
     requestId?: string
     data: Operations[K][1]
+    realtime?: string
     serverTime: number
   }
   if (!result?.ok)
-    throw new ApiError(result?.message || '操作失败，请稍后重试', result?.code || 'INTERNAL', result?.requestId)
-  offset = result.serverTime - Date.now()
+    throw new ApiError(
+      result?.message || '操作失败，请稍后重试',
+      result?.code || 'INTERNAL',
+      result?.requestId,
+    )
+  // A delayed read must never move the clock back to an older response.
+  if (Number.isFinite(result.serverTime) && result.serverTime > lastServerTime) {
+    lastServerTime = result.serverTime
+    offset = result.serverTime - Date.now()
+  }
+  if (result.realtime && typeof result.data === 'object' && result.data)
+    tickets.set(result.data, result.realtime)
   return result.data
 }
-export const request: Request = simulator?.request || invoke
+// A screen cannot show anything until these reads answer, so they must not wait forever. Writes are
+// left alone: giving up on one that later succeeds would invite the user to send it twice.
+const reads: (keyof Operations)[] = ['login', 'get', 'history', 'nearby', 'availability', 'reverse']
+export function deadline<T>(reply: Promise<T>, ms = 15000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ApiError('连接超时，请重试', 'NETWORK')), ms)
+    reply.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+const send: Request = simulator?.request || invoke
+export const request: Request = (action, input) =>
+  reads.includes(action) ? deadline(send(action, input)) : send(action, input)
 
 export function codeOf(e: unknown): string {
   return e instanceof ApiError ? e.code : (e as { code?: string })?.code || ''
@@ -54,8 +87,7 @@ export function message(e: unknown) {
 export function toast(title: string) {
   wx.showToast({ title, icon: 'none' })
 }
-export function subscribe() {
-  const id = config.templateId
+export function subscribe(id = config.templateId) {
   if (simulator || !id) return Promise.resolve(false)
   return new Promise<boolean>((resolve) =>
     wx.requestSubscribeMessage({
@@ -66,42 +98,44 @@ export function subscribe() {
   )
 }
 type Stop = () => void
-// Passenger: wake when their own pending order changes. Returns null when live push is off.
-export function watchOrder(uid: string, id: string, changed: () => void, failed: () => void): Stop | null {
-  if (simulator || !config.watch) return null
-  try {
-    const watcher = wx.cloud
-      .database()
-      .collection('orders')
-      .where({ _id: id, passengerOpenid: uid })
-      .watch({ onChange: changed, onError: failed })
-    return () => void watcher.close()
-  } catch {
-    failed()
-    return null
+// Tickets belong to the exact authorized read. A late response cannot replace a newer feed.
+function listen(data: object, changed: Stop, failed: Stop): Stop | null {
+  const ticket = tickets.get(data)
+  if (!config.realtimeUrl || !ticket) return null
+  tickets.delete(data)
+  const socket = wx.connectSocket({
+    url: config.realtimeUrl,
+    header: { Authorization: 'Bearer ' + ticket },
+    success: () => {},
+    fail: failed,
+  })
+  let closed = false
+  const timeout = setTimeout(failed, 8000)
+  const stop = () => {
+    clearTimeout(timeout)
+    if (!closed) socket.close({ fail: () => {} })
+    closed = true
   }
+  socket.onOpen(() => {
+    clearTimeout(timeout)
+    if (closed) socket.close({ fail: () => {} })
+    else changed() // Reconcile any commits between the read and the handshake.
+  })
+  socket.onMessage(({ data }) => {
+    if (data === 'change') changed()
+  })
+  socket.onError(failed)
+  socket.onClose(() => {
+    if (!closed) {
+      closed = true
+      failed()
+    }
+  })
+  return stop
 }
-// Driver: wake when a call appears or ends in any grid cell the pickup radius can reach.
-// The feed holds no personal data; the server re-checks distance and eligibility on `nearby`.
-export function watchOffers(
-  around: { latitude: number; longitude: number },
-  radius: number,
-  changed: () => void,
-  failed: () => void,
-): { cells: string; stop: Stop } | null {
-  if (simulator) return { cells: 'demo', stop: simulator.watchOffers(changed) }
-  if (!config.watch) return null
-  const cells = cellsAround(around, radius)
-  const watchers: { close: () => Promise<unknown> }[] = []
-  try {
-    for (const cell of cells)
-      watchers.push(
-        wx.cloud.database().collection('offers').where({ cell }).watch({ onChange: changed, onError: failed }),
-      )
-  } catch {
-    watchers.forEach((w) => void w.close())
-    failed()
-    return null
-  }
-  return { cells: cells.join(','), stop: () => watchers.forEach((w) => void w.close()) }
+export function watchOrder(order: object, changed: Stop, failed: Stop) {
+  return simulator ? null : listen(order, changed, failed)
+}
+export function watchOffers(offers: object, changed: Stop, failed: Stop) {
+  return simulator ? simulator.watchOffers(changed) : listen(offers, changed, failed)
 }

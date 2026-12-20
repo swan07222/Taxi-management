@@ -1,1 +1,1 @@
-<view class="plate"><view class="inner num">{{plate}}</view></view>
+<view class="pb-plate num" aria-label="车牌号 {{plate}}">{{plate}}</view>

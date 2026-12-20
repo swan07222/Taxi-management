@@ -1,16 +1,38 @@
 .nb-bar {
-  padding-left: var(--sp-4);
-  padding-bottom: var(--sp-2);
-  gap: var(--sp-2);
-  color: var(--ink);
+  background: var(--mast);
+  padding-left: var(--edge);
+  padding-bottom: 4px;
+  min-height: 48px;
 }
-.mark {
-  width: 48rpx;
-  height: 48rpx;
-  border-radius: var(--r-s);
+.nb-logo {
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: 50%;
   flex: none;
+  margin-right: 7px;
 }
-.name {
-  font-size: var(--fs-l);
-  font-weight: 700;
+.nb-name {
+  line-height: 44px;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+@media (max-width: 355px) {
+  .nb-bar {
+    padding-left: 7px;
+  }
+  .nb-logo {
+    width: 27px;
+    height: 27px;
+    margin-right: 4px;
+  }
+  .nb-driver-logo {
+    display: none;
+  }
+  .nb-name {
+    font-size: 15px;
+  }
 }

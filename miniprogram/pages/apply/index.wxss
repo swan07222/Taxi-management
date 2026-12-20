@@ -1,35 +1,81 @@
-page {
+.application {
+  padding: 4px var(--edge) var(--safe);
+  min-height: 100vh;
   background: var(--surface);
 }
-.wrap {
-  padding: var(--sp-6) var(--sp-5);
+.form-section { padding: 16px 0 8px; }
+.form-cab {
+  width: 76px;
+  height: 30px;
+  transform: scaleX(-1);
 }
-.lead {
-  margin: var(--sp-2) 0 var(--sp-5);
-}
-.field {
-  display: flex;
-  align-items: center;
-  min-height: var(--tap);
-  padding: var(--sp-1) 0;
-  border-bottom: 2rpx solid var(--line);
-  font-size: var(--fs-l);
-}
-.label {
-  width: 4.5em;
-  color: var(--ink-2);
+.field-label {
   flex: none;
+  font-size: var(--fs-m);
+  width: 4.2em;
 }
-.hint {
-  color: var(--ink-3);
-}
-.alert {
-  margin-bottom: var(--sp-5);
-  padding: var(--sp-3);
-  border-radius: var(--r-s);
-  background: var(--danger-tint);
+.rejection {
   color: var(--danger);
+  background: var(--danger-tint);
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: var(--r-s);
 }
-.submit {
-  margin-top: var(--sp-6);
+.rejection .t-l {
+  margin-bottom: 4px;
+}
+.submit-area {
+  padding: 14px 0;
+}
+.submit-area .btn,
+.review .btn {
+  margin-top: 20px;
+}
+.review {
+  text-align: center;
+  padding: 10vh var(--sp-6) var(--safe);
+  min-height: 100vh;
+}
+.review .t-xxl {
+  margin: 10px 0 20px;
+}
+.review-plate {
+  margin-bottom: 8px;
+}
+.review-symbol {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 24px;
+  background: var(--action);
+  border-radius: 50%;
+}
+.accepted { background: #dcf5e7; }
+.review-check {
+  height: 30px;
+  width: 17px;
+  border: solid var(--success);
+  border-width: 0 5px 5px 0;
+  transform: translateY(-3px) rotate(45deg);
+}
+.review-clock {
+  width: 34px;
+  height: 34px;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  position: relative;
+}
+.review-clock::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 5px;
+  width: 6px;
+  height: 8px;
+  border: solid var(--ink);
+  border-width: 0 0 3px 3px;
+}
+@media (max-width: 355px) {
+  .form-row { gap: 8px; padding: 0 10px; }
+  .form-row input { font-size: var(--fs-m); }
+  .field-label { width: 4em; }
 }

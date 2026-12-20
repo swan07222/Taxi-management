@@ -1,0 +1,91 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { randomBytes } = require('node:crypto')
+const { WebSocket } = require('../realtime/node_modules/ws')
+const { gateway } = require('../realtime/index.cjs')
+const { ticket } = require('../cloudfunctions/orders/realtime')
+const { cell } = require('../cloudfunctions/orders/dispatch')
+test('live tickets can only wake their own audience once per handshake', { timeout: 6000 }, async (t) => {
+  const secret = randomBytes(32).toString('hex'),
+    seen = new Set()
+  let down = false,
+    ready = true
+  const live = gateway(
+    secret,
+    async (id) => {
+      if (down) throw Error('offline')
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    },
+    () => ready,
+  )
+  t.after(() => live.close())
+  live.server.listen(0, '127.0.0.1')
+  await once(live.server, 'listening')
+  const endpoint = 'http://127.0.0.1:' + live.server.address().port
+  assert.equal((await fetch(endpoint + '/health')).status, 200)
+  ready = false
+  assert.equal((await fetch(endpoint + '/health')).status, 503)
+  assert.equal((await fetch(endpoint + '/alive')).status, 200)
+  const open = async (token) => {
+    const socket = new WebSocket('ws://127.0.0.1:' + live.server.address().port + '/live', {
+      headers: { Authorization: 'Bearer ' + token },
+    })
+    await once(socket, 'open')
+    return socket
+  }
+  const key = ticket({ action: 'get' }, { status: 'pending', id: 'owned' }, secret)
+  for (const status of ['completed', 'cancelled', 'expired'])
+    assert.equal(ticket({ action: 'get' }, { status, id: 'owned' }, secret), undefined)
+  await assert.rejects(open(key), /503/)
+  ready = true
+  await assert.rejects(open(key + 'x'), /401/)
+  const passenger = await open(key)
+  await assert.rejects(open(key), /401/)
+  const location = { longitude: 129, latitude: 42 }
+  const driver = await open(ticket({ action: 'nearby', location }, [], secret))
+  let sent = 0
+  passenger.on('message', () => sent++)
+  let signals = 0
+  driver.on('message', () => signals++)
+  const update = once(driver, 'message')
+  live.notify('order:foreign')
+  for (let n = 0; n < 100; n++) live.notify('cell:' + cell(location))
+  assert.equal(String((await update)[0]), 'change')
+  const own = once(passenger, 'message')
+  live.notify('order:owned')
+  assert.equal(String((await own)[0]), 'change')
+  assert.equal(sent, 1)
+  assert.equal(signals, 1)
+  down = true
+  await assert.rejects(open(ticket({ action: 'nearby', location }, [], secret)), /401/)
+})
+
+test('shutdown closes an upgrade still waiting for a ticket claim', { timeout: 3000 }, async (t) => {
+  const secret = randomBytes(32).toString('hex')
+  const started = Promise.withResolvers()
+  const claim = Promise.withResolvers()
+  const live = gateway(secret, () => {
+    started.resolve()
+    return claim.promise
+  })
+  t.after(() => {
+    claim.resolve(true)
+    live.close()
+  })
+  live.server.listen(0, '127.0.0.1')
+  await once(live.server, 'listening')
+  const token = ticket({ action: 'get' }, { status: 'pending', id: 'owned' }, secret)
+  const ws = new WebSocket('ws://127.0.0.1:' + live.server.address().port + '/live', {
+    headers: { Authorization: 'Bearer ' + token },
+  })
+  const result = once(ws, 'open').then(
+    () => 'opened',
+    () => 'closed',
+  )
+  await started.promise
+  live.close()
+  assert.equal(await result, 'closed')
+})

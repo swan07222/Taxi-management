@@ -4,6 +4,7 @@ quickstart-backup/
 project.private.config.json
 *.log
 .env*
+!.env.example
 miniprogram/miniprogram_npm/
 admin/dist/
 release/

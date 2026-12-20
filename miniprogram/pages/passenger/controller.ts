@@ -1,13 +1,14 @@
 // Passenger flow as an explicit state machine:
 //   idle -> calling -> matched -> arrived -> done
 //                \-> closed (cancelled or expired) -> idle
-import { message, request, simulator, subscribe, toast, watchOrder, codeOf } from '../../services/api'
+import { message, request, subscribe, toast, watchOrder, codeOf } from '../../services/api'
 import { active, Place } from '../../services/dispatch'
 import type { Detail, Session } from '../../services/contract'
 import { describe, choose, position } from '../../services/location'
-import { signIn } from '../../services/session'
-import { Actions, Epoch, Poller } from '../../services/task'
-import { present } from './view'
+import { signIn, takePickup } from '../../services/session'
+import { Subscription } from '../../services/subscription'
+import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
+import { present, waitingTimes } from './view'
 
 export type Phase = 'idle' | 'calling' | 'matched' | 'arrived' | 'done' | 'closed'
 export function phaseOf(order: Detail | null): Phase {
@@ -37,10 +38,8 @@ export class PassengerController {
   order: Detail | null = null
   pickup: Place | null = null
   destination: Place | null = null
-  available = 0
+  available: number | null = null
   resolving = false
-  // Drivers who were near the pickup when the call went out, shown while waiting.
-  notified = 0
   locationOff = false
   recent: Place[] = []
   readonly actions: Actions
@@ -49,14 +48,26 @@ export class PassengerController {
     () => this.refresh(),
     () => this.tick(),
   )
-  private unwatch: (() => void) | null = null
-  private watchedId = ''
+  private subscription = new Subscription()
   private selection = 0
   private requestKey = ''
-  // Retry at once when the phone gets its connection back.
-  private online: WechatMiniprogram.OnNetworkStatusChangeCallback = ({ isConnected }) => {
-    if (isConnected) this.poller.soon()
-  }
+  private visible = false
+  private network = new NetworkRecovery(
+    () => void this.show(),
+    () => {
+      this.epoch.next()
+      this.poller.stop()
+      this.stopWatch()
+      this.available = null
+      this.paint()
+      const connection = '网络已断开，恢复后将自动刷新'
+      this.view.render({ connection, error: connection })
+    },
+    () => {
+      this.stopWatch()
+      this.poller.soon()
+    },
+  )
   constructor(private view: View) {
     this.actions = new Actions((busy) => view.render({ busy }))
   }
@@ -80,7 +91,6 @@ export class PassengerController {
         destination: this.destination,
         available: this.available,
         resolving: this.resolving,
-        notified: this.notified,
         locationOff: this.locationOff,
         recent: this.recent,
       }),
@@ -91,56 +101,77 @@ export class PassengerController {
     this.view.render({ mapLat: p.latitude, mapLng: p.longitude })
   }
   async show() {
+    this.hide()
+    this.visible = true
     const token = this.epoch.next()
+    this.network.start()
+    this.view.render({ error: '' })
     try {
       const s = await signIn()
       if (this.epoch.stale(token)) return
       if (!s.verified) return this.view.leave('/pages/entry/index')
       this.session = s
+      this.deadlineChecked = false
       this.recent = wx.getStorageSync(this.recentKey) || []
-      const id = s.passengerOrder || (simulator ? '' : wx.getStorageSync(this.lastKey))
+      const id = s.passengerOrder || wx.getStorageSync(this.lastKey)
       if (id && !s.blocked) {
-        const order = await request('get', { id })
+        const order = await request('get', { id }).catch((e) => {
+          // Only discard a local history pointer. A reservation reported by
+          // login must be reconciled before allowing another booking.
+          if (
+            s.passengerOrder ||
+            !['STATE_CHANGED', 'INVALID', 'FORBIDDEN', 'DRIVER_REVOKED'].includes(codeOf(e))
+          )
+            throw e
+          if (!this.epoch.stale(token)) wx.removeStorageSync(this.lastKey)
+          return null
+        })
         if (this.epoch.stale(token)) return
         this.order = order
-        this.pickup = order.pickup
-        this.destination = order.destination
-        this.recenter(order.pickup)
-      } else if (!this.order || active(this.order)) this.order = null
-      this.view.render({ ready: true, error: '' })
+        if (order) {
+          if (active(order)) this.watch(order)
+          this.requestKey = ''
+          this.locationOff = false
+          this.view.render({ unnamed: false })
+          this.pickup = order.pickup
+          this.destination = order.destination
+          this.recenter(order.pickup)
+        }
+      } else if (!this.order || active(this.order) || s.blocked) this.order = null
+      const selected = takePickup()
+      if (selected && !this.order && !s.blocked) this.pickup = selected
+      this.network.ready()
+      this.view.render({ ready: true, error: '', connection: '' })
       this.paint()
       this.poller.start()
-      wx.onNetworkStatusChange?.(this.online)
-      if (this.phase === 'idle' && !this.pickup) await this.locate()
+      if (this.phase === 'idle' && !this.pickup && !s.blocked) await this.locate()
       else if (this.pickup) this.recenter(this.pickup)
     } catch (e) {
-      if (!this.epoch.stale(token)) this.view.render({ ready: false, error: message(e) })
+      if (this.epoch.stale(token)) return
+      this.view.render({ ready: false, error: message(e) })
+      if (['NETWORK', 'INTERNAL'].includes(codeOf(e))) this.network.retry()
     }
   }
   hide() {
+    this.visible = false
     this.epoch.next()
+    this.selection++
+    if (this.resolving) {
+      this.pickup = null
+      this.resolving = false
+    }
     this.poller.stop()
     this.stopWatch()
-    // The typings give on/off different callback types for the same function.
-    wx.offNetworkStatusChange?.(this.online as unknown as WechatMiniprogram.OffNetworkStatusChangeCallback)
+    this.network.stop()
   }
   private stopWatch() {
-    this.unwatch?.()
-    this.unwatch = null
-    this.watchedId = ''
+    this.subscription.stop()
   }
-  private watch(id: string) {
-    if (this.watchedId === id || !this.session) return
-    this.stopWatch()
-    this.watchedId = id
-    this.unwatch = watchOrder(
-      this.session.uid,
-      id,
+  private watch(order: { id: string }) {
+    this.subscription.ensure(
+      order.id,
+      (changed, failed) => watchOrder(order, changed, failed),
       () => this.poller.soon(),
-      () => {
-        this.unwatch = null
-        this.poller.soon()
-      },
     )
   }
   // Returns the delay before the next refresh.
@@ -150,42 +181,65 @@ export class PassengerController {
     try {
       const o = this.order
       if (o && active(o)) {
-        if (o.status === 'pending') this.watch(o.id)
         const next = await request('get', { id: o.id })
-        if (this.epoch.stale(token)) return 1000
+        if (this.epoch.stale(token) || o !== this.order) return 1000
         this.order = next
-        if (next.status !== 'pending') this.stopWatch()
+        if (active(next)) this.watch(next)
+        else this.stopWatch()
         this.view.render({ connection: '' })
         this.paint()
-        if (next.status === 'pending') return this.unwatch ? 30000 : 5000
+        if (next.status === 'pending') return this.subscription.active ? 30000 : 5000
         return active(next) ? 10000 : 30000
       }
       if (!o && this.pickup && !this.resolving) {
         const selected = this.pickup
         const { available } = await request('availability', { location: selected })
-        if (this.epoch.stale(token) || selected !== this.pickup) return 1000
+        if (this.epoch.stale(token) || selected !== this.pickup || this.resolving) return 1000
         this.available = available
         this.view.render({ connection: '' })
         this.paint()
       }
       return 30000
     } catch (e) {
-      if (!this.epoch.stale(token)) this.view.render({ connection: message(e) })
+      if (!this.epoch.stale(token)) {
+        this.view.render({ connection: message(e) })
+        if (this.phase === 'idle') {
+          this.available = null
+          this.paint()
+        }
+      }
       return 10000
     }
   }
+  private deadlineChecked = false
   private tick() {
-    if (this.phase === 'calling') this.paint()
+    if (this.phase === 'calling' && this.order) {
+      const times = waitingTimes(this.order)
+      this.view.render(times)
+      if (times.checking && !this.deadlineChecked) {
+        this.deadlineChecked = true
+        this.poller.soon()
+      }
+    }
   }
   async locate() {
+    if (this.phase !== 'idle') return
+    this.view.render({ unnamed: false })
+    const selection = ++this.selection
+    this.locationOff = false
+    this.resolving = true
+    this.paint()
     const token = this.epoch.current
     try {
       const p = await position()
-      if (this.epoch.stale(token) || this.phase !== 'idle') return
+      if (this.epoch.stale(token) || selection !== this.selection || this.phase !== 'idle') return
       this.locationOff = false
       this.recenter(p)
       await this.moved(p)
     } catch {
+      if (this.epoch.stale(token) || selection !== this.selection) return
+      this.resolving = false
+      if (this.pickup) toast('无法定位，已保留原上车点')
       // Without a pickup the passenger needs a way forward, not a toast.
       this.locationOff = true
       this.paint()
@@ -215,11 +269,13 @@ export class PassengerController {
     if (this.phase !== 'idle') return
     const selection = ++this.selection
     this.resolving = true
-    this.available = 0
+    this.available = null
     this.paint()
     const place = await describe(p)
     if (selection !== this.selection || this.phase !== 'idle') return
-    this.pickup = place
+    this.pickup = place.name === '地图选点' ? null : place
+    this.locationOff = false
+    this.view.render({ unnamed: !this.pickup })
     this.resolving = false
     this.requestKey = ''
     if (this.destination && this.destination.name === place.name) this.destination = null
@@ -227,19 +283,24 @@ export class PassengerController {
     this.poller.soon()
   }
   async search(kind: 'pickup' | 'destination') {
-    if (this.phase !== 'idle') return
+    if (this.phase !== 'idle' || this.actions.running) return
     let place: Place
     try {
       place = await choose()
-    } catch {
+    } catch (e) {
+      if (!String((e as { errMsg?: string }).errMsg).includes('cancel'))
+        toast('未能打开地点搜索，请检查定位权限')
       return
     }
+    if (this.phase !== 'idle' || this.actions.running) return
     if (kind === 'pickup') {
       this.locationOff = false
       this.selection++
       this.resolving = false
       this.pickup = place
-      this.available = 0
+      this.view.render({ unnamed: false })
+      if (this.destination?.name === place.name) this.destination = null
+      this.available = null
       this.recenter(place)
       this.poller.soon()
     } else this.destination = place.name === this.pickup?.name ? null : place
@@ -257,44 +318,70 @@ export class PassengerController {
     if (!this.pickup || this.resolving) return toast('请先确定上车地点')
     const pickup = this.pickup,
       destination = this.destination
+    const token = this.epoch.current
     // The subscription prompt must stay inside the user's tap.
     const subscribed = await subscribe()
+    if (this.epoch.stale(token)) return
     this.requestKey ||= Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     const ticket = await request('create', { requestId: this.requestKey, pickup, destination, subscribed })
+    if (this.epoch.stale(token)) {
+      // A write may have committed during a reconnect. Restore from the server
+      // instead of painting a stale ticket or repeating the booking.
+      if (this.visible) await this.show()
+      return
+    }
+    this.deadlineChecked = false
     this.requestKey = ''
-    this.notified = this.available
+    this.order = { ...ticket, pickup, destination }
+    this.paint()
+    this.poller.soon()
     this.remember(destination)
-    if (!simulator) wx.setStorageSync(this.lastKey, ticket.id)
-    this.order = await request('get', { id: ticket.id })
+    wx.setStorageSync(this.lastKey, ticket.id)
+    const current = this.order
+    const next = await request('get', { id: ticket.id })
+    if (this.epoch.stale(token) || this.order !== current) return
+    this.order = next
+    if (this.visible && active(next)) this.watch(next)
     this.paint()
     this.poller.soon()
   }
   async cancel() {
     if (!this.order) return
     const id = this.order.id
+    const token = this.epoch.current
     await request('cancel', { id })
+    if (this.epoch.stale(token)) return
     this.stopWatch()
-    this.order = await request('get', { id })
+    const next = await request('get', { id })
+    if (this.epoch.stale(token) || this.order?.id !== id) return
+    this.order = next
+    this.view.render({ connection: '' })
     this.paint()
   }
   home() {
-    if (!simulator) wx.removeStorageSync(this.lastKey)
+    this.stopWatch()
+    wx.removeStorageSync(this.lastKey)
     this.order = null
+    this.view.render({ connection: '', unnamed: false })
     this.destination = null
     this.pickup = null
-    this.available = 0
+    this.available = null
     this.paint()
     void this.locate()
   }
   again() {
-    if (!simulator) wx.removeStorageSync(this.lastKey)
-    this.order = null
-    this.paint()
+    wx.removeStorageSync(this.lastKey)
     return this.call()
   }
   failed = async (e: unknown) => {
+    if (!this.visible) return
     toast(message(e))
-    if (codeOf(e) === 'PHONE_REQUIRED' || codeOf(e) === 'UNAUTHENTICATED') this.view.leave('/pages/entry/index')
+    if (['NETWORK', 'INTERNAL'].includes(codeOf(e))) {
+      this.view.render({ connection: '连接中断，请重试以确认叫车状态' })
+      if (this.requestKey) await this.show()
+    }
+    if (['PHONE_REQUIRED', 'UNAUTHENTICATED', 'TERMS_REQUIRED'].includes(codeOf(e)))
+      this.view.leave('/pages/entry/index')
     else if (codeOf(e) === 'STATE_CHANGED' || codeOf(e) === 'ACTIVE_ORDER') await this.show()
   }
 }

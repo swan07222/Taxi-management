@@ -1,23 +1,40 @@
+import { typeScale, driverTheme, paintChrome } from '../../services/display'
+import type { Detail, Session } from '../../services/contract'
 import { request, simulator, toast, message } from '../../services/api'
 import { config } from '../../config'
 import { labels } from '../../services/dispatch'
 import { driverSteps } from '../../services/guide'
-import { current, forget, preferredRole, signIn, switchRole } from '../../services/session'
-import type { Session } from '../../services/contract'
+import { forget, preferredRole, signIn, switchRole } from '../../services/session'
 
 const sections: Record<string, string> = {
-  guide: '使用说明',
+  guide: '接单帮助',
+  detail: '行程详情',
+  settings: '设置',
+  help: '叫车帮助',
   history: '我的行程',
   feedback: '意见反馈',
   service: '服务协议',
   privacy: '隐私政策',
 }
-// Client-supplied texts go into deployment config; until then a placeholder is shown.
-const pending = '运营方正在准备正式文本，上线前将在此展示。'
-
+const passengerHelp = [
+  { title: '在哪里上车？', text: '拖动地图对准上车点，也可以点「更改」搜索地点。目的地可不填。' },
+  { title: '如何联系司机？', text: '接单后点「联系司机」。上车前请核对车牌号。' },
+  { title: '一直没有司机接单怎么办？', text: '本次叫车超时后可更改上车点或重新叫车。' },
+  { title: '紧急情况怎么办？', text: '点地图上的 SOS，核对当前位置后确认拨打 110。' },
+]
 Page({
   data: {
+    font: typeScale(),
     ready: false,
+    error: '',
+    detailId: '',
+    detail: null as Detail | null,
+    detailTime: '',
+    detailStatus: '',
+    driverDark: false,
+    autoNight: false,
+    canSwap: false,
+    help: passengerHelp,
     page: '',
     role: 'passenger',
     phone: '',
@@ -30,54 +47,99 @@ Page({
     more: false,
     busy: false,
     resettable: !!simulator,
-    version: wx.getAccountInfoSync().miniProgram.version || '开发版',
-    agreement: config.agreement || pending,
+    version: wx.getAccountInfoSync().miniProgram.version || (simulator ? '本地演示' : '体验版'),
+    privacyPolicy:
+      config.privacyPolicy ||
+      (simulator
+        ? '本地演示使用示例位置和账号。演示行程和反馈保存在本机，可在「我的」中重置。'
+        : '隐私政策暂时无法加载。'),
+    agreement:
+      config.agreement ||
+      (simulator
+        ? '本地演示仅用于体验叫车流程。演示数据保存在本机，不会向真实司机派单。'
+        : '协议暂时无法加载，请稍后重试。'),
     steps: driverSteps,
-    items: [] as { id: string; name: string; label: string; time: string; end: string }[],
+    items: [] as { createdAt: number; id: string; name: string; label: string; time: string; end: string }[],
   },
-  async onLoad({ page }) {
-    if (page) {
-      this.setData({ ready: true })
-      this.open({ currentTarget: { dataset: { page } } } as unknown as WechatMiniprogram.TouchEvent)
-      return
-    }
+  onLoad({ page, id }) {
+    const section = page && Object.prototype.hasOwnProperty.call(sections, page) ? page : ''
+    this.setData({ page: section, detailId: id || '' })
+    wx.setNavigationBarTitle({ title: sections[section] || '我的' })
+  },
+  onShow() {
+    if (!this.data.ready || !this.data.page) void this.load()
+  },
+  async load() {
+    this.setData({ error: '' })
     try {
-      this.fill(current() || (await signIn()))
+      if (!['privacy', 'service'].includes(this.data.page)) {
+        const s = await signIn()
+        if (!s.verified) return wx.reLaunch({ url: '/pages/entry/index' })
+        this.fill(s)
+      }
+      if (this.data.page === 'detail') {
+        const detail = await request('get', { id: this.data.detailId })
+        this.setData({
+          detail,
+          detailTime: new Date(detail.createdAt).toLocaleString('zh-CN'),
+          detailStatus: labels[detail.status],
+        })
+      }
+      this.setData({ ready: true })
+      if (this.data.page === 'history') await this.history()
     } catch (e) {
-      toast(message(e))
-      wx.navigateBack()
+      this.setData({ ready: false, error: message(e) })
     }
   },
   fill(s: Session) {
-    const role = s.driver ? preferredRole() : 'passenger'
+    const role = s.driver
+      ? !simulator && (s.driver.online || s.driverOrder)
+        ? 'driver'
+        : preferredRole()
+      : 'passenger'
     const a = s.application
+    const preference = wx.getStorageSync('driver-theme')
+    const driverDark = role === 'driver' && driverTheme(preference) === 'dark'
+    paintChrome(driverDark)
     this.setData({
-      ready: true,
       role,
+      driverDark,
+      autoNight: preference === 'auto',
+      canSwap: !!simulator || (!s.driverOrder && !s.passengerOrder && !s.driver?.online),
       phone: s.phone,
       isDriver: !!s.driver,
       driverName: s.driver?.name || '',
       plate: s.driver?.plate || '',
       count: s.driver?.count || 0,
-      application: a ? (a.status === 'pending' ? '审核中' : '未通过') : '',
+      application: s.driver ? '已通过' : a ? (a.status === 'pending' ? '审核中' : '未通过') : '',
     })
   },
   open(e: WechatMiniprogram.TouchEvent) {
     const page = String(e.currentTarget.dataset.page || '')
-    if (page === 'privacy' && !simulator) {
-      wx.openPrivacyContract({})
-      return
-    }
-    wx.setNavigationBarTitle({ title: sections[page] || '我的' })
-    this.setData({ page })
-    if (page === 'history') {
-      this.setData({ items: [] })
-      void this.history()
-    }
+    if (page && sections[page]) wx.navigateTo({ url: '/pages/account/index?page=' + page })
+  },
+  detailPage(e: WechatMiniprogram.TouchEvent) {
+    wx.navigateTo({
+      url: '/pages/account/index?page=detail&id=' + encodeURIComponent(e.currentTarget.dataset.id),
+    })
+  },
+  setTheme(preference: 'light' | 'dark' | 'auto') {
+    wx.setStorageSync('driver-theme', preference)
+    const driverDark = driverTheme(preference) === 'dark'
+    this.setData({ autoNight: preference === 'auto', driverDark })
+    paintChrome(driverDark)
+  },
+  toggleNight() {
+    this.setTheme(this.data.autoNight ? 'light' : 'auto')
+  },
+  toggleDark() {
+    this.setTheme(this.data.driverDark ? 'light' : 'dark')
+  },
+  permissions() {
+    wx.openSetting({})
   },
   back() {
-    wx.setNavigationBarTitle({ title: '我的' })
-    this.setData({ page: '' })
+    wx.navigateBack()
   },
   apply() {
     wx.navigateTo({ url: '/pages/apply/index' })
@@ -87,15 +149,20 @@ Page({
   },
   async history() {
     if (this.data.busy) return
-    this.setData({ busy: true })
+    this.setData({ busy: true, error: '' })
     try {
-      const rows = await request('history', { offset: this.data.items.length })
+      const last = this.data.items[this.data.items.length - 1]
+      const rows = await request(
+        'history',
+        last ? { before: { createdAt: last.createdAt, id: last.id } } : {},
+      )
       this.setData({
         more: rows.length === 20,
         items: [
           ...this.data.items,
           ...rows.map((o) => ({
             id: o._id,
+            createdAt: o.createdAt,
             name: o.pickupAddress,
             label: labels[o.status],
             time: new Date(o.createdAt).toLocaleString('zh-CN'),
@@ -104,25 +171,26 @@ Page({
         ],
       })
     } catch (e) {
-      toast(message(e))
+      this.setData({ error: message(e) })
     } finally {
       this.setData({ busy: false })
     }
   },
   input(e: WechatMiniprogram.Input) {
-    this.setData({ message: e.detail.value })
+    this.setData({ message: e.detail.value, error: '' })
   },
   async send() {
     const content = this.data.message.trim()
-    if (!content || this.data.busy) return
-    this.setData({ busy: true })
+    if (this.data.busy) return
+    if (!content) return this.setData({ error: '请先填写反馈内容' })
+    this.setData({ busy: true, error: '' })
     try {
       await request('feedback', { content })
       this.setData({ message: '' })
       this.back()
       toast('感谢您的反馈')
     } catch (e) {
-      toast(message(e))
+      this.setData({ error: message(e) })
     } finally {
       this.setData({ busy: false })
     }

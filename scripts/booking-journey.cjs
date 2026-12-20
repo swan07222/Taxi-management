@@ -1,0 +1,75 @@
+// Run the same sequence against WeChat DevTools and the local component renderer.
+// Both adapters follow page navigation triggered by taps. No page methods or state injection.
+const assert = require('node:assert/strict')
+module.exports = async function booking({ screen, input, tap, check, destination }) {
+  // Sides are switched from 我的, the way a user does it.
+  async function swap() {
+    await tap('.nav-icon')
+    await screen('account', (s) => s.ready && !s.page, 'profile')
+    await tap('.nav-action')
+  }
+  await screen('entry', (s) => s.view === 'bind')
+  await input(0, '1234567890')
+  await tap('.check')
+  await tap('.nav-action')
+  await check((s) => s.wait > 0, 'demo verification code requested')
+  await input(1, '123456')
+  await tap('.btn-primary')
+  const rider = (phase) =>
+    screen(
+      'passenger',
+      (s) => s.localPreview && s.ready && !s.busy && s.phase === phase && !!s.pickup && !s.resolving,
+      phase,
+    )
+  const driver = (phase) =>
+    screen('driver', (s) => s.localPreview && s.ready && !s.busy && s.phase === phase, phase)
+  const pickup = (await rider('idle')).pickup
+  if (destination) await destination()
+  await tap('.book', 0, '.t-button')
+  await rider('calling')
+  await swap()
+  assert.match((await driver('offline')).meta, /2\.5 公里/)
+  await tap('.sound')
+  await check((s) => !s.sound, 'sound disabled')
+  await tap('.sound')
+  await check((s) => s.sound, 'sound enabled')
+  await tap('.btn-primary')
+  await driver('listening')
+  const { focus } = await check((s) => !!s.focus, 'incoming request')
+  assert.equal(focus.pickup, pickup)
+  assert.ok(focus.id)
+  await tap('.incoming', 0, '.btn-text')
+  await check((s) => !s.focus && s.offers[0]?.id === focus.id, 'offer retained after dismiss')
+  await tap('.request', 0, '.oc-grab')
+  assert.equal((await driver('enRoute')).pickup, pickup)
+  await swap()
+  assert.match((await rider('matched')).plate, /吉H/)
+  await swap()
+  await driver('enRoute')
+  await tap('.next')
+  await driver('waiting')
+  await swap()
+  await rider('arrived')
+  await swap()
+  await driver('waiting')
+  await tap('.btn-primary')
+  await driver('listening')
+  await tap('.btn-outline')
+  await driver('offline')
+  await swap()
+  await rider('done')
+  await tap('.btn-primary')
+  await rider('idle')
+  await tap('.nav-icon')
+  await screen('account', (s) => s.ready && !s.page && s.role === 'passenger', 'profile')
+  await tap('.menu')
+  const history = await screen('account', (s) => s.page === 'history' && s.items.length, 'history')
+  assert.equal(history.items[0].id, focus.id)
+  assert.equal(history.items[0].label, '已上车')
+  await tap('.trip')
+  const { detail } = await screen('account', (s) => s.ready && s.page === 'detail' && s.detail, 'detail')
+  assert.equal(detail.id, focus.id)
+  assert.equal(detail.status, 'completed')
+  assert.equal(detail.pickup.name, pickup)
+  console.log('PASS: the same request reached the driver, passenger, completed history and trip detail')
+}

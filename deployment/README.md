@@ -4,40 +4,122 @@ This repository contains code and configuration templates. No remote changes occ
 
 ## 1. WeChat and CloudBase
 
-- Verify the existing AppID in project.config.json. Confirm the approved service category, the privacy guide for location and phone number, foreground location, place selection, and location update permissions. Users sign in with WeChat only and bind a phone by SMS through the client's provider. WeChat's paid getPhoneNumber is not used.
+- Verify the existing AppID in project.config.json. Confirm the approved service category, the privacy guide for location and phone number, foreground location, place selection, and location update permissions. SMS binding uses the client's provider.
 - Use two CloudBase environments: **dev** for testing and **prod** for release. Copy deployment.example.json to deployment.dev.local.json and deployment.prod.local.json. Build with `npm run package:wechat -- dev` or `npm run package:wechat -- prod`. Never point a test build at prod.
-- Choose a new CloudBase environment associated with the Mini Program. Confirm support for Node transactions, geospatial indexes, geoNear and scheduled functions. Use document-level rules and watch only when supported. If watch is unavailable, turn it off and keep all direct database access denied.
-- Create the collections specified (including offers, smsCodes and smsPhones) in [database.json](database.json). The JSON is a setup reference. Apply the indexes and permissions in the environment and verify their effective state. Unique user phone, driver phone and admin username indexes must be in place before accepting writes. Create settings/default from settingsDocument and enter the actual city. All timestamps are epoch milliseconds. The reporting day uses UTC+8.
-- Set every collection to deny direct reads and writes. When watch is enabled, apply only the orders and offers read exceptions in database.json. The offers collection holds only a map cell and timestamps. Pickup addresses and phone numbers never appear in it, so signed-in drivers can watch it safely. Test that a second passenger cannot query another person's order. No client may write any collection. Administrative access is via the staff function only.
-- Populate admins with a username and a bcrypt passwordHash generated locally using a trusted password tool. Use a private password of at most 72 UTF-8 bytes. Never place a cleartext password in the database or client build. Use a dedicated server-only random signing key and configure gateway login throttling.
+- Keep WeChat identity, scheduled functions and subscription messages in CloudBase. Configure private network access from both functions to PostgreSQL. Only the API functions access application tables. Keep database credentials out of both client packages.
+
+### PostgreSQL and PostGIS
+
+Provision a dedicated PostgreSQL 16 database per environment with PostGIS installed in public. Create separate non-owner login roles named jdl_orders, jdl_admin and jdl_live with CONNECT on this database. Use unique credentials for each. If environments share a cluster, customize these role names in the grants file to isolate each environment. Run these migrations once in order using a migration role. Configure psql through the usual PG environment or service file. Check the selected host and database before running.
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 -f deployment/001_postgresql.sql
+psql -X -v ON_ERROR_STOP=1 -f deployment/002_postgis.sql
+psql -X -v ON_ERROR_STOP=1 -f deployment/003_permissions.sql
+psql -X -v ON_ERROR_STOP=1 -f deployment/004_pickup_events.sql
+psql -X -v ON_ERROR_STOP=1 -f deployment/005_sms_limits.sql
+psql -X -v ON_ERROR_STOP=1 -f deployment/006_operations.sql
+~~~
+
+The first file creates the jdl schema and default 2,500 metre, 300 second settings. The second adds the production spatial indexes. Both preserve GCJ-02 coordinates in longitude, latitude order. PostGIS filters candidates and the server uses the same spherical distance as the acceptance check. In staging set PG_POSTGIS=true. APP_ENV=prod always enables PostGIS. A local base-only test uses the native PostgreSQL point index.
+
+The third file grants the functions access to the required tables. The live gateway uses a dedicated connection for LISTEN with no access to application tables. Revoke schema creation privileges from runtime roles. Keep PostgreSQL private. Enable encrypted backups, point-in-time recovery and periodic restore drills.
+
+Before applying 006, check for shared plates. The index reserves a normalized plate for one active or disabled driver. Pending applications can share a plate until approval. If drivers take separate shifts in the same vehicle, resolve the fleet policy before applying this migration. The migration fails atomically on a conflict and never discards records.
+
+~~~sql
+SELECT upper(regexp_replace(plate,'[[:space:]·]','','g')) AS normalized_plate,count(*)
+FROM jdl.drivers WHERE status IN ('active','disabled')
+GROUP BY 1 HAVING count(*)>1;
+~~~
+
+Version 006 gives all existing and new staff dashboard-only access by default. Set each authorized administrator’s "staffRole" as the provisioning role before switching over the console and API together. Use a parameterized update keyed by staff ID and explicitly grant owner access to the designated platform administrator. Increment "sessionVersion" on role changes to revoke existing logins. Ordinary staff cannot change roles through the website.
+
+| staffRole | Scope |
+| --- | --- |
+| viewer | Aggregate dashboard |
+| support | Dashboard, masked passenger and order records, feedback |
+| operations | Dashboard, orders, feedback, dispatcher, driver review and management, masked exports |
+| owner | All of the above, passenger status, settings and audit history |
+
+Resolving an abandoned pickup also requires "canResolveOrders". Record a reason when suspending a driver or passenger. A suspension cannot interrupt an active pickup.
+
+Apply only the outstanding numbered migrations before updating the functions. Version 004 adds pickup status events. Version 005 adds the phone resend timestamp, daily SMS budget table and challenge expiry index. Both are additive. If the new application needs to roll back, leave these objects intact and redeploy the previous compatible artifacts. The previous version cannot enforce the new SMS budget. Keep the provider spending cap enabled. Older clients can continue polling. On a new installation, open 平台设置 and save the operating city before accepting bookings.
+
+- As the provisioning role, populate jdl.admins with a unique _id, a username and a bcrypt passwordHash generated locally using a trusted password tool. Use a private password of at most 72 UTF-8 bytes. Never place a cleartext password in the database or client build. Use a dedicated server-only random signing key and configure gateway login throttling.
 
 ## 2. Cloud functions
 
-Build with `npm run build` before deployment. Deploy both folders with their pinned package locks and cloud dependency installation. Use a Node runtime supporting Object.hasOwn. Configure the orders timer and OpenAPI permissions from cloudfunctions/orders/config.json. Do not expose orders as an anonymous HTTP service.
+Use [.env.example](../.env.example) as a reference when provisioning the variables below. Build with `npm run build` before deployment. Deploy both folders with their pinned package locks and cloud dependency installation. Use a Node runtime with fetch, URL.canParse and AbortSignal.timeout (Node 20 or newer). Configure the orders timer and OpenAPI permissions from cloudfunctions/orders/config.json. Do not expose orders as an anonymous HTTP service.
 
 | Function | Environment variable | Purpose |
 | --- | --- | --- |
-| orders | APP_ENV | `dev` or `prod`. In prod the development SMS provider is refused. |
-| orders | SMS_PROVIDER | Name of the SMS adapter in cloudfunctions/orders/sms.js. `dev` only logs the code. Add the client's provider as a new entry and keep its keys in environment variables. |
+| orders, admin, realtime | DATABASE_URL | Service-specific postgresql://user:password@host:5432/database without URL options. Encode credentials. Remote connections verify TLS. Use PG_CA_PEM for a private CA. |
+| orders, admin, realtime | PG_POOL_MAX | Optional positive integer per instance. Defaults to 4. Budget across all function instances and leave room for maintenance and a dedicated LISTEN session per gateway replica. Keep the gateway on a session connection if the functions use transaction pooling. |
+| orders, realtime | REALTIME_SECRET | Shared random key of at least 32 bytes, independent of SMS and staff keys. |
+| realtime | REDIS_URL | Private rediss:// URL with credentials. Only used to expire spent ticket IDs. |
+| realtime | APP_ENV, PORT | Set prod and the internal HTTP port, default 8080. |
+| orders | APP_ENV | Set `prod` for public release. Only `dev` allows the development SMS provider. Use `review` only in isolated reviewer environments. |
+| orders | TERMS_VERSION | Match the client’s termsVersion for the approved agreement and privacy policy. Change the version whenever either document changes. |
+| orders | SMS_DAILY_LIMIT | Optional whole number of provider attempts across all accounts per Beijing calendar day. Choose a value from the provider budget and expected registrations. Failed sends count because delivery may be uncertain. Unset leaves only the per-user and per-phone limits. |
+| orders | SMS_PROVIDER | Choose `gateway` for a compatible HTTPS service or `dev` for local logging in development only. |
+| orders | SMS_GATEWAY_URL | HTTPS endpoint accepting a JSON POST with string fields `phone` and `code`. It must respond within five seconds with HTTP 2xx and `{"accepted":true}` after accepting delivery. Redirects are refused. |
+| orders | SMS_GATEWAY_TOKEN | Bearer token for that service. Store as a cloud function secret. |
 | orders | SMS_CODE_SECRET | Random secret of at least 16 bytes. Codes are stored only as HMAC hashes. |
-| orders | TEST_PHONE, TEST_CODE | Shared test account that gets no SMS and may be bound by several WeChat accounts. Outside prod it defaults to `1234567890` / `123456`. In prod it is on only when both are set (for example during WeChat review); remove them afterwards. `TEST_PHONE=off` turns it off anywhere. |
+| orders | TEST_PHONE, TEST_CODE | Shared verification is blocked for production and unspecified environments. In `review` both values must be set. Only `dev` has sample defaults. Set TEST_PHONE to off to disable. |
 | orders | TENCENT_MAP_KEY | Server-side Tencent reverse geocoding. Confirm authorization and quota first. Without it, select a named pickup manually. |
 | orders | ACCEPT_TEMPLATE_ID | Same approved one-time subscription template ID as the Mini Program. |
 | orders | ACCEPT_TEMPLATE_FIELDS | JSON mapping approved template field IDs to the values name, plate, pickup, status or phone. For example, use `{"thing1":"plate"}` only if that field actually represents the vehicle plate. |
 | admin | ADMIN_ORIGIN | Exact HTTPS console origin including scheme and host, without a trailing slash. |
 | admin | ADMIN_TOKEN_SECRET | Independent random signing secret of at least 32 bytes, provisioned only in the function. |
 
-Use HTTPS gateway proxy integration for admin, passing the request body, Origin, Authorization and HTTP method. Permit POST and OPTIONS for the selected console origin. Restrict admin cloud invocation to the gateway. Verify preflight and successful and rejected sign-ins. A signed session expires after two hours. A notification failure does not undo an accepted pickup. Check function logs for failed sends. The timer processes up to 100 overdue calls per minute. Check backlog at expected peak volumes and adjust the batch before release if needed.
+Use HTTPS gateway proxy integration for admin, passing the request body, Origin, Authorization and HTTP method. Permit POST and OPTIONS for the selected console origin. Restrict admin cloud invocation to the gateway. Verify preflight and successful and rejected sign-ins. A signed session expires after two hours. A notification failure does not undo an accepted pickup. Check function logs for failed sends. The minute timer expires calls in atomic batches of 250. It stops starting new batches after eight seconds or 40 batches. Busy rows and conflicting reservations remain for a subsequent check. A failed batch can fall back to per-order processing. Check sweep fields **checked**, **remaining**, **failed** and **cleanupFailed**. Investigate a sustained backlog with the consistency check below. Each sweep also clears up to 1,000 expired SMS challenges while retaining quota counters. Measure backlog and function duration under peak traffic in staging. The timer also resumes up to five interrupted account deletions, processing up to 40 linked records per account per tick.
+
+### Live updates and capacity
+
+Run npm ci --prefix realtime and npm run build from the repository root. Deploy the realtime directory using its Dockerfile or npm start in that directory. Route wss://your-host/live through a TLS proxy with Upgrade and Authorization forwarding and an idle timeout above 60 seconds. Register the socket domain in WeChat. Set realtimeUrl to that URL in each release configuration. Rate limit handshakes and redact Authorization at the proxy. Configure restart on exit. Use /alive for process liveness and /health for readiness. A Redis outage makes readiness return 503 and prevents new connections. Existing sockets can continue receiving updates. A failed PostgreSQL listener check closes the gateway so clients switch to polling. Nearby driver signals are combined over 150 ms. Individual pickup events are forwarded immediately. Each replica uses a dedicated PostgreSQL session for LISTEN, so its connection must bypass transaction pooling. Size the API pooler using PG_POOL_MAX per warm function instance and cap function concurrency against measured capacity.
+
+Only an authorized active order read or nearby search can issue a ten-minute ticket. The gateway checks the signature and reserves the unique ticket ID in Redis until expiry. New connections fall back to polling if the ticket cache is offline. PostgreSQL sends a change signal after committing an offer insertion, removal or pickup status change. Clients re-read details through the authenticated API. Stop the gateway during a test and verify both polling and recovery. Measure latency, lock waits, CPU, pool wait time, dispatch search plans and timer backlog under representative traffic before choosing replica limits.
+
+### Operational checks
+
+- Alert on repeated **postgres.overloaded** events. Each API pool bounds its waiting queue at the greater of 64 or eight times PG_POOL_MAX. Check query latency, lock waits and total connections across replicas before increasing the pool size.
+- Alert on **expiry.batch_failed**, a missed timer, persistent **remaining**, notification failures or readiness failures. Check console freshness before acting on counts. The dashboard refreshes every 30 seconds while visible. Its acceptance rate measures today's calls that received an acceptance, including those later cancelled. Waiting counts include unexpired calls made before midnight.
+- Schedule encrypted managed backups and point-in-time recovery in each production database environment. Restore a snapshot to an isolated database before cutover and periodically thereafter. Keep SMS, notifications and public traffic disabled there. Run **psql -X -v ON_ERROR_STOP=1 -f deployment/check_dispatch.sql** with a maintenance role that can read all the dispatch tables. Expect zero in every column. Investigate any mismatched passenger, driver, presence or offer links before opening writes. The check returns counts only and never modifies records.
+- The local PostgreSQL test exercises pg_dump and pg_restore against temporary fixture data. Only an isolated restore from the actual backup service verifies the deployed recovery process.
+
+### Cutover and rollback
+
+1. For a fresh environment, initialize the schema above. For an existing installation, first take a consistent encrypted export and preserve the matching code, configuration and indexes. The SQL files create a new schema and do not import legacy data.
+2. Rehearse the conversion in isolation. Preserve IDs, verified bindings, consent versions, timestamps and history. Transform geographic points to longitude first, normalize empty references to SQL NULL, and reconcile duplicates before enabling writes. Do not copy live SMS challenges. Rotate staff sessions. Compare counts and ownership links and rehearse recovery.
+3. Pause new calls, let pending calls expire and resolve assigned pickups before switching writers. Import the final reconciled snapshot in a transaction, then deploy both functions, the gateway, staff console and Mini Program together. Require drivers to report fresh positions. Disable legacy direct reads and writes. Avoid concurrent writes to both databases.
+4. Check live authentication, geospatial search, dispatch, replay of lost replies, notifications, export and cancellation. If a rollback is needed, pause writes, reconcile any new orders and restore the matched deployment and data. Keep the original backup until reconciliation is complete.
+5. Set **canResolveOrders** to true only on staff accounts authorized to resolve abandoned pickups. Accepted or arrived orders are flagged after 30 minutes in that state. Verify both parties first. Resolution checks the current state, releases both reservations, stops queued notifications and logs the internal reason atomically. No automatic cancellation occurs.
+6. Monitor overdue pickups, expiry and notification backlog in the dashboard. Aggregate numbers are cached for up to ten seconds per warm instance. Alert on sustained backlog, slow calls and timer errors. Verify representative devices, provider delivery and network transitions with separate test accounts.
+
+### Recovery and access checks
+
+The acceptance transaction records a pending notification for subscribed orders when a template is configured. The timer retries up to 50 due notifications per tick in groups of five. Each attempt reserves delivery for 90 seconds. Retries stop after three attempts, five minutes, or a change of trip status. Check the notificationsChecked and notificationFailures counters and the notify.failed logs. Delivery can repeat if the provider accepts a message and its acknowledgment is lost. The order record remains authoritative.
+
+Set an admin account's status to disabled to reject new logins and existing sessions. Increment its numeric sessionVersion when changing a password or revoking earlier sessions, including before re-enabling an account. Older records without these fields default to active and version zero. Confirm a revoked session gets HTTP 401 on reads and writes.
 
 For the first test, confirm that the gateway passes the original origin and authorization headers. Confirm that a timer invocation supplies Type equal to Timer and TriggerName equal to expireOrders. Never expose the cleanup handler as a second HTTP endpoint.
 
 Every request writes one JSON log line with `requestId`, `action`, a hashed actor, `ms`, `ok` and an error `code`. Errors shown in the app include the same request ID, so a user's screenshot leads straight to the log line. In the CloudBase console, add an alarm on the orders function's error rate and on any `"code":"INTERNAL"` log lines.
 
-Built-in limits: 6 calls an hour per passenger, 3 passenger cancellations in 30 minutes, and per SMS code 60 s between resends, 5 minutes to expire and 5 wrong tries. Each user and each phone can receive at most 10 SMS codes a day.
+The service limits feedback to five submissions per account in a rolling minute. It also allows 6 calls an hour per passenger, 3 passenger cancellations in 30 minutes, and 60 seconds between SMS requests for the same phone or WeChat account, 5 minutes to expire and 5 wrong tries. Each user and each phone can receive at most 10 SMS codes a day.
+
+### Offline production check
+
+The optional one-time driver alert is disabled when driverTemplateId is empty. To test it, configure a separate approved subscription template with one text field. Set DRIVER_TEMPLATE_ID to the same value and DRIVER_TEMPLATE_FIELD to its thing field, for example thing1. The driver can opt in once while listening. For up to one hour the next qualifying request can notify up to five subscribed drivers within the configured radius. A fresh presence report within 60 seconds is required. A consumed subscription, failed send or expired location can mean no alert. The message contains no pickup address or passenger details.
+
+Keep background disabled unless approved for this Mini Program. If enabled, disclose location use before testing. Verify consent, denial, foreground return, locked screens, loss of signal and stopping duty on physical Android and iOS devices. Check that hidden-page reporting stops after the subscription is consumed or expires. Test a second booking without resubscribing. Confirm a booking succeeds even if WeChat delivery fails.
+
+Run **npm run check:production** in a protected build environment with deployment.prod.local.json and the production environment variables from the table above. The check compares versions and templates, rejects development SMS and configured test credentials and validates the local configuration without contacting services or displaying secrets. It cannot confirm deployment, delivery, provider compatibility, database permissions, backups, or actual device behavior. Never put cloud secrets into the client JSON.
 
 ## 3. Mini Program packaging
 
-Copy deployment.example.json to deployment.local.json. Enter the approved public settings only. Use the client-approved service agreement, environment ID and template ID. The default is foreground location. Enable background declarations only if approved. The driver should still keep the Mini Program visible to receive new calls. The foreground workflow never assumes background execution.
+Copy deployment.example.json to deployment.local.json. Enter the approved public settings only. Set `agreement` and `privacyPolicy` to the full client-approved plain texts. Set `termsVersion` to the version of that pair, matching `TERMS_VERSION` on the server. Enter the environment ID and template ID. The default is foreground location. Enable background declarations only if approved. The driver should still keep the Mini Program visible to receive new calls. The foreground workflow never assumes background execution.
 
 Spoken call alerts are off by default (`"voice": false`). To turn them on, first add the free plugin 微信同声传译 (AppID wx069ba97219f66d99) in the Mini Program backend under 设置 → 第三方设置 → 插件管理, then set `"voice": true`. The release build adds the plugin to app.json. Without the plugin in the backend, the build fails to compile. Drivers always get vibration and the chime, even if speech fails. The plugin allows 100 speech requests a minute and 20,000 a day.
 
@@ -45,23 +127,31 @@ Run `npm run package:wechat`. It creates a new timestamped release directory, ty
 
 ## 4. Staff site
 
-Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local, then run `npm --prefix admin run build`. Deploy admin/dist to the configured static site with its own approved domain. Do not put an admin password, map key or signing secret in a Vite variable. Verify that the deployed origin matches ADMIN_ORIGIN exactly. Staff cannot create users or drivers. A driver signs in to the mini program, binds a phone by SMS, then submits 我的 → 申请成为司机. Staff approve or reject (with a reason) under 司机审核. Staff can edit the name, plate and vehicle model, but the phone always comes from the SMS binding.
+Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local, then run `npm --prefix admin run build`. Deploy admin/dist to the configured static site with its own approved domain. Keep passwords, server map keys and signing secrets out of Vite variables. Verify that the deployed origin matches ADMIN_ORIGIN exactly. Staff cannot create users or drivers. A driver signs in to the mini program, verifies a phone, then submits 我的 → 申请成为司机. Staff approve or reject (with a reason) under 司机审核. Staff can edit the name, plate and vehicle model, but the phone always comes from a verified binding.
+
+The staff dispatch screen refreshes every 15 seconds while open. For the optional street layer, set VITE_TENCENT_MAP_KEY to a separate browser key restricted to the staff site's origin before building the console. Keep the server key private. Without the browser key the view shows a labeled north-up diagram of relative positions. The dispatch API returns at most 99 recently reporting vehicles and 99 active calls and flags truncation. A vehicle silent for more than 60 seconds appears in the disconnected list for up to ten minutes since its last report, without stale coordinates. Validate markers, filtering and failed refresh recovery with the staging account.
 
 ## 5. Connected acceptance
+
+- Keep the dispatch radius between 1 and 2500 metres. Existing higher settings are capped for lookup and acceptance. Save the desired value in 平台设置.
+- Try the optional pickup picker before login, then bind a number and verify the selected pickup survives. Try an app restart with an active order.
+- Check automatic night mode in 我的 → 设置 on the driver side. It runs from 19:00 to 06:00 in the phone's time zone. Manual day or night selection cancels the schedule.
+- Before a public release, back up data and index definitions and rehearse recovery into an isolated environment. Verify active order reservations, driver status, phone bindings and audit logs after restoration.
 
 - Use separate WeChat test identities. Check privacy consent, refusal, SMS binding (resend wait, wrong code, expiry, one phone per WeChat account), subsequent login, the driver application with approval and rejection, and passenger-only restrictions.
 - Account deletion (我的 → 注销账号): refused during an active trip; afterwards the phone is free to bind again, the order rows keep no phone, and a banned account stays banned. Turn location permission off and check the 打开定位设置 screens on both sides; turn the network off and on and check that the app recovers by itself.
 - Test a manual pickup away from the device and a destination-free call. Test inside and outside 2,500 metres. Verify that offline, stale, disabled and busy drivers are excluded.
 - Race two drivers for one pending order. Race two calls for one driver. Check the database reservations, cancellation at acceptance, server expiry at five minutes and recovery after a dropped connection.
-- Verify watch and fallback polling, contact visibility, subscription denial and delivery, cancellation reasons, physical-device audio and vibration, navigation handoff and boarding. Never place a test emergency call.
+- On separate phones, disconnect during sign-in and while listening. Confirm that alerts stop, a stale offer cannot reappear, and both pages recover on reconnect without submitting a second order. Switch from Wi-Fi to mobile data, return from navigation and lock/unlock the driver phone. Verify both parties see arrival, boarding and cancellation with the gateway running and using fallback polling. Background alerts are not guaranteed.
+- Verify WebSocket delivery and fallback polling, contact visibility, subscription denial and delivery, cancellation reasons, physical-device audio and vibration, navigation handoff and boarding. Never place a test emergency call.
 - Check the admin dashboard, list masking, filtered workbook, order detail timestamps, settings, logs and rejected unauthenticated requests on the actual HTTP gateway.
 - Have the client review the trial build before replacing the existing release. Retain the previous version until the new service is verified.
 
 ## 6. Local checks and their limits
 
-The project is kept in local git with no hosted remote. After cloning or copying the folder, run `git config core.hooksPath .githooks` once. From then on every commit runs `npm run verify` first and is stopped if it fails. Back up the project folder, including the hidden .git folder, to keep the history.
+After cloning [Taxi-management](https://github.com/swan07222/Taxi-management), run `git config core.hooksPath .githooks` once. The pre-commit hook runs `npm run verify` and stops the commit if verification fails. The GitHub Actions workflow also checks PostgreSQL, PostGIS and Redis.
 
-Run `npm run verify` to build, run the offline suite, type-check the cloud functions (JSDoc `checkJs`, not a full TypeScript conversion), and build the staff site. The identity integration test sends two distinct identities through the actual request handlers with an in-memory repository and simulated WeChat APIs. The transaction tests simulate write conflicts. These checks cannot establish the behavior of a deployed database, physical GPS or WeChat account approvals.
+Run **npm run test:postgres** for a temporary PostgreSQL integration test. CI runs the same workflow on a disposable PostGIS database with Redis. Run **npm run verify** to build, run the offline suite, type-check the cloud functions (JSDoc `checkJs`, not a full TypeScript conversion), and build the staff site. The identity integration test sends two distinct identities through the actual request handlers with an in-memory repository and simulated WeChat APIs. The transaction tests simulate write conflicts. These checks cannot establish the behavior of a deployed database, physical GPS or WeChat account approvals.
 
 The optional browser test uses a test-only build with network interception. Make Playwright available to Node and set CHROME_PATH to a local Chrome executable if the bundled browser is unavailable. Run the following in a fresh PowerShell session at the project root. Keep the fixture build separate from admin/dist.
 

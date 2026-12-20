@@ -1,41 +1,41 @@
+import { config } from '../../config'
+import { simulator, subscribe, request, toast, message } from '../../services/api'
+import { driverTheme, paintChrome, typeScale } from '../../services/display'
 import { DriverController } from './controller'
 import { changes } from '../../services/task'
 import { reasons } from '../../services/dispatch'
-import { driverSteps } from '../../services/guide'
+
 import { call, emergency, navigate } from '../../services/device'
-import { switchRole } from '../../services/session'
 
 type Tap = WechatMiniprogram.CustomEvent<{ id?: string; index?: number }>
 let duty: DriverController
+let nightTimer: number | undefined
 type Theme = 'dark' | 'light'
-// Night driving defaults to dark; bright midday sun can wash a dark screen out, so drivers can switch.
-function paintChrome(theme: Theme) {
-  const dark = theme === 'dark'
-  wx.setNavigationBarColor({ frontColor: dark ? '#ffffff' : '#000000', backgroundColor: dark ? '#0b100f' : '#f3f5f4' })
-  wx.setBackgroundColor({ backgroundColor: dark ? '#0b100f' : '#f3f5f4' })
-}
 Page({
   data: {
     ready: false,
     error: '',
     busy: false,
+    alertsEnabled: !!config.driverTemplateId && !simulator,
     phase: 'offline',
     sheet: false,
     reasons,
-    steps: driverSteps,
-    theme: 'dark' as Theme,
+    font: typeScale(),
+    // The journey tests read this so they never book against a real backend.
+    localPreview: !!simulator,
+    theme: 'light' as Theme,
     // Bound into status-strip before the first paint.
     tone: 'idle',
     text: '',
     meta: '',
+    today: 0,
+    focusMap: null,
     note: '',
   },
   onLoad() {
-    const theme: Theme = wx.getStorageSync('driver-theme') === 'light' ? 'light' : 'dark'
-    this.setData({ theme })
-    paintChrome(theme)
     duty = new DriverController({
       render: (data) => {
+        if (data.phase === 'listening' || data.phase === 'offline') data.sheet = false
         const diff = changes(this.data, data)
         if (Object.keys(diff).length) this.setData(diff)
       },
@@ -43,37 +43,55 @@ Page({
     })
   },
   onShow() {
+    clearInterval(nightTimer)
+    const preference = wx.getStorageSync('driver-theme')
+    const apply = () => {
+      const theme = driverTheme(preference)
+      this.setData({ theme })
+      paintChrome(theme === 'dark')
+    }
+    apply()
+    if (preference === 'auto') nightTimer = setInterval(apply, 60000) as unknown as number
     void duty.show()
   },
   onHide() {
+    clearInterval(nightTimer)
     duty.leave()
   },
   onUnload() {
+    clearInterval(nightTimer)
     duty.close()
   },
   retry() {
     void duty.show()
   },
+  async subscribeCall() {
+    const current = duty
+    if (!(await subscribe(config.driverTemplateId))) return toast('未订阅，保持本页打开可听单')
+    if (current !== duty || !current.online) return
+    try {
+      await request('driverAlert', {})
+      current.alertUntil = Date.now() + 3600000
+      toast('已订阅一次，定位有效时一小时内提醒')
+    } catch (e) {
+      toast(message(e))
+    }
+  },
   toggleDuty() {
-    const start = () => void duty.actions.run(() => duty.duty(), duty.failed)
-    if (duty.online || wx.getStorageSync('duty-notice')) return start()
-    wx.showModal({
-      title: '开始接单前请注意',
-      content: '接单期间请保持本页面打开，切走或锁屏将收不到新单。屏幕会保持常亮，请给手机连接充电。',
-      confirmText: '我知道了',
-      showCancel: false,
-      success: () => {
-        wx.setStorageSync('duty-notice', true)
-        start()
-      },
-    })
+    void duty.actions.run(async () => {
+      await duty.duty()
+      if (duty.online) duty.finishGuide()
+    }, duty.failed)
   },
   grab(e: Tap) {
     const id = e.detail.id || ''
     void duty.actions.run(() => duty.accept(id), duty.failed)
   },
-  advance() {
-    void duty.actions.run(() => duty.advance(), duty.failed)
+  arrive() {
+    void duty.actions.run(() => duty.advance('arrive'), duty.failed)
+  },
+  board() {
+    void duty.actions.run(() => duty.advance('complete'), duty.failed)
   },
   openCancel() {
     this.setData({ sheet: true })
@@ -83,7 +101,8 @@ Page({
   },
   pickReason(e: Tap) {
     this.setData({ sheet: false })
-    const reason = reasons[e.detail.index || 0]
+    const reason = reasons[e.detail.index ?? -1]
+    if (!reason) return
     void duty.actions.run(() => duty.cancel(reason), duty.failed)
   },
   navigate() {
@@ -101,25 +120,16 @@ Page({
   toggleSound() {
     duty.toggleSound()
   },
-  toggleTheme() {
-    const theme: Theme = this.data.theme === 'dark' ? 'light' : 'dark'
-    wx.setStorageSync('driver-theme', theme)
-    this.setData({ theme })
-    paintChrome(theme)
-  },
   settings() {
     duty.openSettings()
   },
-  finishGuide() {
-    duty.finishGuide()
+  guide() {
+    wx.navigateTo({ url: '/pages/account/index?page=guide' })
   },
   sos() {
     void emergency()
   },
   account() {
     wx.navigateTo({ url: '/pages/account/index' })
-  },
-  ride() {
-    switchRole('passenger')
   },
 })

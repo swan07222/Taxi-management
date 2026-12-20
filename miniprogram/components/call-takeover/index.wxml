@@ -1,15 +1,36 @@
-<view class="takeover" bindtouchstart="touch" catchtouchmove="noop">
- <view class="head row between">
-  <text class="ct-label">附近有人叫车</text>
-  <view class="ring center" style="background:conic-gradient(var(--brand) {{offer.ring}}deg, var(--line) 0)">
-   <view class="ring-inner center num">{{offer.remaining}}</view>
+<view class="ct-focus {{area?'ct-with-map':''}}" bindtouchstart="touch">
+ <view class="ct-head row between">
+  <view class="row ct-title">
+   <view class="ct-wave row" aria-hidden="true"><view class="ct-bar"/><view class="ct-bar ct-mid"/><view class="ct-bar ct-tall"/><view class="ct-bar ct-mid"/><view class="ct-bar"/></view>
+   <text class="t-xl">附近有人叫车</text>
   </view>
+  <text class="t-s muted">{{offer.age}}</text>
  </view>
- <view class="t-display num km">{{offer.distance}}</view>
- <view class="ct-place">{{offer.pickup}}</view>
- <view wx:if="{{offer.destination}}" class="to">去 {{offer.destination}}</view>
- <view class="actions">
-  <button class="btn btn-primary grab" disabled="{{busy}}" aria-label="抢单，{{offer.pickup}}，{{offer.distance}}" bindtap="grab">抢单</button>
-  <button class="btn-text skip" bindtap="dismiss">暂不接，查看全部</button>
+ <scroll-view class="ct-body" scroll-y>
+  <view class="ct-route">
+   <view class="ct-origin">
+    <view class="route-stop ct-stop"/>
+    <view class="route-line ct-stem" wx:if="{{offer.destination}}"/>
+    <view class="ct-facts row between">
+     <text class="muted t-m">上车地点</text>
+     <text class="ct-distance num">直线 {{offer.distance}}</text>
+    </view>
+    <view class="ct-address t-xxl">{{offer.pickup}}</view>
+   </view>
+   <view wx:if="{{offer.destination}}" class="ct-end">
+    <view class="route-stop route-end ct-stop"/>
+    <view class="muted">目的地</view>
+    <view class="t-xl ct-to">{{offer.destination}}</view>
+   </view>
+   <view wx:else class="ct-end muted">目的地未填写，上车后确认</view>
+  </view>
+ </scroll-view>
+ <map wx:if="{{area}}" class="ct-map" latitude="{{area.latitude}}" longitude="{{area.longitude}}" markers="{{area.markers}}" include-points="{{area.points}}" scale="16" enable-scroll="{{false}}" enable-zoom="{{false}}" aria-label="乘客上车地点"/>
+ <view class="ct-actions">
+  <view class="ct-clock row between">
+   <text class="muted">剩余抢单时间</text><text class="t-xl num">{{offer.remaining}}</text>
+  </view>
+  <button class="btn btn-primary ct-grab" disabled="{{busy}}" aria-label="抢单，{{offer.pickup}}，{{offer.distance}}" bindtap="grab">{{busy?'正在接单…':'抢单'}}</button>
+  <button class="btn-text" disabled="{{busy}}" bindtap="dismiss">暂不接，查看全部</button>
  </view>
 </view>

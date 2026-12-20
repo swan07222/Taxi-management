@@ -1,7 +1,10 @@
 // @ts-check
 // All repository calls in one invocation use the same transaction.
 // No data from the simulator, client identity, price or clock is trusted.
+const { leaseMs } = require('./contracts')
 const { change, active, newOrder, validPlace, distance, cell } = require('./dispatch')
+const { driverFor } = require('./drivers')
+const { requireTerms } = require('./terms')
 const { check } = require('./errors')
 
 // Abuse limits: one person must not be able to spam every nearby driver.
@@ -14,6 +17,7 @@ function place(p, name) {
   return { latitude, longitude, name }
 }
 function decode(row) {
+  check(row, '订单不存在或已结束', 'STATE_CHANGED')
   const {
     _id: id,
     passengerOpenid: passenger,
@@ -31,12 +35,12 @@ function decode(row) {
     destination: destination ? place(destination, destinationAddress) : null,
   }
 }
-function driverView(d, now) {
+function driverView(d, live) {
   return {
     id: d._id,
     enabled: d.status === 'active',
-    online: d.online === true && d.lastSeenAt >= now - 60000,
-    place: d.location ? place(d.location, '司机位置') : null,
+    online: d.online === true,
+    place: live?.location ? place(live.location, '司机位置') : null,
     activeId: d.activeOrderId || '',
   }
 }
@@ -46,37 +50,48 @@ function result(o) {
 const recent = (list, since) => (Array.isArray(list) ? list.filter((t) => t > since) : [])
 async function finish(repo, o) {
   const passenger = await repo.read('users', o.passenger)
-  check(passenger.activeOrderId === o.id, '乘客订单状态不一致', 'STATE_CHANGED')
+  check(passenger?.activeOrderId === o.id, '乘客订单状态不一致', 'STATE_CHANGED')
   await repo.update('users', o.passenger, { activeOrderId: '' })
   if (o.driverId) {
     const driver = await repo.read('drivers', o.driverId)
-    check(driver.activeOrderId === o.id, '司机订单状态不一致', 'STATE_CHANGED')
+    check(driver?.activeOrderId === o.id, '司机订单状态不一致', 'STATE_CHANGED')
+    const live = await repo.read('driverPresence', o.driverId)
     await repo.update('drivers', o.driverId, { activeOrderId: '' })
+    if (live) await repo.update('driverPresence', o.driverId, { activeOrderId: '' })
   }
-}
-// The offer feed holds only a grid cell and times: no address, phone or identity.
-async function withdraw(repo, id) {
-  await repo.remove('offers', id)
 }
 async function expire(repo, order, now) {
   if (order.status !== 'pending' || order.expiresAt > now) return order
   const next = change(order, 'expire', '', null, now, 0)
   await repo.update('orders', order.id, { status: next.status, expiredAt: now })
-  await withdraw(repo, order.id)
+  await repo.remove('offers', order.id)
   await finish(repo, order)
   return next
 }
-async function create(repo, uid, user, input, now, timeout) {
-  const { requestId, pickup, destination = null } = input
+async function bookingSettings(repo) {
+  const settings = await repo.read('settings', 'default')
   check(
-    typeof requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(requestId),
-    '请求编号无效',
-    'INVALID',
+    Number.isFinite(settings?.radiusMeters) && settings.radiusMeters > 0,
+    '请检查叫车设置',
+    'NOT_CONFIGURED',
   )
-  if (user.lastRequestId === requestId) {
-    const previous = decode(await repo.read('orders', user.lastOrderId))
-    return result(await expire(repo, previous, now))
+  return settings
+}
+
+async function create(repo, uid, user, input, now) {
+  const { requestId, pickup, destination = null } = input
+  check(typeof requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(requestId), '请求编号无效', 'INVALID')
+  // Preserve retry keys across intervening bookings, bounded by the hourly call limit.
+  const requests = (user.requests || []).filter((entry) => entry.at > now - 3600000)
+  const priorId =
+    requests.find((entry) => entry.key === requestId)?.id ||
+    (user.lastRequestId === requestId && user.lastOrderId)
+  if (priorId) {
+    const previous = await repo.read('orders', priorId)
+    check(previous?.passengerOpenid === uid, '订单状态已变更', 'STATE_CHANGED')
+    return result(await expire(repo, decode(previous), now))
   }
+  requireTerms(user)
   if (user.activeOrderId) {
     const current = decode(await repo.read('orders', user.activeOrderId))
     check(!active(await expire(repo, current, now)), '已有进行中的叫车', 'ACTIVE_ORDER')
@@ -85,19 +100,12 @@ async function create(repo, uid, user, input, now, timeout) {
     const driver = await repo.read('drivers', user.driverId)
     check(driver && !driver.activeOrderId && !driver.online, '请先停止接单', 'ACTIVE_ORDER')
   }
-  check(
-    validPlace(pickup) && (destination === null || validPlace(destination)),
-    '请选择有效的地点',
-    'INVALID',
-  )
   const calls = recent(user.calls, now - 3600000)
   check(calls.length < CALLS_PER_HOUR, '叫车过于频繁，请稍后再试', 'RATE_LIMITED')
   const cancels = recent(user.cancels, now - CANCEL_WINDOW)
-  check(
-    cancels.length < CANCELS_PER_WINDOW,
-    '取消次数过多，请 30 分钟后再叫车',
-    'RATE_LIMITED',
-  )
+  check(cancels.length < CANCELS_PER_WINDOW, '取消次数过多，请 30 分钟后再叫车', 'RATE_LIMITED')
+  const { orderTimeoutSeconds: timeout } = await bookingSettings(repo)
+  check(Number.isInteger(timeout) && timeout > 0, '请检查叫车设置', 'NOT_CONFIGURED')
   const order = newOrder('', uid, pickup, destination, now, timeout)
   const row = {
     passengerOpenid: uid,
@@ -118,28 +126,17 @@ async function create(repo, uid, user, input, now, timeout) {
   await repo.set('offers', order.id, { cell: cell(pickup), createdAt: now, expiresAt: order.expiresAt })
   await repo.update('users', uid, {
     activeOrderId: order.id,
-    lastRequestId: requestId,
-    lastOrderId: order.id,
+    requests: [...requests, { key: requestId, id: order.id, at: now }],
     calls: [...calls, now],
   })
   return result(order)
 }
-async function handle(repo, uid, input, now) {
+async function handle(repo, uid, input, clock = Date.now) {
   const user = await repo.read('users', uid)
   check(user && user.status === 'active', '账号不可用，请联系客服', 'UNAUTHENTICATED')
   check(user.phone, '请先绑定手机号', 'PHONE_REQUIRED')
   const { action, id } = input
-  const settings = await repo.read('settings', 'default')
-  const { radiusMeters, orderTimeoutSeconds } = settings || {}
-  check(
-    Number.isFinite(radiusMeters) &&
-      radiusMeters > 0 &&
-      Number.isInteger(orderTimeoutSeconds) &&
-      orderTimeoutSeconds > 0,
-    '请检查叫车设置',
-    'NOT_CONFIGURED',
-  )
-  if (action === 'create') return create(repo, uid, user, input, now, orderTimeoutSeconds)
+  if (action === 'create') return create(repo, uid, user, input, clock())
   check(
     ['get', 'accept', 'arrive', 'complete', 'cancel'].includes(action) &&
       typeof id === 'string' &&
@@ -148,26 +145,26 @@ async function handle(repo, uid, input, now) {
     '参数不正确',
     'INVALID',
   )
-  const o = decode(await repo.read('orders', id))
+  const row = await repo.read('orders', id)
+  const o = decode(row)
   const owner = o.passenger === uid
   let driver = null
+  let presence = null
   if (!owner) {
-    check(user.role === 'driver' && user.driverId)
-    const record = await repo.read('drivers', user.driverId)
-    check(
-      record && record.boundOpenid === uid && record.status === 'active' && record.phone === user.phone,
-      '接单资格已变更，请重新登录',
-      'DRIVER_REVOKED',
-    )
-    driver = driverView(record, now)
+    const record = await driverFor(repo, uid, user)
+    if (action === 'accept') presence = await repo.read('driverPresence', record._id)
+    driver = driverView(record, presence)
     check(action === 'accept' || o.driverId === driver.id)
     if (action === 'accept') {
       check(!user.activeOrderId && driver.place, '请先更新定位或结束当前订单', 'ACTIVE_ORDER')
     }
   }
   if (action === 'get') {
+    const now = clock()
+    // A due call needs a fresh, locked check before we release either reservation.
+    if (repo.readOnly && o.status === 'pending' && o.expiresAt <= now) return null
     const current = await expire(repo, o, now)
-    /** @type {Record<string, any>} */
+    /** @type {import('../../miniprogram/services/contract').Detail} */
     const view = {
       ...result(current),
       pickup: current.pickup,
@@ -178,19 +175,27 @@ async function handle(repo, uid, input, now) {
     if (current.driverId && active(current)) {
       if (owner) {
         const d = await repo.read('drivers', current.driverId)
+        check(d?.activeOrderId === id, '司机订单状态已变更', 'STATE_CHANGED')
+        const live = await repo.read('driverPresence', current.driverId)
         view.driver = {
           name: d.name,
           phone: d.phone,
           plate: d.plate,
           model: d.vehicleModel,
-          location: d.location ? place(d.location, '司机位置') : null,
+          location:
+            live?.location && live.lastSeenAt >= now - leaseMs ? place(live.location, '司机位置') : null,
         }
-      } else view.phone = current.passengerPhone
+      } else {
+        check(driver?.activeId === id, '司机订单状态已变更', 'STATE_CHANGED')
+        view.phone = current.passengerPhone
+      }
     }
     return view
   }
   check(!owner || action === 'cancel')
-  if (action === 'accept' && o.status === 'pending' && input.location && driver) {
+  const accepting = action === 'accept' && o.status === 'pending'
+  if (accepting) requireTerms(user)
+  if (accepting && input.location && driver) {
     check(
       validPlace(input.location) && distance(driver.place, input.location) < 250,
       '请更新司机定位',
@@ -198,6 +203,11 @@ async function handle(repo, uid, input, now) {
     )
     driver.place = input.location
   }
+  // Losing and replayed acceptance attempts don't need to read the global settings.
+  const radiusMeters = accepting && o.expiresAt > clock() ? (await bookingSettings(repo)).radiusMeters : 0
+  // Acquiring order, driver and presence locks can outlast either deadline.
+  const now = clock()
+  if (driver && action === 'accept') driver.online = driver.online && presence?.lastSeenAt >= now - leaseMs
   const next = change(o, action, uid, driver, now, radiusMeters, input.reason)
   if (next === o) return result(next)
   const changes = {}
@@ -214,13 +224,21 @@ async function handle(repo, uid, input, now) {
   ]) {
     if (next[field] !== o[field]) changes[field] = next[field]
   }
+  // Commit the delivery request with the reservation, before any external calls.
+  const notify =
+    action === 'accept' && next.status === 'accepted' && o.subscribed && !!process.env.ACCEPT_TEMPLATE_ID
+  if (notify) Object.assign(changes, { notifyPending: true, notifyAt: now, notifyAttempts: 0 })
+  if (o.notifyPending && next.status !== 'accepted') changes.notifyPending = false
   await repo.update('orders', id, changes)
-  if (o.status === 'pending' && next.status !== 'pending') await withdraw(repo, id)
+  if (o.status === 'pending' && next.status !== 'pending') await repo.remove('offers', id)
   if (!active(next)) await finish(repo, next)
-  else if (action === 'accept' && driver) await repo.update('drivers', driver.id, { activeOrderId: id })
+  else if (action === 'accept' && driver) {
+    await repo.update('drivers', driver.id, { activeOrderId: id })
+    await repo.update('driverPresence', driver.id, { activeOrderId: id })
+  }
   if (owner && next.status === 'cancelled')
     await repo.update('users', uid, { cancels: [...recent(user.cancels, now - CANCEL_WINDOW), now] })
-  if (action === 'accept' && next.status === 'accepted') return { ...result(next), notify: true }
+  if (notify) return { ...result(next), notify: true }
   return result(next)
 }
-module.exports = { handle, check, place, decode, expire, CALLS_PER_HOUR, CANCELS_PER_WINDOW }
+module.exports = { handle, place, decode, expire }

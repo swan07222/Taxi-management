@@ -33,14 +33,14 @@ function execute(input: Command): unknown {
     case 'availability':
       return { available: eligible(d, input.location, radius) ? 1 : 0 }
     case 'reverse': {
-      const nearest = [...places].sort(
-        (a, b) => distance(a, input.location) - distance(b, input.location),
-      )[0]
+      const nearest = [...places].sort((a, b) => distance(a, input.location) - distance(b, input.location))[0]
       return { address: distance(nearest, input.location) < 400 ? nearest.name : '文化路附近' }
     }
     case 'sendCode':
       if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
       return { resendAfter: 60 }
+    case 'acceptTerms':
+      return {}
     case 'bindPhone':
       if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
       if (input.code !== '123456') throw Error('验证码不正确')
@@ -60,6 +60,7 @@ function execute(input: Command): unknown {
         id: o.id,
         pickup: o.pickup.name,
         destination: o.destination?.name || '',
+        location: { latitude: o.pickup.latitude, longitude: o.pickup.longitude },
         meters: distance(o.pickup, d.place),
         createdAt: o.createdAt,
         expiresAt: o.expiresAt,
@@ -76,7 +77,13 @@ function execute(input: Command): unknown {
       return load().orders[0]
     case 'history':
       return s.orders
-        .slice(input.offset, input.offset + 20)
+        .filter(
+          (o) =>
+            !input.before ||
+            o.createdAt < input.before.createdAt ||
+            (o.createdAt === input.before.createdAt && o.id < input.before.id),
+        )
+        .slice(0, 20)
         .map((o) => ({
           _id: o.id,
           pickupAddress: o.pickup.name,
@@ -95,9 +102,13 @@ function execute(input: Command): unknown {
 }
 // Demo stand-in for the live offer feed: notices when the set of open demo calls changes.
 function watchOffers(changed: () => void) {
-  let last = offers(load()).map((o) => o.id).join()
+  let last = offers(load())
+    .map((o) => o.id)
+    .join()
   const timer = setInterval(() => {
-    const next = offers(load()).map((o) => o.id).join()
+    const next = offers(load())
+      .map((o) => o.id)
+      .join()
     if (next !== last) {
       last = next
       changed()

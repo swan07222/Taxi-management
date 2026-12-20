@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
-import { api, type Row } from '../api'
+import { api, can, type Row } from '../api'
 import { columns, display, sections } from '../columns'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
@@ -16,15 +16,19 @@ watch(
   () => list.value.reload(0),
 )
 function label(row: Row) {
-  if (props.area === 'passengers') return row.status === 'active' ? '封禁' : '解封'
+  if (props.area === 'passengers' && can('passengerStatus')) return row.status === 'active' ? '封禁' : '解封'
   if (props.area === 'feedback') return row.handled ? '' : '标记处理'
   return ''
 }
 function act(row: Row) {
+  const reason =
+    props.area === 'passengers' && row.status === 'active' ? window.prompt('请填写封禁原因')?.trim() : ''
+  if (props.area === 'passengers' && row.status === 'active' && !reason) return
   if (!window.confirm('确认' + label(row) + '？')) return
   void run(async () => {
     await api(props.area === 'feedback' ? 'handleFeedback' : 'passengerStatus', {
       id: row._id,
+      reason,
       enabled: row.status !== 'active',
     })
     await list.value.load(list.value.page.value)
@@ -41,14 +45,23 @@ function act(row: Row) {
       <thead>
         <tr>
           <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th v-if="area !== 'logs'">操作</th>
+          <th v-if="area !== 'logs'" class="actions">操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in list.items.value" :key="row._id">
-          <td v-for="(_, key) in header" :key="key">{{ display(row, String(key)) }}</td>
+          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
+            {{ display(row, String(key)) }}
+          </td>
           <td v-if="area !== 'logs'" class="actions">
-            <button v-if="label(row)" :disabled="busy" @click="act(row)">{{ label(row) }}</button>
+            <button
+              v-if="label(row)"
+              :class="{ danger: area === 'passengers' && row.status === 'active' }"
+              :disabled="busy"
+              @click="act(row)"
+            >
+              {{ label(row) }}
+            </button>
           </td>
         </tr>
       </tbody>

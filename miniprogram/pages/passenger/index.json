@@ -1,6 +1,13 @@
-{"navigationStyle":"custom","disableScroll":true,"usingComponents":{
- "nav-bar":"/components/nav-bar/index",
- "place-row":"/components/place-row/index",
- "step-bar":"/components/step-bar/index",
- "plate-badge":"/components/plate-badge/index",
- "app-icon":"/components/app-icon/index"}}
+{
+  "navigationStyle": "custom",
+  "backgroundColorTop": "#ffce1f",
+  "disableScroll": true,
+  "usingComponents": {
+    "t-button": "/miniprogram_npm/tdesign-miniprogram/button/button",
+    "nav-bar": "/components/nav-bar/index",
+    "place-row": "/components/place-row/index",
+    "step-bar": "/components/step-bar/index",
+    "plate-badge": "/components/plate-badge/index",
+    "app-icon": "/components/app-icon/index"
+  }
+}

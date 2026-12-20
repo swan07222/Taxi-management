@@ -1,28 +1,29 @@
-.card {
-  padding: var(--sp-4) 0;
-  border-bottom: 2rpx solid var(--line);
+.oc-line {
+  padding: 18px var(--edge);
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
 }
-.km {
-  font-size: var(--fs-xxl);
-  font-weight: 800;
-  line-height: 1.1;
+.oc-address {
+  margin-top: 8px;
+  gap: 10px;
+  align-items: flex-start;
 }
-.age {
-  font-size: var(--fs-s);
-  color: var(--ink-3);
+.oc-address .route-stop { margin-top: 7px; }
+.oc-meta {
+  gap: 4px 12px;
+  flex-wrap: wrap;
 }
-.oc-place {
-  margin-top: var(--sp-1);
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.3;
-}
-.to {
-  margin-top: var(--sp-1);
-  color: var(--ink-2);
-}
-.grab {
-  margin-top: var(--sp-3);
+.oc-grab {
+  min-width: 88px;
   min-height: var(--tap-l);
+  flex: none;
   font-size: var(--fs-xl);
+  font-weight: 750;
+  align-self: flex-start;
+  margin-top: 8px;
+}
+@media (max-width: 355px) {
+  .oc-address { font-size: var(--fs-l); }
+  .oc-line { gap: 8px; }
+  .oc-grab { min-width: 80px; }
 }

@@ -21,7 +21,7 @@ export const radius = 2500
 // v3: the demo driver starts off duty, so a fresh login lands on the passenger page.
 const key = 'jdl-demo-v3'
 const passenger = 'demo-rider'
-export interface DemoState {
+interface DemoState {
   verified: boolean
   application: null | 'pending'
   role: Role
@@ -66,6 +66,8 @@ export function save(state: DemoState) {
   wx.setStorageSync(key, state)
 }
 export function reset() {
+  wx.removeStorageSync?.('last-order-local')
+  wx.removeStorageSync?.('recent-places-local')
   save(initial())
 }
 export function call() {
@@ -89,9 +91,7 @@ export function act(id: string, event: EventName, reason = '') {
 }
 export function offers(s: DemoState) {
   return s.orders
-    .filter(
-      (o) => o.status === 'pending' && o.expiresAt > Date.now() && eligible(s.driver, o.pickup, radius),
-    )
+    .filter((o) => o.status === 'pending' && o.expiresAt > Date.now() && eligible(s.driver, o.pickup, radius))
     .sort((a, b) => distance(a.pickup, s.driver.place) - distance(b.pickup, s.driver.place))
 }
 export function today(s: DemoState) {

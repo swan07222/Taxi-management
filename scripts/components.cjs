@@ -34,6 +34,5 @@ function component(name) {
   for (const ext of ['json', 'js', 'wxml', 'wxss']) copy(name + '.' + ext)
 }
 component('button/button')
-component('icon/icon')
 fs.copyFileSync(base + 'LICENSE', dest + 'LICENSE')
 console.log('Packaged', seen.size, 'TDesign files')

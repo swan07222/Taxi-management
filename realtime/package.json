@@ -1,0 +1,13 @@
+{
+  "name": "jindalai-realtime",
+  "private": true,
+  "scripts": {
+    "start": "node index.cjs"
+  },
+  "dependencies": {
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1",
+    "redis": "^5.12.5",
+    "ws": "^8.23.4"
+  }
+}

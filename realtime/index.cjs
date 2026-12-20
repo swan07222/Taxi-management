@@ -1,0 +1,229 @@
+// Internal HTTP service. The public load balancer terminates TLS and forwards Upgrade.
+const { createServer } = require('node:http')
+const { WebSocketServer, WebSocket } = require('ws')
+const jwt = require('jsonwebtoken')
+const { createClient } = require('redis')
+const { connect } = require('./postgres.cjs')
+
+function gateway(secret, claim, ready = () => true) {
+  if (!secret || Buffer.byteLength(secret) < 32) throw Error('Missing REALTIME_SECRET')
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 128, perMessageDeflate: false })
+  const groups = new Map()
+  let closing = false
+  const pending = new Set()
+  // Upgrades waiting for Redis are no longer HTTP connections and are not yet ws clients.
+  const handshakes = new Set()
+  let flush
+  const available = () => !closing && ready()
+  const server = createServer((req, res) => {
+    const status = req.url === '/health' ? (available() ? 200 : 503) : req.url === '/alive' ? 200 : 404
+    res.writeHead(status, { 'Cache-Control': 'no-store' })
+    res.end()
+  })
+  function signal(ws) {
+    if (ws.readyState !== WebSocket.OPEN) return
+    // A slow consumer must resync instead of losing a wakeup silently.
+    if (ws.expires <= Date.now() || ws.bufferedAmount) return ws.terminate()
+    ws.send('change')
+  }
+  function notify(channel) {
+    const group = groups.get(channel)
+    if (!group || closing) return
+    if (!channel.startsWith('cell:')) {
+      for (const ws of group) signal(ws)
+      return
+    }
+    // An offer refresh reads all watched cells. Merge bursts across cells per driver.
+    for (const ws of group) pending.add(ws)
+    flush ??= setTimeout(() => {
+      flush = undefined
+      for (const ws of pending) signal(ws)
+      pending.clear()
+    }, 150)
+  }
+  server.on('upgrade', async (req, socket, head) => {
+    socket.on('error', () => socket.destroy())
+    const reject = () => socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+    if (!available()) return socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
+    const header = req.headers.authorization
+    if (req.url !== '/live' || !header?.startsWith('Bearer ')) return reject()
+    try {
+      const { channels, jti, exp } = jwt.verify(header.slice(7), secret, {
+        algorithms: ['HS256'],
+        audience: 'jdl-live',
+        maxAge: '10m',
+      })
+      if (
+        !Array.isArray(channels) ||
+        !channels.length ||
+        channels.length > 30 ||
+        channels.some((channel) => typeof channel !== 'string' || !channel) ||
+        new Set(channels).size !== channels.length ||
+        typeof jti !== 'string' ||
+        !jti ||
+        !Number.isInteger(exp)
+      )
+        return reject()
+      handshakes.add(socket)
+      let claimed, timeout
+      try {
+        claimed = await Promise.race([
+          claim(jti, exp),
+          new Promise((resolve) => {
+            timeout = setTimeout(() => resolve(false), 4000)
+          }),
+        ])
+      } finally {
+        handshakes.delete(socket)
+        clearTimeout(timeout)
+      }
+      if (socket.destroyed) return
+      if (!claimed || !available() || exp * 1000 <= Date.now()) return reject()
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.alive = true
+        ws.expires = exp * 1000
+        for (const channel of channels) {
+          if (!groups.has(channel)) groups.set(channel, new Set())
+          groups.get(channel).add(ws)
+        }
+        ws.on('pong', () => {
+          ws.alive = true
+        })
+        ws.on('message', () => ws.terminate())
+        ws.on('error', () => ws.terminate())
+        ws.on('close', () => {
+          pending.delete(ws)
+          for (const channel of channels) {
+            const group = groups.get(channel)
+            group.delete(ws)
+            if (!group.size) groups.delete(channel)
+          }
+        })
+      })
+    } catch {
+      if (!socket.destroyed) reject()
+    }
+  })
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.alive || ws.expires <= Date.now()) ws.terminate()
+      else {
+        ws.alive = false
+        ws.ping()
+      }
+    }
+  }, 20000)
+  heartbeat.unref()
+  function close() {
+    if (closing) return
+    closing = true
+    for (const socket of handshakes) socket.destroy()
+    handshakes.clear()
+    clearTimeout(flush)
+    pending.clear()
+    clearInterval(heartbeat)
+    for (const ws of wss.clients) ws.terminate()
+    wss.close()
+    server.close()
+  }
+  return { server, notify, close }
+}
+
+async function start(db, redis, secret) {
+  let cacheHealthy = false
+  const live = gateway(
+    secret,
+    (id, expiry) => redis.set('jdl:ticket:' + id, '1', { NX: true, EXAT: expiry }),
+    () => redis.isReady && cacheHealthy,
+  )
+  // A dedicated session on every replica receives only committed wakeups.
+  let listener
+  try {
+    listener = await db.pool.connect()
+  } catch (error) {
+    live.close()
+    throw error
+  }
+  let stopped = false
+  let checks
+  function fatal() {
+    if (stopped) return
+    console.error('PostgreSQL listener unavailable')
+    process.exitCode = 1
+    close()
+  }
+  function probe() {
+    // Detect half-open network connections even when there are no orders.
+    const deadline = setTimeout(fatal, 5000)
+    listener
+      .query("SELECT 1 FROM pg_listening_channels() AS channel WHERE channel='jdl_changes'")
+      .then(({ rowCount }) => {
+        if (!rowCount) fatal()
+      }, fatal)
+      .finally(() => clearTimeout(deadline))
+    checkCache()
+  }
+  async function checkCache() {
+    let timeout
+    try {
+      cacheHealthy =
+        (await Promise.race([
+          redis.ping(),
+          new Promise((resolve) => {
+            timeout = setTimeout(() => resolve(null), 3000)
+          }),
+        ])) === 'PONG'
+    } catch {
+      cacheHealthy = false
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+  function close() {
+    if (stopped) return
+    stopped = true
+    clearInterval(checks)
+    live.close()
+    listener.release(true)
+  }
+  listener.on('error', fatal)
+  listener.on('notification', ({ channel, payload }) => {
+    if (channel === 'jdl_changes') live.notify(payload)
+  })
+  try {
+    await listener.query('LISTEN jdl_changes')
+    await checkCache()
+    if (stopped) throw Error('Listener stopped')
+    checks = setInterval(probe, 10000)
+    checks.unref()
+  } catch (err) {
+    close()
+    throw err
+  }
+  return { server: live.server, close }
+}
+async function main() {
+  const url = process.env.REDIS_URL
+  if (!url || (process.env.APP_ENV === 'prod' && !url.startsWith('rediss://')))
+    throw Error('Invalid REDIS_URL')
+  const port = Number(process.env.PORT || 8080)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Invalid PORT')
+  const redis = createClient({ url, disableOfflineQueue: true, commandsQueueMaxLength: 2048 })
+  redis.on('error', () => console.error('Ticket cache unavailable'))
+  const db = connect()
+  await redis.connect()
+  const live = await start(db, redis, process.env.REALTIME_SECRET)
+  live.server.once('close', () => {
+    redis.destroy()
+    void db.close()
+  })
+  live.server.listen(port)
+  process.once('SIGTERM', live.close)
+  process.once('SIGINT', live.close)
+}
+if (require.main === module)
+  main().catch(() => {
+    console.error('Realtime startup failed')
+    process.exit(1)
+  })
+module.exports = { gateway, start }

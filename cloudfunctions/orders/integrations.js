@@ -1,7 +1,6 @@
 const https = require('node:https')
 const { validPlace } = require('./dispatch')
 const { check } = require('./errors')
-const { repository } = require('./repository')
 function reverse(location) {
   check(validPlace(location))
   const key = process.env.TENCENT_MAP_KEY
@@ -11,7 +10,11 @@ function reverse(location) {
   url.searchParams.set('location', location.latitude + ',' + location.longitude)
   return new Promise((resolve, reject) => {
     const fail = () => reject(Error('地址解析失败，请手动选点'))
-    const req = https.get(url, (res) => {
+    const req = https.get(url, { signal: AbortSignal.timeout(4000) }, (res) => {
+      if (res.statusCode !== 200) {
+        res.destroy()
+        return fail()
+      }
       let buffer = ''
       res.setEncoding('utf8')
       res.on('data', (part) => {
@@ -23,24 +26,20 @@ function reverse(location) {
         try {
           const json = JSON.parse(buffer)
           const address = json.result?.formatted_addresses?.recommend || json.result?.address
-          if (!address || json.status !== 0) return fail()
+          if (typeof address !== 'string' || !address || json.status !== 0) return fail()
           resolve({ address: address.slice(0, 120) })
         } catch {
           fail()
         }
       })
     })
-    req.setTimeout(4000, () => req.destroy(Error('timeout')))
     req.on('error', fail)
   })
 }
-// Send once, only after the transaction that changed pending to accepted commits.
-async function notify(cloud, db, id) {
-  const repo = repository(db)
-  const order = await repo.read('orders', id)
+// The caller has reserved a delivery attempt and loaded the current trip.
+async function notify(cloud, order, d) {
   const templateId = process.env.ACCEPT_TEMPLATE_ID
-  if (!templateId || !order?.subscribed || order.status !== 'accepted') return
-  const d = await repo.read('drivers', order.driverId)
+  check(templateId, '通知模板未配置', 'NOT_CONFIGURED')
   const values = {
     name: d.name,
     plate: d.plate,

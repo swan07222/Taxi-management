@@ -7,8 +7,14 @@ export function usePagedList(area: Area, filter: () => Record<string, string> = 
   const items = ref<Row[]>([])
   const more = ref(false)
   const page = ref(0)
+  const cursors: Array<{ id: string; createdAt: number } | undefined> = []
   async function load(next = 0) {
-    const list = await api<List>(area, { offset: next * 20, filter: filter() })
+    const before = next ? cursors[next] : undefined
+    const list = await api<List>(area, { before, filter: filter(), offset: before ? 0 : next * 20 })
+    cursors.length = next + 1
+    const last = list.items[list.items.length - 1]
+    if (last && typeof last.createdAt === 'number')
+      cursors[next + 1] = { id: last._id, createdAt: last.createdAt }
     items.value = list.items
     more.value = list.more
     page.value = next

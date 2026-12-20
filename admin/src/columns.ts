@@ -1,7 +1,8 @@
 import type { Area, Row } from './api'
-export type Section = Area | 'applications'
+export type Section = Area | 'applications' | 'dispatch'
 export const sections: Record<Section, string> = {
   dashboard: '运营概况',
+  dispatch: '实时调度',
   applications: '司机审核',
   drivers: '司机管理',
   passengers: '乘客管理',
@@ -38,6 +39,24 @@ export const columns: Partial<Record<Section, Record<string, string>>> = {
   feedback: { createdAt: '提交时间', content: '意见内容', handled: '处理状态' },
   logs: { createdAt: '操作时间', adminId: '管理员编号', action: '操作', target: '对象', detail: '说明' },
 }
+const clock = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  timeStyle: 'medium',
+  hour12: false,
+})
+// Reuse the formatter across table cells and up to 10,000 exported orders.
+const calendar = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+  hour12: false,
+})
+export const beijingTime = (ms: number) => clock.format(ms)
+
 export const details = {
   _id: '订单编号',
   ...columns.orders,
@@ -61,6 +80,8 @@ export const statuses = {
 }
 const labels: Record<string, string> = {
   ...statuses,
+  admin: '平台',
+  resolvePickup: '处理超时接驾',
   driver: '司机',
   passenger: '乘客',
   active: '正常',
@@ -86,8 +107,10 @@ export function display(row: Row, key: string, area = '') {
   if (area === 'drivers' && key === 'status' && driverLabels[String(v)]) return driverLabels[String(v)]
   if (typeof v === 'boolean') return key === 'online' ? (v ? '在线' : '离线') : v ? '已处理' : '待处理'
   if (v == null || v === '') return '—'
-  if (key.endsWith('At'))
-    return new Date(Number(v)).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+  if (key.endsWith('At')) {
+    const date = new Date(Number(v))
+    return Number.isFinite(date.getTime()) ? calendar.format(date) : date.toString()
+  }
   if (['action', 'status', 'cancelBy'].includes(key)) return labels[String(v)] || String(v)
   return String(v)
 }

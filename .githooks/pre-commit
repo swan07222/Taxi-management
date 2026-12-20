@@ -1,5 +1,5 @@
 #!/bin/sh
-# Local stand-in for CI: the project is kept in local git only (no hosted remote).
+# Run the same verification locally as the GitHub Actions workflow.
 # Skip once in an emergency with: git commit --no-verify
 echo "pre-commit: npm run verify"
 npm run verify --silent >/tmp/jdl-verify.log 2>&1 || {

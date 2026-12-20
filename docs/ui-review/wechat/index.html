@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>金达莱出行 · WeChat simulator</title>
+<style>body{background:#f4f6f8;color:#132233;font:16px/1.5 system-ui,sans-serif;margin:auto;max-width:1160px;padding:24px}a{color:#006e68}h1{font-size:26px;margin:12px 0}h2{font-size:20px;margin:32px 0 10px}p{max-width:760px}nav{display:flex;flex-wrap:wrap;gap:8px 20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(246px,100%),1fr));gap:16px}figure{margin:0}figcaption{font-size:14px;margin:0 0 8px}img{display:block;width:100%;max-width:273px;height:auto;border-radius:10px}</style>
+<main><a href="../index.html">Offline layout review</a><h1>金达莱出行 · WeChat desktop simulator</h1><p>Captured in WeChat Developer Tools with sample locations and a local demo driver. The native map displayed the markers and attribution. Street tiles were missing during this run. Live dispatch and SMS were disabled.</p>
+<nav><a href="#s0">Map fixes</a><a href="#s1">Passenger</a><a href="#s2">Driver</a><a href="#s3">Night mode</a><a href="#s4">Account</a></nav>
+<section id="s0"><h2>Map fixes</h2><div class="grid"><figure><figcaption>Before · Both markers clipped</figcaption><a href="before-matched.png"><img src="before-matched.png" width="273" height="591" alt="Before · Both markers clipped" loading="lazy"></a></figure>
+<figure><figcaption>After · Driver and pickup in view</figcaption><a href="09-passenger-matched.png"><img src="09-passenger-matched.png" width="273" height="591" alt="After · Driver and pickup in view" loading="lazy"></a></figure>
+<figure><figcaption>Before · Cancelled taxi still visible</figcaption><a href="before-closed.png"><img src="before-closed.png" width="273" height="591" alt="Before · Cancelled taxi still visible" loading="lazy"></a></figure>
+<figure><figcaption>After · Only the pickup remains</figcaption><a href="38-passenger-closed.png"><img src="38-passenger-closed.png" width="273" height="591" alt="After · Only the pickup remains" loading="lazy"></a></figure></div></section>
+<section id="s1"><h2>Passenger</h2><div class="grid"><figure><figcaption>Sign in</figcaption><a href="01-entry-login.png"><img src="01-entry-login.png" width="273" height="591" alt="Sign in" loading="lazy"></a></figure>
+<figure><figcaption>Choose a pickup</figcaption><a href="02-passenger-idle.png"><img src="02-passenger-idle.png" width="273" height="591" alt="Choose a pickup" loading="lazy"></a></figure>
+<figure><figcaption>Wait for a driver</figcaption><a href="03-passenger-calling.png"><img src="03-passenger-calling.png" width="273" height="591" alt="Wait for a driver" loading="lazy"></a></figure>
+<figure><figcaption>Confirm the arriving taxi</figcaption><a href="12-passenger-arrived.png"><img src="12-passenger-arrived.png" width="273" height="591" alt="Confirm the arriving taxi" loading="lazy"></a></figure>
+<figure><figcaption>Boarding confirmed</figcaption><a href="16-passenger-done.png"><img src="16-passenger-done.png" width="273" height="591" alt="Boarding confirmed" loading="lazy"></a></figure>
+<figure><figcaption>New request after cancellation</figcaption><a href="39-passenger-calling.png"><img src="39-passenger-calling.png" width="273" height="591" alt="New request after cancellation" loading="lazy"></a></figure></div></section>
+<section id="s2"><h2>Driver</h2><div class="grid"><figure><figcaption>Start a shift</figcaption><a href="04-driver-offline.png"><img src="04-driver-offline.png" width="273" height="591" alt="Start a shift" loading="lazy"></a></figure>
+<figure><figcaption>Listening for calls</figcaption><a href="05-driver-listening.png"><img src="05-driver-listening.png" width="273" height="591" alt="Listening for calls" loading="lazy"></a></figure>
+<figure><figcaption>New request</figcaption><a href="06-driver-incoming.png"><img src="06-driver-incoming.png" width="273" height="591" alt="New request" loading="lazy"></a></figure>
+<figure><figcaption>Nearby requests</figcaption><a href="07-driver-offer-list.png"><img src="07-driver-offer-list.png" width="273" height="591" alt="Nearby requests" loading="lazy"></a></figure>
+<figure><figcaption>Drive to the pickup</figcaption><a href="08-driver-enRoute.png"><img src="08-driver-enRoute.png" width="273" height="591" alt="Drive to the pickup" loading="lazy"></a></figure>
+<figure><figcaption>Wait for the passenger</figcaption><a href="11-driver-waiting.png"><img src="11-driver-waiting.png" width="273" height="591" alt="Wait for the passenger" loading="lazy"></a></figure></div></section>
+<section id="s3"><h2>Night mode</h2><div class="grid"><figure><figcaption>Start a shift</figcaption><a href="32-driver-night.png"><img src="32-driver-night.png" width="273" height="591" alt="Start a shift" loading="lazy"></a></figure>
+<figure><figcaption>New request</figcaption><a href="33-driver-night-incoming.png"><img src="33-driver-night-incoming.png" width="273" height="591" alt="New request" loading="lazy"></a></figure>
+<figure><figcaption>Pickup details</figcaption><a href="34-driver-enRoute.png"><img src="34-driver-enRoute.png" width="273" height="591" alt="Pickup details" loading="lazy"></a></figure>
+<figure><figcaption>Confirm a cancellation</figcaption><a href="35-driver-reason.png"><img src="35-driver-reason.png" width="273" height="591" alt="Confirm a cancellation" loading="lazy"></a></figure></div></section>
+<section id="s4"><h2>Account</h2><div class="grid"><figure><figcaption>Profile</figcaption><a href="22-account-profile.png"><img src="22-account-profile.png" width="273" height="591" alt="Profile" loading="lazy"></a></figure>
+<figure><figcaption>Trip history</figcaption><a href="19-account-history.png"><img src="19-account-history.png" width="273" height="591" alt="Trip history" loading="lazy"></a></figure>
+<figure><figcaption>Trip details</figcaption><a href="20-account-detail.png"><img src="20-account-detail.png" width="273" height="591" alt="Trip details" loading="lazy"></a></figure>
+<figure><figcaption>Help</figcaption><a href="23-account-help.png"><img src="23-account-help.png" width="273" height="591" alt="Help" loading="lazy"></a></figure>
+<figure><figcaption>Feedback</figcaption><a href="25-account-feedback.png"><img src="25-account-feedback.png" width="273" height="591" alt="Feedback" loading="lazy"></a></figure>
+<figure><figcaption>Settings</figcaption><a href="27-account-settings.png"><img src="27-account-settings.png" width="273" height="591" alt="Settings" loading="lazy"></a></figure></div></section>
+</main></html>

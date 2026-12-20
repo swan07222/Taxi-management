@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.cellPrecision = exports.TEST_PHONE = exports.reasons = exports.labels = void 0;
+exports.reasons = exports.labels = void 0;
 exports.fail = fail;
 exports.validPhone = validPhone;
 exports.cell = cell;
@@ -9,6 +9,7 @@ exports.distance = distance;
 exports.validPlace = validPlace;
 exports.newOrder = newOrder;
 exports.active = active;
+exports.dispatchRadius = dispatchRadius;
 exports.eligible = eligible;
 exports.change = change;
 exports.labels = {
@@ -25,15 +26,14 @@ function fail(message, code = 'FORBIDDEN') {
 }
 // A Chinese mobile number (11 digits from 1), or the shared test number. The server decides
 // whether the test number is enabled; its fixed SMS code is 123456.
-exports.TEST_PHONE = '1234567890';
+const TEST_PHONE = '1234567890';
 function validPhone(phone) {
-    return /^1\d{10}$/.test(phone) || phone === exports.TEST_PHONE;
+    return /^1\d{10}$/.test(phone) || phone === TEST_PHONE;
 }
-// Geohash cells for the live offer feed. Precision 4 is about 39 km x 20 km, so a 2.5 km
-// circle touches at most four cells and a driver keeps one to four equality watches open.
+// Precision five cells span 360/8192 degrees along both axes.
 const base32 = '0123456789bcdefghjkmnpqrstuvwxyz';
-exports.cellPrecision = 4;
-function cell(p, precision = exports.cellPrecision) {
+const cellPrecision = 5;
+function cell(p, precision = cellPrecision) {
     let lat = [-90, 90], lng = [-180, 180], hash = '', bits = 0, value = 0, even = true;
     while (hash.length < precision) {
         const range = even ? lng : lat;
@@ -55,20 +55,28 @@ function cell(p, precision = exports.cellPrecision) {
 }
 // Every cell that a circle of `radius` metres around p can touch.
 function cellsAround(p, radius) {
-    const dLat = radius / 111320;
-    const dLng = radius / (111320 * Math.max(0.01, Math.cos((p.latitude * Math.PI) / 180)));
-    const set = new Set();
-    for (const a of [-dLat, 0, dLat])
-        for (const b of [-dLng, 0, dLng])
-            set.add(cell({ latitude: p.latitude + a, longitude: p.longitude + b }));
-    return [...set].sort();
+    // Bound the same spherical distance used for acceptance, including calls across a cell edge.
+    const dLat = (radius / 6371000) * (180 / Math.PI);
+    const edge = Math.min(89.99, Math.abs(p.latitude) + dLat);
+    const dLng = dLat / Math.cos((edge * Math.PI) / 180);
+    const step = 360 / 8192;
+    const first = Math.floor((p.longitude - dLng) / step);
+    const last = Math.floor((p.longitude + dLng) / step);
+    // Outside the operating latitudes fall back to polling instead of unbounded subscriptions.
+    if (last - first > 9)
+        return [];
+    const cells = new Set();
+    for (let x = first; x <= last; x++) {
+        const longitude = (((x + 0.5) * step + 540) % 360) - 180;
+        for (let y = Math.floor((p.latitude - dLat) / step); y <= Math.floor((p.latitude + dLat) / step); y++)
+            cells.add(cell({ latitude: (y + 0.5) * step, longitude }));
+    }
+    return [...cells].sort();
 }
 function distance(a, b) {
     const r = Math.PI / 180;
     const h = Math.sin(((a.latitude - b.latitude) * r) / 2) ** 2 +
-        Math.cos(a.latitude * r) *
-            Math.cos(b.latitude * r) *
-            Math.sin(((a.longitude - b.longitude) * r) / 2) ** 2;
+        Math.cos(a.latitude * r) * Math.cos(b.latitude * r) * Math.sin(((a.longitude - b.longitude) * r) / 2) ** 2;
     return 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
 }
 function validPlace(p) {
@@ -98,16 +106,22 @@ function newOrder(id, passenger, pickup, destination, now, seconds) {
 function active(order) {
     return ['pending', 'accepted', 'arrived'].includes(order.status);
 }
+function dispatchRadius(metres) {
+    return Number.isFinite(metres) && metres > 0 ? Math.min(2500, metres) : 0;
+}
 function eligible(driver, pickup, radius) {
+    const limit = dispatchRadius(radius);
     return (driver.enabled &&
         driver.online &&
         !driver.activeId &&
-        distance(driver.place, pickup) <= radius + 1e-7);
+        limit > 0 &&
+        distance(driver.place, pickup) <= limit + 1e-7);
 }
 // Call with the order and account reservations locked in the same transaction.
 function change(o, event, actor, driver, now, radius, reason = '') {
     const owner = actor === o.passenger;
-    const assigned = !!driver && driver.id === o.driverId && driver.activeId === o.id && !owner;
+    const sameDriver = !!driver && !!o.driverId && driver.id === o.driverId && !owner;
+    const assigned = sameDriver && driver.activeId === o.id;
     if (o.status === 'pending' && o.expiresAt <= now)
         return { ...o, status: 'expired', expiredAt: now };
     switch (event) {
@@ -120,14 +134,22 @@ function change(o, event, actor, driver, now, radius, reason = '') {
                 fail('当前无法接单，请检查接单状态和距离', 'OUT_OF_RANGE');
             return { ...o, status: 'accepted', driverId: driver.id, acceptedAt: now };
         case 'arrive':
+            if (assigned && o.status === 'arrived')
+                return o;
             if (assigned && o.status === 'accepted')
                 return { ...o, status: 'arrived', arrivedAt: now };
             break;
         case 'complete':
-            if (assigned && o.status === 'arrived')
+            if (sameDriver && o.status === 'completed')
+                return o;
+            if (assigned && (o.status === 'accepted' || o.status === 'arrived'))
                 return { ...o, status: 'completed', completedAt: now };
             break;
         case 'cancel':
+            if (o.status === 'cancelled' &&
+                ((owner && o.cancelBy === 'passenger') ||
+                    (sameDriver && o.cancelBy === 'driver' && reason === o.reason)))
+                return o;
             if (active(o) && (owner || assigned)) {
                 if (!owner && !exports.reasons.includes(reason))
                     fail('请选择取消原因', 'INVALID');

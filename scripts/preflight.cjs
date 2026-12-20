@@ -1,0 +1,104 @@
+// Offline check for production configuration. Never print credentials or make network calls.
+const fs = require('node:fs')
+const { publicConfig, configFile } = require('./release.cjs')
+
+function preflight(client, env) {
+  if (!client || typeof client !== 'object') client = {}
+  const issues = []
+  try {
+    publicConfig(client)
+  } catch {
+    issues.push('Invalid or incomplete public Mini Program configuration')
+  }
+  const check = (ok, field) => {
+    if (!ok) issues.push(field)
+  }
+  check(env.APP_ENV === 'prod', 'APP_ENV')
+  const max = Number(env.PG_POOL_MAX ?? 4)
+  check(Number.isSafeInteger(max) && max > 0, 'PG_POOL_MAX')
+  for (const [field, protocols] of Object.entries({
+    DATABASE_URL: ['postgresql:', 'postgres:'],
+    REDIS_URL: ['rediss:'],
+  })) {
+    const uri = URL.canParse(env[field]) && new URL(env[field])
+    check(
+      uri &&
+        protocols.includes(uri.protocol) &&
+        uri.hostname &&
+        !['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname) &&
+        !uri.search &&
+        !uri.hash &&
+        uri.password,
+      field,
+    )
+  }
+  check(
+    Buffer.byteLength(env.REALTIME_SECRET || '') >= 32 &&
+      ![env.ADMIN_TOKEN_SECRET, env.SMS_CODE_SECRET].includes(env.REALTIME_SECRET),
+    'REALTIME_SECRET',
+  )
+  if (env.SMS_DAILY_LIMIT !== undefined) {
+    const limit = Number(env.SMS_DAILY_LIMIT)
+    check(Number.isSafeInteger(limit) && limit > 0 && limit <= 2147483647, 'SMS_DAILY_LIMIT')
+  }
+  check(!env.TEST_CODE && (!env.TEST_PHONE || env.TEST_PHONE === 'off'), 'TEST_PHONE/TEST_CODE')
+  check(env.SMS_PROVIDER === 'gateway', 'SMS_PROVIDER')
+  check(env.SMS_GATEWAY_TOKEN?.trim(), 'SMS_GATEWAY_TOKEN')
+  check(Buffer.byteLength(env.SMS_CODE_SECRET || '') >= 16, 'SMS_CODE_SECRET')
+  check(
+    Buffer.byteLength(env.ADMIN_TOKEN_SECRET || '') >= 32 && env.ADMIN_TOKEN_SECRET !== env.SMS_CODE_SECRET,
+    'ADMIN_TOKEN_SECRET',
+  )
+  const endpoint = URL.canParse(env.SMS_GATEWAY_URL) && new URL(env.SMS_GATEWAY_URL)
+  check(
+    endpoint && endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password,
+    'SMS_GATEWAY_URL',
+  )
+  const origin = URL.canParse(env.ADMIN_ORIGIN) && new URL(env.ADMIN_ORIGIN)
+  check(origin && origin.protocol === 'https:' && origin.origin === env.ADMIN_ORIGIN, 'ADMIN_ORIGIN')
+  check(
+    typeof client.termsVersion === 'string' &&
+      env.TERMS_VERSION?.trim() &&
+      env.TERMS_VERSION.trim() === client.termsVersion.trim(),
+    'TERMS_VERSION',
+  )
+  check(env.ACCEPT_TEMPLATE_ID && env.ACCEPT_TEMPLATE_ID === client.templateId, 'ACCEPT_TEMPLATE_ID')
+  if (client.driverTemplateId || env.DRIVER_TEMPLATE_ID) {
+    check(
+      client.driverTemplateId &&
+        client.driverTemplateId === env.DRIVER_TEMPLATE_ID &&
+        env.DRIVER_TEMPLATE_ID !== client.templateId,
+      'DRIVER_TEMPLATE_ID',
+    )
+    check(/^thing[0-9]+$/.test(env.DRIVER_TEMPLATE_FIELD || ''), 'DRIVER_TEMPLATE_FIELD')
+  }
+  let fields
+  try {
+    fields = JSON.parse(env.ACCEPT_TEMPLATE_FIELDS || '{}')
+  } catch {
+    fields = null
+  }
+  check(
+    fields &&
+      typeof fields === 'object' &&
+      !Array.isArray(fields) &&
+      Object.keys(fields).length &&
+      Object.values(fields).every((key) => ['name', 'plate', 'pickup', 'phone', 'status'].includes(key)),
+    'ACCEPT_TEMPLATE_FIELDS',
+  )
+  return issues
+}
+if (require.main === module) {
+  const file = configFile('prod')
+  let config = {}
+  try {
+    config = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    console.error('Missing or unreadable ' + file)
+  }
+  const issues = preflight(config || {}, process.env)
+  for (const issue of issues) console.error('Check ' + issue)
+  if (issues.length) process.exitCode = 1
+  else console.log('Local configuration checks passed. Live services and devices remain unverified.')
+}
+module.exports = { preflight }

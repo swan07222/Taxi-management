@@ -1,22 +1,22 @@
-import { request, simulator } from './api'
+import { deadline, request, simulator } from './api'
 import { config } from '../config'
 import { Place, distance } from './dispatch'
 
 export async function position(driver = false): Promise<Place> {
   if (simulator) return driver ? simulator.driverLocation() : simulator.places[0]
-  const p = await wx.getLocation({ type: 'gcj02' })
+  const p = await deadline(wx.getLocation({ type: 'gcj02' }), 12000)
   return { latitude: p.latitude, longitude: p.longitude, name: '当前位置' }
 }
 // Name a point through the server-side map key. Falls back to a generic label.
-export async function describe(p: Omit<Place, 'name'>): Promise<Place> {
-  const fallback = { ...p, name: '地图选点' }
-  const info = await request('reverse', { location: fallback }).catch(() => ({ address: '' }))
-  return { ...p, name: info.address || fallback.name }
+async function resolveAddress(location: Place): Promise<Place> {
+  const info = await request('reverse', { location }).catch(() => ({ address: '' }))
+  return { ...location, name: info.address || location.name }
+}
+export function describe(p: Omit<Place, 'name'>): Promise<Place> {
+  return resolveAddress({ ...p, name: '地图选点' })
 }
 export async function address(): Promise<Place> {
-  const p = await position()
-  const info = await request('reverse', { location: p }).catch(() => ({ address: '' }))
-  return { ...p, name: info.address || p.name }
+  return resolveAddress(await position())
 }
 // Search for a place. The simulator offers its sample places instead of the map picker.
 export async function choose(): Promise<Place> {
@@ -28,57 +28,107 @@ export async function choose(): Promise<Place> {
   const p = await wx.chooseLocation({})
   return { name: (p.name || p.address).slice(0, 120), latitude: p.latitude, longitude: p.longitude }
 }
-// Foreground ownership follows the visible driver page. Presence expires server-side after 60s.
+// Only an explicit one-time subscription can extend reporting past the visible driver page.
 export class DutyTracker {
+  background = false
+  private until = 0
+  keepUntil(ms: number) {
+    this.until = ms
+  }
   private last: Place | null = null
   private latest: Place | null = null
   private reportedAt = 0
+  private latestAt = 0
   private generation = 0
   private timer?: number
-  private moving = (p: WechatMiniprogram.OnLocationChangeListenerResult) => {
-    this.latest = { latitude: p.latitude, longitude: p.longitude, name: '司机位置' }
-  }
-  async start(failed: (e: unknown) => void) {
-    if (simulator || this.timer) return
+  private moving?: (p: WechatMiniprogram.OnLocationChangeListenerResult) => void
+  async start(failed: (e: unknown) => void, reported: (point: Place) => void) {
+    if (simulator || this.timer !== undefined) return
     const generation = ++this.generation
-    if (config.background)
-      await wx
-        .startLocationUpdateBackground({ type: 'gcj02' })
-        .catch(() => wx.startLocationUpdate({ type: 'gcj02' }))
-    else await wx.startLocationUpdate({ type: 'gcj02' })
+    let background = false
+    if (config.background) {
+      try {
+        await wx.startLocationUpdateBackground({ type: 'gcj02' })
+        background = true
+      } catch {
+        if (generation !== this.generation) return
+        await wx.startLocationUpdate({ type: 'gcj02' })
+      }
+    } else await wx.startLocationUpdate({ type: 'gcj02' })
     if (generation !== this.generation) {
-      if (!this.timer) wx.stopLocationUpdate({})
+      if (this.timer === undefined) wx.stopLocationUpdate({})
       return
     }
-    wx.onLocationChange(this.moving)
-    const send = async () => {
-      const p = this.latest || (await position(true))
+    this.background = background
+    this.moving = (p) => {
       if (generation !== this.generation) return
-      if (!this.last || distance(this.last, p) >= 30 || Date.now() - this.reportedAt >= 30000) {
-        await request('report', { location: p })
-        if (generation === this.generation) {
-          this.last = p
-          this.reportedAt = Date.now()
+      this.latestAt = Date.now()
+      this.latest = { latitude: p.latitude, longitude: p.longitude, name: '司机位置' }
+      if (this.background) void report()
+    }
+    let sending = false
+    let nextFixAt = 0
+    const send = async () => {
+      if (generation !== this.generation || sending) return
+      const now = Date.now()
+      if (this.until && now >= this.until) return this.stop()
+      const sinceReport = now - this.reportedAt
+      if (this.last && sinceReport < 9500) return
+      const live = this.latest && now - this.latestAt < 30000 ? this.latest : null
+      // A quiet GPS stream doesn't need a new one-shot fix on every timer tick.
+      // Always get a fresh fix for the stationary heartbeat if the stream is stale.
+      if (!live && this.last && now < nextFixAt && sinceReport < 39500) return
+      sending = true
+      try {
+        const p = live || (await position(true))
+        if (generation !== this.generation) return
+        if (!live) nextFixAt = now + 14500
+        const moved = this.last ? distance(this.last, p) : Infinity
+        const elapsed = Date.now() - this.reportedAt
+        if (moved >= 150 || (moved >= 30 && elapsed >= 14500) || elapsed >= 39500) {
+          const reply = await deadline(request('report', { location: p }), 12000)
+          if (generation === this.generation && this.until && !reply?.alertActive) return this.stop()
+          if (generation === this.generation) {
+            this.last = p
+            this.reportedAt = Date.now()
+            reported(p)
+          }
         }
+      } catch (error) {
+        // Do not wait a stationary heartbeat before trying to re-establish presence.
+        if (generation === this.generation) this.last = null
+        throw error
+      } finally {
+        sending = false
       }
     }
-    this.timer = setInterval(() => {
-      send().catch(failed)
-    }, 15000)
+    const report = () =>
+      send().catch((e) => {
+        if (generation === this.generation) {
+          if (this.until) this.stop()
+          else failed(e)
+        }
+      })
+    wx.onLocationChange(this.moving)
+    this.timer = setInterval(report, 5000)
     await send()
   }
   get() {
-    return this.latest || this.last
+    return this.latest && Date.now() - this.latestAt < 30000 ? this.latest : this.last
   }
   stop() {
+    this.until = 0
+    this.background = false
     ++this.generation
-    if (this.timer) {
+    if (this.timer !== undefined) {
       clearInterval(this.timer)
       this.timer = undefined
-      wx.offLocationChange(this.moving)
+      if (this.moving) wx.offLocationChange(this.moving)
+      this.moving = undefined
       wx.stopLocationUpdate({})
     }
     this.latest = null
     this.last = null
+    this.reportedAt = 0
   }
 }

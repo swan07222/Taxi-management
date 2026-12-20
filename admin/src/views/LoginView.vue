@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ArrowRightIcon } from 'tdesign-icons-vue-next'
 import { login } from '../api'
 import { busy, run } from '../session'
+import Brand from '../Brand.vue'
+import taxi from '../../../miniprogram/assets/taxi.svg'
+import skyline from '../../../miniprogram/assets/skyline.svg'
+
 const router = useRouter()
 const username = ref(''),
   password = ref('')
@@ -13,19 +18,145 @@ function submit() {
     } finally {
       password.value = ''
     }
-    await router.replace('/dashboard')
+    // Release the login action before the dashboard's mounted hook starts its own request.
+    void router.replace('/dashboard')
   })
 }
 </script>
 <template>
   <main class="login">
-    <form class="card" @submit.prevent="submit">
-      <img src="/logo.png" alt="金达莱出行" />
-      <h1>金达莱出行</h1>
-      <p>运营管理后台</p>
-      <label>管理员账号<t-input v-model="username" size="large" placeholder="请输入账号" /></label>
-      <label>密码<t-input v-model="password" type="password" size="large" placeholder="请输入密码" /></label>
-      <t-button block type="submit" size="large" :loading="busy">登录</t-button>
-    </form>
+    <div class="login-panel">
+      <div class="login-brand">
+        <Brand />
+        <img class="skyline" :src="skyline" alt="" />
+        <img class="cab" :src="taxi" alt="" />
+        <div class="checker"></div>
+      </div>
+      <form @submit.prevent="submit">
+        <h1>运营管理后台</h1>
+        <label
+          >管理员账号<t-input
+            v-model="username"
+            autocomplete="username"
+            size="large"
+            placeholder="请输入账号"
+        /></label>
+        <label
+          >密码<t-input
+            v-model="password"
+            autocomplete="current-password"
+            type="password"
+            size="large"
+            placeholder="请输入密码"
+        /></label>
+        <t-button block type="submit" size="large" :loading="busy"
+          >登录<ArrowRightIcon v-if="!busy" aria-hidden="true"
+        /></t-button>
+      </form>
+    </div>
   </main>
 </template>
+<style scoped>
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.login-panel {
+  display: grid;
+  grid-template-columns: 1fr 1.08fr;
+  width: min(100%, 880px);
+  background: white;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    0 16px 56px #28230c0a,
+    0 0 0 1px var(--line);
+}
+.login-brand {
+  position: relative;
+  isolation: isolate;
+  padding: 48px 10%;
+  background: var(--taxi);
+}
+.identity {
+  font-size: 27px;
+}
+.skyline {
+  position: absolute;
+  bottom: 60px;
+  width: 118%;
+  right: 0;
+  mix-blend-mode: luminosity;
+  opacity: 0.55;
+  z-index: -1;
+}
+.cab {
+  position: absolute;
+  left: 11%;
+  bottom: 28px;
+  width: 64%;
+}
+.checker {
+  position: absolute;
+  inset: auto 0 0;
+}
+form {
+  padding: 60px 12%;
+}
+h1 {
+  margin-bottom: 32px;
+}
+.login :deep(.t-input) {
+  height: 46px;
+}
+.login .t-button {
+  position: relative;
+  margin-top: 12px;
+  height: 48px;
+  font-size: 18px;
+}
+.login :deep(.t-button__text) {
+  position: static;
+}
+.login .t-icon {
+  position: absolute;
+  right: 16px;
+  font-size: 24px;
+}
+@media (max-width: 700px) {
+  .login {
+    padding: 16px;
+  }
+  .login-panel {
+    max-width: 420px;
+    grid-template-columns: 100%;
+  }
+  .login-brand {
+    padding: 24px;
+    height: 168px;
+  }
+  .identity {
+    font-size: 22px;
+  }
+  .skyline {
+    height: 94px;
+    width: 100%;
+    bottom: 25px;
+    object-fit: cover;
+    object-position: bottom;
+  }
+  .cab {
+    width: 128px;
+    bottom: 16px;
+    left: 24px;
+  }
+  form {
+    padding: 26px 24px 32px;
+  }
+  h1 {
+    margin-bottom: 20px;
+  }
+}
+</style>

@@ -1,0 +1,35 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_DB: jdl_ci
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix miniprogram
+      - run: npm ci --prefix cloudfunctions/orders
+      - run: npm ci --prefix cloudfunctions/admin
+      - run: npm ci --prefix admin
+      - run: npm ci --prefix realtime
+      - run: npm run verify
+      - run: node scripts/test-postgres.cjs
+        env:
+          JDL_CI_DATABASE_URL: postgresql://postgres:fixture@127.0.0.1:5432/jdl_ci
+      - run: git diff --exit-code -- cloudfunctions/orders/dispatch.js cloudfunctions/orders/contracts.js cloudfunctions/admin/contracts.js cloudfunctions/orders/postgres.cjs cloudfunctions/admin/postgres.cjs realtime/postgres.cjs

@@ -1,0 +1,10 @@
+**/node_modules/
+**/miniprogram_npm/
+.test-build/
+admin/dist/
+quickstart-backup/
+release/
+cloudfunctions/orders/dispatch.js
+cloudfunctions/*/contracts.js
+cloudfunctions/*/postgres.cjs
+realtime/postgres.cjs

@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { driverFor, dayStart, applicationInput } = require('../cloudfunctions/orders/session')
+const { driverFor, applicationInput } = require('../cloudfunctions/orders/drivers')
+const { dayStart } = require('../cloudfunctions/orders/sms')
 const { presenceUpdate } = require('../cloudfunctions/orders/fleet')
 const {
   mask,
@@ -55,14 +56,14 @@ test('driver location throttling preserves stationary presence', () => {
   const d = { location: { longitude: 129, latitude: 42 }, lastSeenAt: 100, locationUpdatedAt: 100 }
   const moved = { longitude: 129, latitude: 42.001 }
   assert.deepEqual(
-    presenceUpdate(d, moved, 15099, (p) => p),
+    presenceUpdate(d, moved, 9599, (p) => p),
     {},
   )
   assert.deepEqual(
     presenceUpdate(d, d.location, 30100, (p) => p),
     { lastSeenAt: 30100 },
   )
-  assert.equal(presenceUpdate(d, moved, 15100, (p) => p).locationUpdatedAt, 15100)
+  assert.equal(presenceUpdate(d, moved, 9600, (p) => p).locationUpdatedAt, 9600)
 })
 test('daily counts start at China midnight', () =>
   assert.equal(dayStart(Date.parse('2026-01-02T01:03:00Z')), Date.parse('2026-01-01T16:00:00Z')))
@@ -70,7 +71,7 @@ test('order lists and exports cannot disclose passenger numbers or identity', ()
   const row = { passengerPhone: phone, passengerOpenid: 'private', reason: 'test' }
   assert.equal(orderView(row).passengerPhone, '138****0000')
   assert.equal(orderView(row).passengerOpenid, undefined)
-  assert.equal(orderView(row, true).passengerPhone, phone)
+  assert.equal(orderView(row, true).passengerPhone, '138****0000')
   assert.equal(mask('bad phone'), '—')
   assert.throws(() => filters({ phone: { $ne: '' } }, {}))
   assert.throws(() => filters({ status: 'anything' }, {}))
@@ -79,10 +80,10 @@ test('order lists and exports cannot disclose passenger numbers or identity', ()
 })
 test('admin actions reject wrong credentials, expired tokens and unknown actions', async () => {
   process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
-  const admin = { _id: 'a', passwordHash: await bcrypt.hash('local-test', 4) }
+  const admin = { _id: 'a', staffRole: 'owner', passwordHash: await bcrypt.hash('local-test', 4) }
   await assert.rejects(issue(admin, 'wrong'))
   const token = await issue(admin, 'local-test')
-  assert.equal(authenticate('Bearer ' + token), 'a')
+  assert.deepEqual(authenticate('Bearer ' + token), { id: 'a', version: 0 })
   assert.throws(() =>
     authenticate(
       'Bearer ' +
@@ -93,47 +94,56 @@ test('admin actions reject wrong credentials, expired tokens and unknown actions
     ),
   )
   await assert.rejects(handleAdmin({}, '', { action: 'dashboard' }))
-  const fake = { collection: () => ({ doc: () => ({ get: async () => ({ data: admin }) }) }) }
+  const fake = { read: async () => admin }
   await assert.rejects(handleAdmin(fake, 'Bearer ' + token, { action: 'deleteLogs' }))
   delete process.env.ADMIN_TOKEN_SECRET
   assert.throws(() => authenticate('Bearer ' + token))
 })
 test('status updates are audited and cannot leave an active pickup stranded', async () => {
   process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
-  const admin = { _id: 'a', passwordHash: await bcrypt.hash('local-test', 4) }
+  const admin = { _id: 'a', staffRole: 'owner', passwordHash: await bcrypt.hash('local-test', 4) }
   const token = 'Bearer ' + (await issue(admin, 'local-test'))
   const db = {
     admins: { a: admin },
+    driverPresence: {},
     drivers: { d: { activeOrderId: 'o', online: true, status: 'active' } },
     adminLogs: [],
   }
   const fake = {
     runTransaction: (fn) => fn(fake),
-    collection: (t) => ({
-      doc: (id) => ({
-        get: async () => ({ data: db[t][id] }),
-        update: async ({ data }) => Object.assign(db[t][id], data),
-      }),
-      add: async ({ data }) => db[t].push(data),
-    }),
+    read: async (t, id) => db[t]?.[id],
+    update: async (t, id, values) => Object.assign(db[t][id], values),
+    insert: async (t, values) => db[t].push(values),
   }
   const input = { action: 'driverStatus', id: 'd', enabled: false }
   await assert.rejects(handleAdmin(fake, token, input))
   assert.equal(db.adminLogs.length, 0)
   db.drivers.d.activeOrderId = ''
-  await handleAdmin(fake, token, input)
+  await assert.rejects(handleAdmin(fake, token, input))
+  await handleAdmin(fake, token, { ...input, reason: '审核未通过' })
   assert.equal(db.drivers.d.online, false)
   assert.equal(db.drivers.d.status, 'disabled')
   assert.equal(db.adminLogs[0].adminId, 'a')
+  admin.status = 'disabled'
+  await assert.rejects(issue(admin, 'local-test'))
+  await assert.rejects(handleAdmin(fake, token, { action: 'dashboard' }), { status: 401 })
+  admin.status = 'active'
+  admin.sessionVersion = 1
+  await assert.rejects(handleAdmin(fake, token, { ...input, enabled: true }), { status: 401 })
+  assert.equal(db.drivers.d.status, 'disabled')
+  assert.equal(db.adminLogs.length, 1)
+  const fresh = 'Bearer ' + (await issue(admin, 'local-test'))
+  await handleAdmin(fake, fresh, { ...input, enabled: true })
+  assert.equal(db.drivers.d.status, 'active')
   delete process.env.ADMIN_TOKEN_SECRET
 })
 test('administrators approve or reject applications but can never create a driver', async () => {
   process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
-  const admin = { _id: 'a', passwordHash: await bcrypt.hash('local-test', 4) }
+  const admin = { _id: 'a', staffRole: 'owner', passwordHash: await bcrypt.hash('local-test', 4) }
   const token = 'Bearer ' + (await issue(admin, 'local-test'))
   const db = {
     admins: { a: admin },
-    users: { u: { _id: 'u', status: 'active', phone, driverId: '', role: 'passenger' } },
+    users: { u: { _id: 'u', status: 'active', phone, driverId: '', applicationId: 'd', role: 'passenger' } },
     drivers: {
       d: { status: 'pending', phone, boundOpenid: 'u' },
       r: { status: 'pending', phone: '13900000000', boundOpenid: 'v' },
@@ -142,13 +152,9 @@ test('administrators approve or reject applications but can never create a drive
   }
   const fake = {
     runTransaction: (fn) => fn(fake),
-    collection: (t) => ({
-      doc: (id) => ({
-        get: async () => ({ data: db[t][id] }),
-        update: async ({ data }) => Object.assign(db[t][id], data),
-      }),
-      add: async ({ data }) => db[t].push(data),
-    }),
+    read: async (t, id) => db[t]?.[id],
+    update: async (t, id, values) => Object.assign(db[t][id], values),
+    insert: async (t, values) => db[t].push(values),
   }
   await assert.rejects(handleAdmin(fake, token, { action: 'saveDriver', data: { name: '新司机' } }))
   await assert.rejects(handleAdmin(fake, token, { action: 'reviewDriver', id: 'r', approve: false }))
@@ -160,4 +166,40 @@ test('administrators approve or reject applications but can never create a drive
   await assert.rejects(handleAdmin(fake, token, { action: 'reviewDriver', id: 'd', approve: true }))
   assert.equal(db.adminLogs.length, 2)
   delete process.env.ADMIN_TOKEN_SECRET
+})
+
+test('staff validation rejects impossible dates and values outside the database integer range', async () => {
+  const command = { range: (from, to) => [from, to] }
+  assert.throws(() => filters({ date: '2025-02-29' }, command), { safe: true })
+  const [from, to] = filters({ date: '2024-02-29' }, command).createdAt
+  assert.equal(from, Date.parse('2024-02-29T00:00:00+08:00'))
+  assert.equal(to - from, 86400000)
+  assert.throws(
+    () =>
+      settingsInput({
+        serviceCity: '本地',
+        radiusMeters: 2500,
+        orderTimeoutSeconds: 2147483648,
+        announcement: '',
+      }),
+    { safe: true },
+  )
+  await assert.rejects(handleAdmin({}, '', null), { safe: true })
+})
+
+test('admin preflight denies opaque origins and insecure production origins', async (t) => {
+  const { main } = require('../cloudfunctions/admin')
+  const previous = { ...process.env }
+  t.after(() => {
+    for (const name of ['ADMIN_ORIGIN', 'APP_ENV']) {
+      if (previous[name] === undefined) delete process.env[name]
+      else process.env[name] = previous[name]
+    }
+  })
+  process.env.APP_ENV = 'prod'
+  for (const origin of ['null', '*', 'http://console.example.invalid', 'https://console.example.invalid']) {
+    process.env.ADMIN_ORIGIN = origin
+    const result = await main({ httpMethod: 'OPTIONS', headers: { origin } })
+    assert.equal(result.statusCode, origin.startsWith('https:') ? 200 : 403)
+  }
 })

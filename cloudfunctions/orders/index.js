@@ -1,13 +1,22 @@
 // @ts-check
 const crypto = require('node:crypto')
 const cloud = require('wx-server-sdk')
-const { repository, transact } = require('./repository')
-const { handle, decode, expire } = require('./service')
+const { connect } = require('./postgres.cjs')
+const { ticket } = require('./realtime')
+let database
+const { member, history, feedback } = require('./account')
+const { validCommand, knownAction } = require('./contracts')
+const { handle } = require('./service')
 const { check } = require('./errors')
-const { login, bindPhone, apply, deleteAccount } = require('./session')
+const { acceptance } = require('./terms')
+const { login, acceptTerms, bindPhone } = require('./session')
+const { deleteAccount } = require('./deletion')
+const { sweep } = require('./maintenance')
+const { apply } = require('./drivers')
 const { sendCode } = require('./sms')
-const { duty, report, nearby } = require('./fleet')
-const { reverse, notify } = require('./integrations')
+const { duty, report, nearby, driverAlert } = require('./fleet')
+const { alertDrivers, deliver, retryNotifications } = require('./notifications')
+const { reverse } = require('./integrations')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV, throwOnNotFound: false })
 
 // One JSON line per request. Search the CloudBase log by requestId; openids are hashed.
@@ -19,33 +28,15 @@ function log(level, entry) {
 }
 const actor = (uid) => (uid ? crypto.createHash('sha256').update(uid).digest('hex').slice(0, 12) : '')
 
-async function sweep(db) {
-  const due = await db
-    .collection('orders')
-    .where({ status: 'pending', expiresAt: db.command.lte(Date.now()) })
-    .field({ _id: true })
-    .limit(100)
-    .get()
-  for (let i = 0; i < due.data.length; i += 10)
-    await Promise.all(
-      due.data
-        .slice(i, i + 10)
-        .map(({ _id }) =>
-          transact(db, async (tx, now) => expire(tx, decode(await tx.read('orders', _id)), now)),
-        ),
-    )
-  return { checked: due.data.length }
-}
-async function member(db, uid) {
-  const user = await repository(db).read('users', uid)
-  check(user?.status === 'active', '账号不可用，请联系客服', 'UNAUTHENTICATED')
-  return user
-}
 async function route(db, uid, input, wechat = cloud, sms = undefined) {
+  check(validCommand(input), '请求参数无效', 'INVALID')
   switch (input.action) {
     case 'login':
       return login(db, uid)
+    case 'acceptTerms':
+      return acceptTerms(db, uid, input)
     case 'sendCode':
+      acceptance(input, Date.now())
       return sendCode(db, uid, input.phone, sms)
     case 'bindPhone':
       return bindPhone(db, uid, input)
@@ -55,6 +46,8 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
       return deleteAccount(db, uid)
     case 'duty':
       return duty(db, uid, input)
+    case 'driverAlert':
+      return driverAlert(db, uid)
     case 'report':
       return report(db, uid, input.location)
     case 'nearby':
@@ -63,49 +56,30 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
     case 'reverse':
       await member(db, uid)
       return reverse(input.location)
-    case 'history': {
-      await member(db, uid)
-      const offset = Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : 0
-      return (
-        await db
-          .collection('orders')
-          .where({ passengerOpenid: uid })
-          .field({
-            _id: true,
-            createdAt: true,
-            status: true,
-            pickupAddress: true,
-            destinationAddress: true,
-          })
-          .orderBy('createdAt', 'desc')
-          .skip(offset)
-          .limit(20)
-          .get()
-      ).data
-    }
-    case 'feedback': {
-      await member(db, uid)
-      check(
-        typeof input.content === 'string' &&
-          input.content.trim().length > 0 &&
-          input.content.length <= 300,
-        '请输入有效的反馈内容',
-        'INVALID',
-      )
-      await db
-        .collection('feedback')
-        .add({
-          data: { openid: uid, content: input.content.trim(), createdAt: Date.now(), handled: false },
-        })
-      return {}
-    }
+    case 'history':
+      return history(db, uid, input)
+    case 'feedback':
+      return feedback(db, uid, input)
     default: {
-      /** @type {Record<string, any>} */
-      const response = await transact(db, (repo, now) => handle(repo, uid, input, now))
+      if (input.action === 'get') {
+        // Read the user, order and contacts from one consistent snapshot. Only
+        // an overdue pending order needs a second pass in a write transaction.
+        const view = await db.runTransaction((repo) => handle(repo, uid, input), { readOnly: true })
+        if (view) return view
+      }
+      /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean }} */
+      const response = await db.runTransaction((repo) => handle(repo, uid, input))
+      if (input.action === 'create' && response.status === 'pending') {
+        try {
+          await alertDrivers(wechat, db, response.id)
+        } catch {
+          log('warn', { event: 'driver.alert.failed', order: response.id })
+        }
+      }
       if (response.notify) {
         delete response.notify
         try {
-          await notify(wechat, db, response.id)
+          await deliver(wechat, db, response.id)
         } catch (error) {
           log('warn', { event: 'notify.failed', order: response.id, reason: error?.errCode || error?.name })
         }
@@ -116,23 +90,42 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
 }
 exports.route = route
 exports.sweep = sweep
-exports.log = log
 exports.main = async (event, context) => {
   const { OPENID } = cloud.getWXContext()
-  const db = cloud.database({ throwOnNotFound: false })
   const requestId = context?.request_id || context?.requestId || crypto.randomUUID()
-  if (!OPENID && event.Type === 'Timer' && event.TriggerName === 'expireOrders') {
-    const result = await sweep(db)
-    log('info', { requestId, event: 'sweep', ...result })
+  if (!OPENID && event?.Type === 'Timer' && event.TriggerName === 'expireOrders') {
+    const db = (database ||= connect())
+    const [maintenance, notifications] = await Promise.allSettled([sweep(db), retryNotifications(cloud, db)])
+    const result = {
+      ...(maintenance.status === 'fulfilled' ? maintenance.value : { failed: 1, cleanupFailed: 1 }),
+      ...(notifications.status === 'fulfilled' ? notifications.value : { notificationFailures: 1 }),
+    }
+    const failed = result.failed || result.cleanupFailed || result.notificationFailures
+    log(failed ? 'error' : 'remaining' in result && result.remaining ? 'warn' : 'info', {
+      requestId,
+      event: 'sweep',
+      ...result,
+    })
+    if (maintenance.status === 'rejected' || notifications.status === 'rejected')
+      throw Error('Scheduled maintenance failed')
     return result
   }
   const started = Date.now()
-  const action = typeof event.action === 'string' ? event.action.slice(0, 20) : ''
+  const action = knownAction(event?.action) ? event.action : 'unknown'
   try {
     check(OPENID, '请先登录', 'UNAUTHENTICATED')
-    const data = await route(db, OPENID, event)
-    log('info', { requestId, action, actor: actor(OPENID), ms: Date.now() - started, ok: true })
-    return { ok: true, data, serverTime: Date.now() }
+    const data = await route((database ||= connect()), OPENID, event)
+    const ms = Date.now() - started
+    log(ms >= 1000 ? 'warn' : 'info', {
+      requestId,
+      action,
+      actor: actor(OPENID),
+      ms,
+      ok: true,
+      slow: ms >= 1000,
+      resultCount: Array.isArray(data) ? data.length : undefined,
+    })
+    return { ok: true, data, realtime: ticket(event, data), serverTime: Date.now() }
   } catch (error) {
     const business = !!error?.business
     const code = business ? error.code || 'FORBIDDEN' : 'INTERNAL'
@@ -143,7 +136,7 @@ exports.main = async (event, context) => {
       ms: Date.now() - started,
       ok: false,
       code,
-      reason: business ? undefined : error?.errCode || error?.name,
+      reason: business ? undefined : error?.errCode || error?.code || error?.name,
     })
     return {
       ok: false,

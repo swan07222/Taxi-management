@@ -16,6 +16,14 @@ test.beforeEach(() => {
   const s = demo.load()
   demo.save({ ...s, driver: { ...s.driver, online: true } })
 })
+test('an in-range pickup just across a cell edge wakes the driver', () => {
+  const { cellsAround, cell, distance } = require('../.test-build/services/dispatch')
+  const point = { latitude: 42.1875 - ((2499 / 6371000) * 180) / Math.PI, longitude: 129 }
+  const pickup = { latitude: 42.187501, longitude: 129 }
+  assert.ok(distance(point, pickup) < 2500)
+  assert.notEqual(cell(point), cell(pickup))
+  assert.ok(cellsAround(point, 2500).includes(cell(pickup)))
+})
 test('radius is inclusive and checked before rounding', () => {
   const d = demo.load().driver
   d.place = { latitude: 0, longitude: 0, name: 'origin' }
@@ -45,7 +53,9 @@ test('pickup survives reloading, no destination needed, duplicate call blocked',
   role('driver')
   demo.act(o.id, 'accept')
   assert.deepEqual(demo.offers(demo.load()), [])
+  role('passenger')
   assert.throws(() => demo.act(o.id, 'complete'))
+  role('driver')
   demo.act(o.id, 'arrive')
   role('passenger')
   assert.equal(demo.load().orders[0].status, 'arrived')

@@ -14,9 +14,14 @@ function files() {
 module.exports = { files }
 if (require.main === module) {
   const dir = 'miniprogram/assets/icons/'
-  fs.rmSync(dir, { recursive: true, force: true })
   fs.mkdirSync(dir, { recursive: true })
-  const all = files()
-  for (const [f, body] of Object.entries(all)) fs.writeFileSync(dir + f, body)
-  console.log('Wrote', Object.keys(all).length, 'icon files')
+  // A hand-authored asset may live alongside generated icons.
+  let written = 0
+  for (const [name, body] of Object.entries(files())) {
+    const file = dir + name
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === body) continue
+    fs.writeFileSync(file, body)
+    written++
+  }
+  console.log('Updated', written, 'icon files')
 }

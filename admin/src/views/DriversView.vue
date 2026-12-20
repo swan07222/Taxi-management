@@ -9,7 +9,7 @@ import Pager from './Pager.vue'
 
 // Drivers are never created here: they apply in the mini program. The phone comes from their SMS binding.
 const status = ref('')
-const { items, more, page, reload } = usePagedList('drivers', (): Record<string, string> =>
+const { items, more, page, reload, load } = usePagedList('drivers', (): Record<string, string> =>
   status.value ? { status: status.value } : {},
 )
 const header = columns.drivers!
@@ -26,15 +26,17 @@ function save() {
     await api('saveDriver', { id: driver._id, data: driver })
     dialog.value?.close()
     void MessagePlugin.success('车辆资料已保存')
-    await reload()
+    await load(page.value)
   })
 }
 function toggle(row: Row) {
   const enabled = row.status !== 'active'
   if (!window.confirm(`确认${enabled ? '启用' : '停用'} ${row.name}？`)) return
+  const reason = enabled ? '' : window.prompt('请填写停用原因')?.trim()
+  if (!enabled && !reason) return
   void run(async () => {
-    await api('driverStatus', { id: row._id, enabled })
-    await reload()
+    await api('driverStatus', { id: row._id, enabled, reason })
+    await load(page.value)
   })
 }
 </script>
@@ -56,18 +58,21 @@ function toggle(row: Row) {
       <thead>
         <tr>
           <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th>操作</th>
+          <th class="actions">操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in items" :key="row._id">
-          <td v-for="(_, key) in header" :key="key">
+          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
             {{ display(row, String(key), 'drivers') }}<small v-if="key === 'name'">{{ row._id }}</small>
+            <small v-if="key === 'status' && row.reason">{{ row.reason }}</small>
           </td>
           <td class="actions">
             <template v-if="row.status === 'active' || row.status === 'disabled'">
               <button :disabled="busy" @click="edit(row)">编辑车辆</button>
-              <button :disabled="busy" @click="toggle(row)">{{ row.status === 'active' ? '停用' : '启用' }}</button>
+              <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
+                {{ row.status === 'active' ? '停用' : '启用' }}
+              </button>
             </template>
             <router-link v-else-if="row.status === 'pending'" to="/applications">去审核</router-link>
           </td>

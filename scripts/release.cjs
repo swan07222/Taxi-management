@@ -3,25 +3,62 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 function publicConfig(input) {
-  const { appId, environment, templateId, watch, background, agreement, voice = false } = input
+  const {
+    appId,
+    environment,
+    templateId,
+    realtimeUrl,
+    background,
+    agreement,
+    privacyPolicy,
+    termsVersion,
+    voice = false,
+  } = input
+  const live = URL.canParse(realtimeUrl) && new URL(realtimeUrl)
+  if (
+    !live ||
+    live.protocol !== 'wss:' ||
+    live.username ||
+    live.password ||
+    live.search ||
+    live.hash ||
+    live.pathname !== '/live'
+  )
+    throw Error('Expected wss://host/live in realtimeUrl')
   if (appId !== require('../project.config.json').appid) throw Error('Unexpected Mini Program AppID')
-  for (const [key, value] of Object.entries({ environment, templateId, agreement })) {
+  for (const [key, value] of Object.entries({
+    environment,
+    templateId,
+    agreement,
+    privacyPolicy,
+    termsVersion,
+  })) {
     if (typeof value !== 'string' || !value.trim())
       throw Error('Missing ' + key + ' in deployment.local.json')
   }
-  if (typeof watch !== 'boolean' || typeof background !== 'boolean' || typeof voice !== 'boolean')
+  if (typeof background !== 'boolean' || typeof voice !== 'boolean')
     throw Error('Expected boolean configuration')
-  return { appId, environment, templateId, watch, background, agreement, voice }
+  if (input.driverTemplateId !== undefined && typeof input.driverTemplateId !== 'string')
+    throw Error('Invalid driver template')
+  return {
+    driverTemplateId: input.driverTemplateId?.trim() || '',
+    appId,
+    environment,
+    templateId,
+    realtimeUrl,
+    background,
+    agreement,
+    voice,
+    privacyPolicy,
+    termsVersion: termsVersion.trim(),
+  }
 }
 function stage(input, out) {
   const config = publicConfig(input)
   if (fs.existsSync(out)) throw Error('Select an unused version directory')
   const client = path.join(out, 'miniprogram')
   const put = (name, value) =>
-    fs.writeFileSync(
-      path.join(out, name),
-      typeof value === 'string' ? value : JSON.stringify(value, null, 2),
-    )
+    fs.writeFileSync(path.join(out, name), typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   const excluded = new Set([
     'node_modules',
     'demo.ts',
@@ -31,7 +68,18 @@ function stage(input, out) {
     'package-lock.json',
     'config.ts',
   ])
-  fs.cpSync('miniprogram', client, { recursive: true, filter: (p) => !excluded.has(path.basename(p)) })
+  // Never follow a local link or put editor files, dotfiles or credentials in the upload.
+  const extensions = new Set(['.js', '.ts', '.json', '.wxss', '.wxml', '.wxs', '.svg', '.png', '.wav'])
+  fs.cpSync('miniprogram', client, {
+    recursive: true,
+    filter(file) {
+      const name = path.basename(file)
+      if (name.startsWith('.') || excluded.has(name) || name.endsWith('.local.json')) return false
+      const stat = fs.lstatSync(file)
+      if (stat.isSymbolicLink()) throw Error('Unexpected symbolic link in Mini Program')
+      return stat.isDirectory() || name === 'LICENSE' || extensions.has(path.extname(name))
+    },
+  })
   if (!fs.existsSync(path.join(client, 'miniprogram_npm/tdesign-miniprogram/button/button.js')))
     throw Error('Run npm run components first')
   const app = require('../miniprogram/app.json')
@@ -69,7 +117,7 @@ function stage(input, out) {
       }),
     )
   const bytes = ts.sys
-    .readDirectory(client, ['.js', '.ts', '.json', '.wxss', '.wxml', '.wxs', '.svg', '.png', '.wav'])
+    .readDirectory(client, [...extensions])
     .reduce((sum, file) => sum + fs.statSync(file).size, 0)
   if (bytes >= 2000000) throw Error('Source package exceeds 2 MB')
   return bytes

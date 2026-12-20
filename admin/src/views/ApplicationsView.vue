@@ -8,7 +8,7 @@ import { busy, refreshPending, run } from '../session'
 import Pager from './Pager.vue'
 
 // Drivers apply from the mini program after binding a phone; operators only approve or reject.
-const { items, more, page, reload } = usePagedList('drivers', () => ({ status: 'pending' }))
+const { items, more, page, reload, load } = usePagedList('drivers', () => ({ status: 'pending' }))
 const header = columns.applications!
 const dialog = ref<HTMLDialogElement>()
 const target = ref<Row>()
@@ -19,7 +19,7 @@ function approve(row: Row) {
   void run(async () => {
     await api('reviewDriver', { id: row._id, approve: true })
     void MessagePlugin.success('已通过，司机重新打开小程序即可接单')
-    await reload()
+    await load(page.value)
     void refreshPending()
   })
 }
@@ -35,7 +35,7 @@ function reject() {
     await api('reviewDriver', { id: row._id, approve: false, reason: reason.value })
     dialog.value?.close()
     void MessagePlugin.success('已驳回，申请人会看到驳回原因')
-    await reload()
+    await load(page.value)
     void refreshPending()
   })
 }
@@ -50,12 +50,14 @@ function reject() {
       <thead>
         <tr>
           <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th>操作</th>
+          <th class="actions">操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in items" :key="row._id">
-          <td v-for="(_, key) in header" :key="key">{{ display(row, String(key)) }}</td>
+          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
+            {{ display(row, String(key)) }}
+          </td>
           <td class="actions">
             <button :disabled="busy" @click="approve(row)">通过</button>
             <button class="danger" :disabled="busy" @click="openReject(row)">驳回</button>

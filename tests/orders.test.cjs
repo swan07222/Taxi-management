@@ -1,18 +1,17 @@
+process.env.TERMS_VERSION = 'v1'
 const test = require('node:test'),
   assert = require('node:assert/strict')
 const { handle } = require('../cloudfunctions/orders/service')
 const pickup = { name: '广场', latitude: 42, longitude: 129 }
 const create = { action: 'create', requestId: 'request1', pickup }
-const sdk = require('../cloudfunctions/orders/node_modules/wx-server-sdk')
-sdk.init({ env: sdk.DYNAMIC_CURRENT_ENV })
-const db = sdk.database()
-const point = (p) => new db.Geo.Point(p.longitude, p.latitude)
+const point = ({ latitude, longitude }) => ({ latitude, longitude })
 // Optimistic transaction substitute. A conflicting commit reruns the handler on fresh data.
 function fixture() {
   const data = {
     settings: { default: { radiusMeters: 2500, orderTimeoutSeconds: 300 } },
     users: {},
     orders: {},
+    driverPresence: {},
     drivers: {},
     offers: {},
   }
@@ -20,10 +19,13 @@ function fixture() {
     const driver = id.startsWith('d')
     data.users[id] = {
       role: driver ? 'driver' : 'passenger',
+      termsVersion: 'v1',
+      acceptedAt: 1,
       phone: id,
       status: 'active',
       driverId: driver ? id : '',
     }
+    if (driver) data.driverPresence[id] = { lastSeenAt: 100, location: point(pickup), activeOrderId: '' }
     if (driver)
       data.drivers[id] = {
         _id: id,
@@ -56,7 +58,7 @@ function fixture() {
           return id
         },
       }
-      const result = await handle(repo, uid, event, now)
+      const result = await handle(repo, uid, event, typeof now === 'function' ? now : () => now)
       if (start !== version) continue
       Object.assign(data, s)
       version++
@@ -66,12 +68,30 @@ function fixture() {
   }
   return { data, send }
 }
-test('SDK geographic points and GeoJSON decode to the same pickup', async () => {
+test('SQL geographic points and GeoJSON decode to the same pickup', async () => {
   const { send, data } = fixture()
   const { id } = await send('r1', create)
   assert.deepEqual((await send('r1', { action: 'get', id })).pickup, pickup)
   data.orders[id].pickup = { type: 'Point', coordinates: [129, 42] }
   assert.deepEqual((await send('r1', { action: 'get', id })).pickup, pickup)
+})
+test('a booking or presence deadline can pass while the acceptance waits for settings', async () => {
+  const { data, send } = fixture()
+  const { id } = await send('r1', create)
+  const accept = { action: 'accept', id, location: pickup }
+  const times = [100, 60101]
+  await assert.rejects(
+    send('d1', accept, () => times.shift()),
+    { code: 'OUT_OF_RANGE' },
+  )
+  assert.equal(data.orders[id].status, 'pending')
+  const deadline = data.orders[id].expiresAt
+  data.driverPresence.d1.lastSeenAt = deadline - 1000
+  times.push(deadline - 1, deadline)
+  assert.equal((await send('d1', accept, () => times.shift())).status, 'expired')
+  assert.equal(data.users.r1.activeOrderId, '')
+  assert.equal(data.offers[id], undefined)
+  assert.ok(!data.drivers.d1.activeOrderId)
 })
 test('only one driver wins, losing driver cannot read contact', async () => {
   const { data, send } = fixture()
@@ -106,7 +126,7 @@ test('driver identity, presence and distance checked server side', async () => {
   const { id } = await send('r1', create)
   await assert.rejects(send('r2', { action: 'accept', id, driverId: 'd1', role: 'driver' }))
   await assert.rejects(send('d1', { action: 'accept', id }, 61000))
-  data.drivers.d1.location = point({ ...pickup, latitude: 45 })
+  data.driverPresence.d1.location = point({ ...pickup, latitude: 45 })
   await assert.rejects(send('d1', { action: 'accept', id, pickup }))
   data.drivers.d2.status = 'disabled'
   await assert.rejects(send('d2', { action: 'accept', id }))
@@ -132,7 +152,7 @@ test('offer feed holds only a grid cell and is withdrawn once taken', async () =
   const { data, send } = fixture()
   const { id } = await send('r1', create)
   assert.deepEqual(Object.keys(data.offers[id]).sort(), ['_id', 'cell', 'createdAt', 'expiresAt'])
-  assert.equal(data.offers[id].cell.length, 4)
+  assert.equal(data.offers[id].cell.length, 5)
   await send('d1', { action: 'accept', id, location: pickup })
   assert.equal(data.offers[id], undefined)
 })
@@ -144,7 +164,10 @@ test('passengers cannot flood drivers with calls or call-and-cancel loops', asyn
     await send('r1', { action: 'cancel', id }, now + 1)
     now += 10
   }
-  await assert.rejects(send('r1', { ...create, requestId: 'cancel-loop-x' }, now), (e) => e.code === 'RATE_LIMITED')
+  await assert.rejects(
+    send('r1', { ...create, requestId: 'cancel-loop-x' }, now),
+    (e) => e.code === 'RATE_LIMITED',
+  )
   const later = now + 31 * 60000
   const { id } = await send('r1', { ...create, requestId: 'after-wait' }, later)
   assert.ok(id)
@@ -153,5 +176,53 @@ test('business errors carry stable codes', async () => {
   const { send } = fixture()
   const { id } = await send('r1', create)
   await send('d1', { action: 'accept', id, location: pickup })
-  await assert.rejects(send('d2', { action: 'accept', id, location: pickup }), (e) => e.code === 'ORDER_TAKEN')
+  await assert.rejects(
+    send('d2', { action: 'accept', id, location: pickup }),
+    (e) => e.code === 'ORDER_TAKEN',
+  )
+})
+
+test('delayed booking retries after a later cancellation return the original ticket', async () => {
+  const { send, data } = fixture()
+  const first = await send('r1', create)
+  await send('r1', { action: 'cancel', id: first.id })
+  const second = await send('r1', { ...create, requestId: 'request2' })
+  await send('r1', { action: 'cancel', id: second.id })
+  assert.equal((await send('r1', create)).id, first.id)
+  assert.equal(Object.keys(data.orders).length, 2)
+})
+
+test('a missing settings document does not prevent completing a reserved trip', async () => {
+  const { send, data } = fixture()
+  const { id } = await send('r1', create)
+  await send('d1', { action: 'accept', id })
+  delete data.settings.default
+  assert.equal((await send('r1', create)).id, id)
+  assert.equal((await send('d1', { action: 'accept', id })).status, 'accepted')
+  await send('d1', { action: 'arrive', id })
+  await send('d1', { action: 'complete', id })
+  assert.equal((await send('r1', { action: 'get', id })).status, 'completed')
+  await assert.rejects(send('r2', create), { code: 'NOT_CONFIGURED' })
+  await assert.rejects(send('r1', { action: 'get', id: 'unknown' }), { code: 'STATE_CHANGED' })
+})
+
+test('late completion is scoped to the original driver and leaves a new reservation intact', async () => {
+  const { send, data } = fixture()
+  const first = await send('r1', create)
+  for (const action of ['accept', 'arrive', 'complete']) await send('d1', { action, id: first.id })
+  const next = await send('r2', create)
+  await send('d1', { action: 'accept', id: next.id })
+  assert.equal((await send('d1', { action: 'complete', id: first.id })).status, 'completed')
+  await assert.rejects(send('d2', { action: 'complete', id: first.id }))
+  assert.equal(data.drivers.d1.activeOrderId, next.id)
+  assert.equal(data.orders[next.id].status, 'accepted')
+})
+
+test('stale reservations never disclose live contact information', async () => {
+  const { send, data } = fixture()
+  const { id } = await send('r1', create)
+  await send('d1', { action: 'accept', id })
+  data.drivers.d1.activeOrderId = 'another'
+  for (const uid of ['d1', 'r1'])
+    await assert.rejects(send(uid, { action: 'get', id }), { code: 'STATE_CHANGED' })
 })

@@ -1,45 +1,75 @@
-// Driver application: the user fills in vehicle details; an administrator approves or rejects.
-import { message, request, toast } from '../../services/api'
-import { signIn } from '../../services/session'
-
+import { message, request } from '../../services/api'
+import { signIn, switchRole } from '../../services/session'
+import { typeScale } from '../../services/display'
+export function validate(name: string, plate: string, model: string) {
+  if (name.length < 2 || name.length > 30) return { field: 'name', error: '请填写真实姓名，至少两个字' }
+  if (!/^[\u4e00-\u9fa5][A-Z][A-Z0-9·]{5,7}$/.test(plate))
+    return { field: 'plate', error: '请检查车牌号，例如吉H12345' }
+  if (model.length < 2 || model.length > 50) return { field: 'model', error: '请填写车辆品牌和型号' }
+  return null
+}
 Page({
-  data: { ready: false, status: '', reason: '', phone: '', name: '', plate: '', model: '', busy: false },
-  async onShow() {
+  data: {
+    font: typeScale(),
+    ready: false,
+    status: '',
+    reason: '',
+    phone: '',
+    name: '',
+    plate: '',
+    model: '',
+    busy: false,
+    error: '',
+    field: '',
+    refreshing: false,
+  },
+  onShow() {
+    void this.refresh()
+  },
+  async refresh() {
+    if (this.data.busy || this.data.refreshing) return
+    this.setData({ refreshing: true, error: '' })
     try {
       const s = await signIn()
-      if (s.driver) {
-        toast('您已是认证司机')
-        wx.navigateBack()
-        return
-      }
+      if (!s.verified) return wx.reLaunch({ url: '/pages/entry/index' })
       this.setData({
         ready: true,
         phone: s.phone,
-        status: s.application?.status || '',
+        status: s.driver ? 'approved' : s.application?.status || '',
         reason: s.application?.reason || '',
+        plate: s.driver?.plate || this.data.plate,
+        name: s.driver?.name || this.data.name,
       })
     } catch (e) {
-      toast(message(e))
+      this.setData({ error: message(e) })
+    } finally {
+      this.setData({ refreshing: false })
     }
   },
   input(e: WechatMiniprogram.Input) {
-    this.setData({ [String(e.currentTarget.dataset.field)]: e.detail.value })
+    const key = String(e.currentTarget.dataset.field)
+    this.setData({ [key]: e.detail.value, field: '', error: '' })
   },
-  edit() {
-    this.setData({ status: '' })
+  drive() {
+    switchRole('driver')
+  },
+  back() {
+    wx.navigateBack()
   },
   async submit() {
-    const { name, plate, model, busy } = this.data
-    if (busy) return
-    if (name.trim().length < 2) return toast('请填写真实姓名')
-    if (!plate.trim()) return toast('请填写车牌号')
-    if (model.trim().length < 2) return toast('请填写车型')
-    this.setData({ busy: true })
+    if (this.data.busy || this.data.refreshing || !['', 'rejected'].includes(this.data.status)) return
+    const name = this.data.name.trim(),
+      model = this.data.model.trim(),
+      plate = this.data.plate.replace(/\s/g, '').toUpperCase()
+    const problem = validate(name, plate, model)
+    if (problem) return this.setData(problem)
+    this.setData({ busy: true, field: '', error: '', name, model, plate })
     try {
       await request('apply', { name, plate, model })
       this.setData({ status: 'pending', reason: '' })
+      wx.pageScrollTo({ scrollTop: 0, duration: 0 })
     } catch (e) {
-      toast(message(e))
+      this.setData({ error: message(e) })
     } finally {
       this.setData({ busy: false })
     }

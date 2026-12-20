@@ -14,11 +14,64 @@ export class Epoch {
   }
 }
 
+// A page can open offline or lose connectivity before its initial login finishes.
+// Only retry the read that restores the page, never a booking or a driver action.
+export class NetworkRecovery {
+  private listener?: WechatMiniprogram.OnNetworkStatusChangeCallback
+  private timer?: number
+  private attempts = 0
+  constructor(
+    private resume: () => void,
+    private disconnected: () => void,
+    private switched: () => void,
+  ) {}
+  start() {
+    this.stop()
+    let offline = false
+    const listener: WechatMiniprogram.OnNetworkStatusChangeCallback = ({ isConnected }) => {
+      if (listener !== this.listener) return
+      if (!isConnected) {
+        if (offline) return
+        offline = true
+        clearTimeout(this.timer)
+        this.disconnected()
+      } else if (offline || this.timer !== undefined) this.resume()
+      else this.switched()
+    }
+    this.listener = listener
+    wx.onNetworkStatusChange?.(listener)
+  }
+  ready() {
+    this.attempts = 0
+  }
+  retry() {
+    const listener = this.listener
+    if (!listener) return
+    const delay = Math.min(30000, 2000 * 2 ** Math.min(this.attempts++, 4))
+    clearTimeout(this.timer)
+    this.timer = setTimeout(
+      () => {
+        if (listener === this.listener) this.resume()
+      },
+      delay + Math.floor(Math.random() * 1000),
+    ) as unknown as number
+  }
+  stop() {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    const listener = this.listener
+    this.listener = undefined
+    if (listener)
+      wx.offNetworkStatusChange?.(listener as unknown as WechatMiniprogram.OffNetworkStatusChangeCallback)
+  }
+}
+
 // Runs one refresh at a time on a schedule; `soon()` asks for the next tick.
 export class Poller {
   private timer?: number
   private due = 0
-  private running = false
+  private revision = 0
+  private running?: object
   constructor(
     private work: () => Promise<number>,
     private tick: () => void = () => {},
@@ -32,21 +85,27 @@ export class Poller {
     }, 1000) as unknown as number
   }
   soon() {
+    this.revision++
     this.due = 0
   }
   stop() {
-    if (this.timer) clearInterval(this.timer)
+    this.revision++
+    this.running = undefined
+    if (this.timer !== undefined) clearInterval(this.timer)
     this.timer = undefined
   }
   private async fire() {
-    this.running = true
+    const revision = this.revision
+    const run = (this.running = {})
     try {
       // The work returns how long to wait before the next run.
-      this.due = Date.now() + (await this.work())
+      const delay = await this.work()
+      if (revision === this.revision) this.due = Date.now() + delay
     } catch {
-      this.due = Date.now() + 10000
+      if (revision === this.revision) this.due = Date.now() + 10000
     } finally {
-      this.running = false
+      // A request from the previous page may finish after the new one starts.
+      if (this.running === run) this.running = undefined
     }
   }
 }
@@ -78,6 +137,6 @@ export class Actions {
 export function changes(shown: Record<string, unknown>, next: Record<string, unknown>) {
   const out: Record<string, unknown> = {}
   for (const k of Object.keys(next))
-    if (JSON.stringify(shown[k]) !== JSON.stringify(next[k])) out[k] = next[k]
+    if (shown[k] !== next[k] && JSON.stringify(shown[k]) !== JSON.stringify(next[k])) out[k] = next[k]
   return out
 }

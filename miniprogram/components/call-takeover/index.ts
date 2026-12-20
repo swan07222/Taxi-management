@@ -1,7 +1,7 @@
-// Full-screen new-call alert with a ring that counts down to the call's expiry.
+// Full-screen new-call alert with the time left to accept the request.
 Component({
   options: { styleIsolation: 'apply-shared' },
-  properties: { offer: Object, busy: Boolean },
+  properties: { offer: Object, area: { type: Object, value: null }, busy: Boolean },
   methods: {
     grab() {
       this.triggerEvent('grab', { id: (this.data.offer as { id: string }).id })

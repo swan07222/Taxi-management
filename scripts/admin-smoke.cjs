@@ -20,24 +20,77 @@ async function main() {
       createdAt: Date.now(),
     }
     const actions = []
-    await page.route('**/*', (route) => {
+    let releasePassengers
+    const passengers = new Promise((resolve) => {
+      releasePassengers = resolve
+    })
+    await page.route('**/*', async (route) => {
       const req = route.request(),
         url = new URL(req.url())
       if (url.origin !== 'https://fixture.test') return route.abort()
       if (url.pathname === '/api') {
         const input = req.postDataJSON()
         actions.push(input.action)
+        if (input.action === 'passengers') await passengers
         if (input.action !== 'login') assert.equal(req.headers().authorization, 'Bearer fixture')
         const data = {
-          login: { token: 'fixture' },
-          dashboard: { online: 13, calls: 44, completed: 39, expired: 2 },
+          login: {
+            token: 'fixture',
+            permissions: require('../cloudfunctions/admin/operations').permissions({
+              staffRole: input.username === 'viewer' ? 'viewer' : 'owner',
+            }),
+          },
+          dashboard: {
+            pending: 1,
+            online: 13,
+            available: 9,
+            acceptanceRate: 92.5,
+            waiting: 3,
+            overdue: 0,
+            delayed: 0,
+            expiryBacklog: 0,
+            longestWaitSeconds: 42,
+            calls: 44,
+            completed: 39,
+            expired: 2,
+            cancelled: 2,
+            cancellationRate: 4.5,
+            acceptanceSeconds: 18,
+          },
+          pendingCount: { pending: 1 },
+          drivers: {
+            items: [
+              {
+                _id: 'taxi-1',
+                name: '测试司机',
+                phone: '138****0000',
+                plate: '吉H12345',
+                vehicleModel: '捷达',
+                status: 'active',
+              },
+            ],
+            more: false,
+          },
+          dispatch: {
+            now: Date.now(),
+            truncated: false,
+            missing: 0,
+            disconnected: [{ plate: '吉H56789', lastSeenAt: Date.now() - 75000 }],
+            points: ['free', 'pending', 'accepted', 'arrived', 'busy'].map((kind, i) => ({
+              label: ['吉H12345', '人民广场南门', '火车站', '市医院', '吉H12346'][i],
+              kind,
+              latitude: 42.9 + [0, 0.001, -0.002, 0.003, -0.001][i],
+              longitude: 129.5 + i * 0.002,
+              time: Date.now(),
+            })),
+          },
           settings: {
             radiusMeters: 2500,
             orderTimeoutSeconds: 300,
             serviceCity: '测试市',
             announcement: '',
           },
-          orderDetail: { ...row, passengerPhone: '13800000000' },
+          orderDetail: { ...row, canResolve: true, passengerPhone: '138****0000' },
         }[input.action] || {
           items: ['orders', 'exportOrders'].includes(input.action) ? [row] : [],
           more: false,
@@ -45,43 +98,93 @@ async function main() {
         return route.fulfill({ json: { data } })
       }
       return route.fulfill({
-        path: path.join('.test-build/admin', url.pathname === '/' ? 'index.html' : url.pathname),
+        path: path.join(
+          process.env.ADMIN_SMOKE_DIR || '.test-build/admin',
+          url.pathname === '/' ? 'index.html' : url.pathname,
+        ),
       })
     })
     await page.goto('https://fixture.test/')
+    await page.getByPlaceholder('请输入账号').waitFor()
+    const button = await page.locator('button[type=submit]').boundingBox()
+    const arrow = await page.locator('button[type=submit] .t-icon-arrow-right').boundingBox()
+    assert.ok(arrow && button && arrow.x > button.x + button.width * 0.7, 'login arrow clears the label')
+    await page.screenshot({ path: '.test-build/login.png' })
     await page.getByPlaceholder('请输入账号').fill('staff')
     await page.getByPlaceholder('请输入密码').fill('local-only')
     const click = (label) => page.getByRole('button', { name: label, exact: true }).click()
+    const go = (label) => page.getByRole('navigation').getByRole('link', { name: label, exact: true }).click()
     await page.locator('button[type=submit]').click()
     await page.getByText('在线司机').waitFor()
+    await page.getByText('4.5%', { exact: true }).waitFor()
+    await page.getByText('18 秒', { exact: true }).waitFor()
+    await page.getByText('92.5%', { exact: true }).waitFor()
+    await page.getByText('42 秒', { exact: true }).waitFor()
+    assert.ok(actions.includes('dashboard'))
     await page.screenshot({ path: '.test-build/dashboard.png' })
-    await click('司机管理')
-    await click('添加司机')
-    await page.locator('dialog input').first().fill('测试司机')
-    await page.locator('dialog input').nth(1).fill('13800000000')
-    await page.locator('dialog input').nth(2).fill('测试车牌')
-    await page.locator('dialog input').nth(3).fill('捷达')
-    await page.locator('dialog button[type=submit]').click()
-    await click('乘客管理')
-    await click('叫车订单')
+    await page.getByRole('link', { name: /接驾超时待核实/ }).click()
+    await page.getByLabel('订单状态').waitFor()
+    assert.equal(await page.getByLabel('订单状态').inputValue(), 'overdue')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('link', { name: '叫车订单', exact: true }).click()
+    await page.waitForURL('**/#/orders')
+    await page.locator('td[data-label="上车点"]').waitFor()
+    assert.equal(await page.getByLabel('订单状态').inputValue(), '')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await go('实时调度')
+    await page.getByText('人民广场南门').waitFor()
+    await page.screenshot({ path: '.test-build/dispatch.png' })
+    await page.getByRole('button', { name: /^待接单/ }).click()
+    assert.equal(await page.locator('.rows button').count(), 1)
+    await page.locator('.rows button').first().click()
+    await go('司机管理')
+    await click('编辑车辆')
+    await page.locator('dialog[open] input').first().fill('王师傅')
+    const reloaded = page.waitForRequest(
+      (req) => req.method() === 'POST' && req.postDataJSON().action === 'drivers',
+    )
+    await page.locator('dialog[open] button[type=submit]').click()
+    await reloaded
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+    const pendingRequest = page.waitForRequest(
+      (req) => req.method() === 'POST' && req.postDataJSON().action === 'passengers',
+    )
+    await go('乘客管理')
+    await pendingRequest
+    await go('叫车订单')
     await page.getByText('138****0000', { exact: true }).waitFor()
+    releasePassengers()
     await click('详情')
-    await page.getByText('13800000000', { exact: true }).waitFor()
-    await click('关闭')
+    await page.locator('dialog[open]').getByText('138****0000', { exact: true }).waitFor()
+    await page.getByPlaceholder('填写处理原因').fill('双方确认已结束')
+    page.once('dialog', (dialog) => void dialog.accept())
+    await click('结束超时订单')
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+    assert.ok(actions.includes('resolvePickup'))
     const download = page.waitForEvent('download')
     await click('导出筛选结果')
     const file = await download
     assert.ok(file.suggestedFilename().endsWith('.xlsx'))
     await file.saveAs('.test-build/export.xlsx')
-    await click('意见反馈')
-    await click('平台设置')
+    await go('意见反馈')
+    await go('平台设置')
     await page.locator('form.settings button[type=submit]').waitFor()
     await page.locator('input[type=number]').first().fill('2400')
     await page.locator('form.settings button[type=submit]').click()
-    await click('操作日志')
+    await go('操作日志')
     await click('退出登录')
     await page.getByPlaceholder('请输入账号').waitFor()
     assert.ok(actions.includes('saveDriver') && actions.includes('saveSettings'))
+    const beforeViewer = actions.length
+    await page.getByPlaceholder('请输入账号').fill('viewer')
+    await page.getByPlaceholder('请输入密码').fill('local-only')
+    await page.locator('button[type=submit]').click()
+    await page.getByText('在线司机').waitFor()
+    assert.equal(await page.locator('nav a').count(), 1)
+    await page.goto('https://fixture.test/#/drivers')
+    await page.waitForURL('**/#/dashboard')
+    assert.deepEqual(actions.slice(beforeViewer), ['login', 'dashboard'])
     assert.deepEqual(errors, [])
     console.log('Passed:', actions.join(', '))
   } finally {

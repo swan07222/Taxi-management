@@ -1,6 +1,7 @@
 // Pure presenter for the driver page. No wx calls here.
 import { distance, Place } from '../../services/dispatch'
 import type { Detail, Offer, Session } from '../../services/contract'
+import { cameraBounds } from '../../services/map-view'
 import { meters } from '../passenger/view'
 import type { Phase } from './controller'
 
@@ -23,52 +24,80 @@ export function present(input: {
   connection: string
   locationOff: boolean
   sound: boolean
+  polling?: boolean
   firstRun: boolean
   now: number
 }) {
   const { session, phase, order, offers, spotlight, current, updatedAt, connection, now } = input
   const seconds = updatedAt ? Math.floor((Date.now() - updatedAt) / 1000) : -1
-  const stale = seconds > 20
-  const cards = offers.map((o) => ({
-    id: o.id,
-    pickup: o.pickup,
-    destination: o.destination,
-    distance: meters(o.meters),
-    age: age(o.createdAt, now),
-    remaining: remaining(o.expiresAt, now),
-    ring: Math.round(
-      (360 * Math.max(0, o.expiresAt - now)) / Math.max(1, o.expiresAt - o.createdAt),
-    ),
-  }))
-  const status =
-    phase === 'offline'
-      ? { tone: 'idle', text: '未开始接单' }
-      : input.locationOff
-        ? { tone: 'warn', text: '无法定位，收不到叫车' }
-        : connection
-        ? { tone: 'warn', text: '网络断了，正在重连' }
+  const stale = seconds > 45
+  const separate = order && current && distance(current, order.pickup) > 25
+  const cards = offers
+    .filter((o) => o.expiresAt > now)
+    .map((o) => ({
+      id: o.id,
+      pickup: o.pickup,
+      destination: o.destination,
+      distance: meters(o.meters),
+      age: age(o.createdAt, now),
+      remaining: o.id === spotlight ? remaining(o.expiresAt, now) : '',
+    }))
+  const called = offers.find((o) => o.id === spotlight && o.expiresAt > now)
+  const at = called?.location && { ...called.location, name: called.pickup }
+  const status = input.locationOff
+    ? { tone: 'warn', text: '定位中断' }
+    : phase === 'offline'
+      ? { tone: 'idle', text: '已收车' }
+      : connection
+        ? { tone: 'warn', text: '正在重连' }
         : { tone: 'live', text: '正在听单' }
   return {
     phase,
     ...status,
-    meta: '范围 ' + meters(session.radius) + ' · 今日完成 ' + (session.driver?.count || 0) + ' 单',
+    // Off duty the daily count has its own large card, so the status line leaves it out.
+    meta:
+      '范围 ' +
+      meters(session.radius) +
+      (phase === 'offline' ? '' : ' · 今日完成 ' + (session.driver?.count || 0) + ' 单'),
+    today: session.driver?.count || 0,
+    searching: seconds < 0,
     note:
-      phase !== 'listening'
+      phase !== 'listening' || connection || input.locationOff
         ? ''
-        : seconds < 0
-          ? '正在查找…'
-          : stale
-            ? seconds + ' 秒未更新，请检查网络'
-            : seconds < 2
-              ? '刚刚更新'
-              : seconds + ' 秒前更新',
+        : stale
+          ? '正在刷新…'
+          : input.polling
+            ? '定时刷新中，请保持本页打开'
+            : '请保持本页打开，锁屏可能错过叫车',
     connection,
-    locationOff: input.locationOff && phase === 'listening',
+    locationOff: input.locationOff,
     offers: cards,
     focus: cards.find((c) => c.id === spotlight) || null,
+    // Kept apart from `focus`, whose countdown changes every second, so the map is not redrawn with it.
+    focusMap: at
+      ? {
+          latitude: at.latitude,
+          longitude: at.longitude,
+          markers: [
+            { id: 1, ...at, iconPath: '/assets/pickup.png', width: 28, height: 35 },
+            ...(current && distance(current, at) > 25
+              ? [{ id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 }]
+              : []),
+          ],
+          points: current && distance(current, at) > 25 ? cameraBounds(at, current) : [],
+        }
+      : null,
     sound: input.sound,
     firstRun: input.firstRun,
     pickup: order?.pickup.name || '',
+    pickupPoint: order?.pickup || null,
+    pickupMarkers: order
+      ? [
+          { id: 1, ...order.pickup, iconPath: '/assets/pickup.png', width: 28, height: 35 },
+          ...(separate ? [{ id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 }] : []),
+        ]
+      : [],
+    pickupBounds: separate ? cameraBounds(order.pickup, current) : [],
     destination: order?.destination?.name || '',
     away: order && current ? meters(distance(current, order.pickup)) : '',
     phone: order?.phone || '',

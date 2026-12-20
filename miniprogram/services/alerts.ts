@@ -1,6 +1,6 @@
 import { config } from '../config'
 
-export interface Announcement {
+interface Announcement {
   id: string
   text: string
 }
@@ -23,6 +23,8 @@ export class Alerts {
   private ids = new Set<string>()
   private awake = false
   private repeat?: number
+  private speechTimeout?: number
+  private speechFile = ''
   private left = 0
   private current: Announcement | null = null
   sound = wx.getStorageSync('driver-sound') !== false
@@ -31,6 +33,13 @@ export class Alerts {
     if (this.audio) return
     wx.setInnerAudioOption({ obeyMuteSwitch: false, mixWithOther: true })
     this.audio = wx.createInnerAudioContext()
+    const audio = this.audio
+    audio.onError?.(() => {
+      // A successful speech response may still reference an unplayable file.
+      if (this.audio !== audio || !this.current || !this.sound || !this.speechFile) return
+      this.speechFile = ''
+      this.play(chime)
+    })
     this.audio.src = chime
   }
   toggle() {
@@ -61,8 +70,11 @@ export class Alerts {
     return fresh
   }
   quiet() {
+    this.audio?.stop()
+    clearTimeout(this.speechTimeout)
     clearInterval(this.repeat)
     this.repeat = undefined
+    this.speechFile = ''
     this.current = null
     this.left = 0
   }
@@ -82,21 +94,33 @@ export class Alerts {
     if (this.sound) this.speak(this.current.text)
   }
   private speak(text: string) {
+    if (this.speechFile) return this.play(this.speechFile)
     if (!config.voice) {
       this.play(chime)
       return
     }
+    const pending = this.current
+    let settled = false
+    const play = (file: string) => {
+      if (settled || this.current !== pending) return
+      settled = true
+      clearTimeout(this.speechTimeout)
+      if (file !== chime) this.speechFile = file
+      if (this.sound) this.play(file)
+    }
+    // Never wait silently for a slow speech provider.
+    this.speechTimeout = setTimeout(() => play(chime), 1800) as unknown as number
     try {
       const plugin = requirePlugin('WechatSI') as Speech
       plugin.textToSpeech({
         lang: 'zh_CN',
         tts: true,
         content: text,
-        success: (res) => this.play(res.retcode === 0 && res.filename ? res.filename : chime),
-        fail: () => this.play(chime),
+        success: (res) => play(res.retcode === 0 && res.filename ? res.filename : chime),
+        fail: () => play(chime),
       })
     } catch {
-      this.play(chime)
+      play(chime)
     }
   }
   private play(src: string) {

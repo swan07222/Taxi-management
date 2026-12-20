@@ -1,38 +1,22 @@
-.strip {
-  padding: var(--sp-3) var(--sp-4);
-  border-bottom: 2rpx solid var(--line);
-}
-.line {
-  gap: var(--sp-2);
-}
-.text {
-  font-size: var(--fs-xl);
-  font-weight: 700;
+.ss-strip {
+  padding: 6px var(--edge) 16px;
+  background: var(--mast);
 }
 .ss-dot {
-  width: 20rpx;
-  height: 20rpx;
+  height: 11px;
+  width: 11px;
+  margin-right: 10px;
   border-radius: 50%;
-  background: var(--ink-3);
+  background: var(--ink-2);
   flex: none;
 }
-.ss-dot.live {
-  background: var(--brand);
-  animation: breathe 2s ease-in-out infinite;
-}
-.ss-dot.warn {
-  background: var(--warn);
-}
-.meta {
-  margin-top: var(--sp-1);
-  font-size: var(--fs-s);
-  color: var(--ink-2);
-}
-.warn {
-  color: var(--warn);
-}
-@keyframes breathe {
-  50% {
-    opacity: 0.35;
-  }
+.ss-dot.live { background: var(--success); }
+.ss-dot.warn { background: var(--danger); }
+.ss-label { font-weight: 800; }
+.ss-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-weight: 500;
 }

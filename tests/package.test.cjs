@@ -4,16 +4,74 @@ const fs = require('node:fs'),
   path = require('node:path')
 const { stage, publicConfig } = require('../scripts/release.cjs')
 const example = require('../deployment.example.json')
+test('production checks reject a mismatched policy, dev SMS and an invalid provider URL', () => {
+  const { preflight } = require('../scripts/preflight.cjs')
+  const client = {
+    ...example,
+    realtimeUrl: 'wss://taxi.example.invalid/live',
+    templateId: 'booking',
+    environment: 'test',
+    termsVersion: 'v1',
+    agreement: 'a',
+    privacyPolicy: 'b',
+  }
+  const env = {
+    APP_ENV: 'prod',
+    REALTIME_SECRET: 'z'.repeat(32),
+    REDIS_URL: 'rediss://:pass@redis.invalid',
+    DATABASE_URL: 'postgresql://ops:pass@db.invalid/jdl',
+    SMS_PROVIDER: 'gateway',
+    SMS_GATEWAY_URL: 'https://example.invalid/send',
+    SMS_GATEWAY_TOKEN: 'fixture',
+    SMS_CODE_SECRET: 'x'.repeat(20),
+    ADMIN_TOKEN_SECRET: 'y'.repeat(32),
+    ADMIN_ORIGIN: 'https://admin.example.invalid',
+    TERMS_VERSION: 'v1',
+    ACCEPT_TEMPLATE_ID: 'booking',
+    ACCEPT_TEMPLATE_FIELDS: '{"thing1":"plate"}',
+  }
+  assert.deepEqual(preflight(client, env), [])
+  assert.ok(preflight(null, env).includes('TERMS_VERSION'))
+  assert.ok(preflight({ ...client, termsVersion: 42 }, env).includes('TERMS_VERSION'))
+  assert.deepEqual(preflight(client, { ...env, TEST_CODE: 'fixture' }), ['TEST_PHONE/TEST_CODE'])
+  const driver = { ...client, driverTemplateId: 'driver-call' }
+  assert.deepEqual(preflight(driver, env), ['DRIVER_TEMPLATE_ID', 'DRIVER_TEMPLATE_FIELD'])
+  assert.deepEqual(
+    preflight(driver, { ...env, DRIVER_TEMPLATE_ID: 'driver-call', DRIVER_TEMPLATE_FIELD: 'thing1' }),
+    [],
+  )
+  assert.deepEqual(preflight(client, { ...env, PG_POOL_MAX: '0' }), ['PG_POOL_MAX'])
+  assert.deepEqual(preflight(client, { ...env, PG_POOL_MAX: '2' }), [])
+  assert.throws(() => publicConfig({ ...client, realtimeUrl: 'ws://invalid/live' }))
+  assert.deepEqual(
+    preflight(client, { ...env, REALTIME_SECRET: env.ADMIN_TOKEN_SECRET, REDIS_URL: '', DATABASE_URL: '' }),
+    ['DATABASE_URL', 'REDIS_URL', 'REALTIME_SECRET'],
+  )
+  assert.throws(() => publicConfig({ ...client, privacyPolicy: ' ' }))
+  assert.deepEqual(
+    preflight(client, {
+      ...env,
+      TERMS_VERSION: 'v2',
+      SMS_PROVIDER: 'dev',
+      SMS_GATEWAY_URL: 'http://example.invalid',
+    }),
+    ['SMS_PROVIDER', 'SMS_GATEWAY_URL', 'TERMS_VERSION'],
+  )
+})
 test('release refuses empty client configuration', () => assert.throws(() => publicConfig(example)))
-test('isolated production package has no simulator, credentials or sample map', () => {
-  const dir = fs.mkdtempSync('.test-build/check-')
+test('isolated production package has no simulator, credentials or sample map', (t) => {
+  const dir = fs.mkdtempSync(path.resolve('.test-build', 'check-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
   const out = path.join(dir, 'app')
   const bytes = stage(
     {
       ...example,
+      realtimeUrl: 'wss://taxi.example.invalid/live',
       templateId: 'test-template',
       environment: 'test-env',
       agreement: '测试协议',
+      privacyPolicy: '测试隐私政策',
+      termsVersion: 'v1',
       background: true,
       voice: true,
       secret: 'never-copy',
@@ -26,6 +84,9 @@ test('isolated production package has no simulator, credentials or sample map', 
     assert.ok(!fs.existsSync(path.join(root, p)))
   const read = (file) => fs.readFileSync(path.join(root, file), 'utf8')
   assert.ok(!read('config.ts').includes('never-copy'))
+  assert.match(read('config.ts'), /"privacyPolicy":"测试隐私政策"/)
+  assert.match(read('config.ts'), /"termsVersion":"v1"/)
+  assert.doesNotMatch(read('pages/entry/index.wxml'), /getPhoneNumber/)
   // Pages never branch on demo mode: only the data and device adapters know about it.
   for (const page of ['entry', 'passenger', 'driver', 'apply', 'account'])
     assert.ok(!/demo|simulator/.test(read('pages/' + page + '/index.wxml')), page)

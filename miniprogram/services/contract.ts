@@ -1,6 +1,7 @@
 import type { Status, Place, Role } from './dispatch'
 export interface Session {
   uid: string
+  needsConsent?: boolean
   verified: boolean
   blocked: boolean
   phone: string
@@ -12,7 +13,7 @@ export interface Session {
   announcement: string
   city: string
 }
-export interface Ticket {
+interface Ticket {
   id: string
   status: Status
   createdAt: number
@@ -23,13 +24,15 @@ export interface Detail extends Ticket {
   destination: Place | null
   driver?: { name: string; model: string; plate: string; phone: string; location: Place | null }
   phone?: string
-  cancelBy?: Role
+  cancelBy?: Role | 'admin'
   reason?: string
 }
 export interface Offer {
   id: string
   pickup: string
   destination: string
+  // Where the passenger waits, for the map on the incoming-call screen.
+  location?: { latitude: number; longitude: number }
   meters: number
   createdAt: number
   expiresAt: number
@@ -41,15 +44,20 @@ export interface History {
   createdAt: number
   status: Status
 }
+interface Consent {
+  agreed: boolean
+  termsVersion: string
+}
 export interface Operations {
   login: [Record<string, never>, Session]
-  sendCode: [{ phone: string }, { resendAfter: number }]
-  bindPhone: [{ phone: string; code: string }, { phone: string }]
+  sendCode: [Consent & { phone: string }, { resendAfter: number }]
+  acceptTerms: [Consent, unknown]
+  bindPhone: [Consent & { phone: string; code: string }, { phone: string }]
   apply: [{ name: string; plate: string; model: string }, { status: 'pending' }]
   availability: [{ location: Place }, { available: number }]
   reverse: [{ location: Place }, { address: string }]
   nearby: [{ location: Place }, Offer[]]
-  report: [{ location: Place }, unknown]
+  report: [{ location: Place }, { alertActive?: boolean }]
   duty: [{ online: boolean; location?: Place }, unknown]
   create: [{ pickup: Place; destination: Place | null; requestId: string; subscribed: boolean }, Ticket]
   get: [{ id: string }, Detail]
@@ -57,7 +65,8 @@ export interface Operations {
   arrive: [{ id: string }, Ticket]
   complete: [{ id: string }, Ticket]
   cancel: [{ id: string; reason?: string }, Ticket]
-  history: [{ offset: number }, History[]]
+  history: [{ before?: { createdAt: number; id: string } }, History[]]
+  driverAlert: [Record<string, never>, unknown]
   feedback: [{ content: string }, unknown]
   deleteAccount: [Record<string, never>, { deleted: true }]
 }

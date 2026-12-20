@@ -1,59 +1,118 @@
-.wrap {
-  padding: var(--sp-4);
+.account {
+  background: var(--canvas);
+  min-height: 100vh;
+  padding: 0 0 var(--safe);
+}
+.account .btn-text.surface {
+  margin: 20px var(--edge) 4px;
+  width: calc(100% - var(--edge) - var(--edge));
 }
 .profile {
-  padding: var(--sp-4) var(--sp-1) var(--sp-5);
+  padding: 16px var(--edge) 20px;
+  background: var(--mast);
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.stat {
-  padding: var(--sp-4);
-  margin-bottom: var(--sp-4);
-  border-radius: var(--r-l);
+.profile .grow {
+  min-width: 6.25em;
+}
+.profile-logo {
+  width: 48px;
+  height: 48px;
+  box-sizing: border-box;
+  background: #fff;
+  padding: 4px;
+  border-radius: 50%;
+}
+.profile .nav-action {
+  gap: 6px;
+  font-weight: 650;
   background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 0 12px;
+  border-radius: var(--r-s);
 }
 .group {
-  margin-bottom: var(--sp-4);
-  padding: 0 var(--sp-4);
-  border-radius: var(--r-l);
-  background: var(--surface);
+  margin-top: 12px;
+  padding: 0 var(--edge);
+  overflow: hidden;
 }
-.item {
-  min-height: var(--tap);
-  gap: var(--sp-2);
-  border-bottom: 2rpx solid var(--line);
+.menu,
+.trip,
+.step {
+  width: 100%;
+  min-height: 62px;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.menu:last-child,
+.trip:last-child,
+.step:last-child {
+  border: none;
+}
+.menu {
   font-size: var(--fs-m);
-}
-.item:last-child {
-  border-bottom: 0;
+  flex-wrap: wrap;
 }
 .trip,
-.doc,
-.input {
-  margin-bottom: var(--sp-3);
-  padding: var(--sp-4);
-  border-radius: var(--r-l);
-  background: var(--surface);
+.step {
+  padding: 18px 0;
 }
-.input {
-  width: 100%;
-  height: 320rpx;
-  box-sizing: border-box;
+.address,
+.step .muted {
+  gap: 10px;
+  margin-top: 10px;
 }
-.empty {
-  padding: 20vh 0;
+.step-heading { gap: 10px; }
+.number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--action);
+  border-radius: 6px;
+  font-weight: 700;
+  color: var(--on-action);
+  font-size: var(--fs-m);
+}
+.section {
+  padding: 20px var(--edge) var(--safe);
+  line-height: 1.75;
+  min-height: 100vh;
+}
+.data-line {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.blank {
+  padding: 18vh var(--edge);
   text-align: center;
 }
-.step {
-  align-items: flex-start;
-  gap: var(--sp-3);
-  padding: var(--sp-4);
-  margin-bottom: var(--sp-2);
-  border-radius: var(--r-l);
-  background: var(--surface);
+.blank .t-xl {
+  margin-bottom: 8px;
 }
-.index {
-  width: 48rpx;
-  font-size: var(--fs-xl);
-  font-weight: 800;
-  color: var(--brand);
-  flex: none;
+.feedback {
+  width: 100%;
+  height: 180px;
+  padding: 14px;
+  box-sizing: border-box;
+  background: var(--canvas);
+  border-radius: var(--r-s);
+  margin: 14px 0 6px;
+}
+.counter {
+  text-align: right;
+  margin-bottom: 18px;
+}
+@media (max-width: 355px) {
+  .menu { gap: 7px; }
+  .group { margin-top: 8px; padding: 0 14px; }
+  .profile { gap: 8px; padding: 12px 14px; }
+  .profile-logo { width: 42px; height: 42px; }
+  .profile .nav-action { padding: 0 6px; gap: 3px; }
+  .profile .num { font-size: var(--fs-s); }
+  .profile .grow { min-width: 5.6em; }
 }

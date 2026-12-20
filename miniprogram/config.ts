@@ -1,10 +1,13 @@
-// Generated from deployment.json. An empty environment is for local developer builds only.
+// Local development defaults. scripts/release.cjs supplies the public configuration for uploads.
 export const config = {
   appId: 'wx31df967ddb2b7027',
   environment: '',
   templateId: '',
+  driverTemplateId: '',
   background: false,
   agreement: '',
-  watch: true,
+  realtimeUrl: '',
   voice: false,
+  privacyPolicy: '',
+  termsVersion: 'demo',
 }

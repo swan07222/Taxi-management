@@ -1,22 +1,37 @@
 // Shared sign-in state and role routing for every page.
-import { request, simulator } from './api'
-import type { Role } from './dispatch'
+import { request, simulator, toast } from './api'
+import type { Role, Place } from './dispatch'
 import type { Session } from './contract'
 
 let cached: Session | null = null
+let revision = 0
+// Keep a preselected pickup in memory for this sign-in only.
+let pickup: Place | null = null
+export function stagePickup(point: Place | null) {
+  pickup = point
+}
+export function takePickup() {
+  const point = pickup
+  pickup = null
+  return point
+}
 const key = 'preferred-role'
 
 export async function signIn(): Promise<Session> {
+  const attempt = ++revision
   if (!simulator) await wx.requirePrivacyAuthorize({})
-  cached = await request('login', {})
-  return cached
+  const session = await request('login', {})
+  if (attempt === revision) cached = session
+  return session
 }
 export function current() {
   return cached
 }
 // After logout or account deletion: drop every local trace of the account.
 export function forget() {
+  revision++
   cached = null
+  pickup = null
   wx.clearStorageSync()
   wx.setStorageSync('signedOut', true)
 }
@@ -43,14 +58,26 @@ export function goHome(s: Session) {
     wx.reLaunch({
       url,
       success: () => resolve(),
-      fail: (e) => {
-        console.error('reLaunch failed', url, e.errMsg)
+      fail: () => {
+        console.error('reLaunch failed', url)
         reject(Error('页面打开失败，请重试'))
       },
     }),
   )
 }
 export function switchRole(role: Role) {
+  if (!simulator && cached) {
+    if (role === 'driver' && !cached.driver) return toast('请先完成司机认证')
+    if (cached.passengerOrder || cached.driverOrder) return toast('请先完成当前订单')
+    if (cached.driver?.online) return toast('请先停止接单')
+  }
+  const previous = preferredRole()
   setRole(role)
-  wx.reLaunch({ url: role === 'driver' ? '/pages/driver/index' : '/pages/passenger/index' })
+  wx.reLaunch({
+    url: role === 'driver' ? '/pages/driver/index' : '/pages/passenger/index',
+    fail: () => {
+      setRole(previous)
+      toast('切换失败，请重试')
+    },
+  })
 }

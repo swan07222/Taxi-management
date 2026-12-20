@@ -1,7 +1,15 @@
-{"navigationStyle":"custom","navigationBarTextStyle":"white","backgroundColor":"#0b100f","backgroundColorTop":"#0b100f","usingComponents":{
- "nav-bar":"/components/nav-bar/index",
- "status-strip":"/components/status-strip/index",
- "offer-card":"/components/offer-card/index",
- "call-takeover":"/components/call-takeover/index",
- "action-sheet":"/components/action-sheet/index",
- "app-icon":"/components/app-icon/index"}}
+{
+  "disableScroll": true,
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#ffffff",
+  "backgroundColorTop": "#ffce1f",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "status-strip": "/components/status-strip/index",
+    "offer-card": "/components/offer-card/index",
+    "call-takeover": "/components/call-takeover/index",
+    "action-sheet": "/components/action-sheet/index",
+    "app-icon": "/components/app-icon/index"
+  }
+}

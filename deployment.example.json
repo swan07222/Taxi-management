@@ -2,8 +2,11 @@
  "appId":"wx31df967ddb2b7027",
  "environment":"",
  "templateId":"",
- "watch":true,
+ "driverTemplateId":"",
+ "realtimeUrl":"",
  "background":false,
  "voice":false,
+ "termsVersion":"",
+ "privacyPolicy":"",
  "agreement":""
 }
