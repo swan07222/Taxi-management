@@ -1,10 +1,11 @@
 #!/bin/sh
-# Run the same verification locally as the GitHub Actions workflow.
+# Fast local gate: formatting, lint and server types. The full suite (build, tests, console build,
+# PostgreSQL) runs in GitHub Actions. Run `npm run verify` yourself before opening a pull request.
 # Skip once in an emergency with: git commit --no-verify
-echo "pre-commit: npm run verify"
-npm run verify --silent >/tmp/jdl-verify.log 2>&1 || {
-  tail -40 /tmp/jdl-verify.log
-  echo "pre-commit: verify failed, commit stopped"
+echo "pre-commit: format, lint, server types"
+(npm run format:check --silent && npm run lint --silent && npm run check:server --silent) >"${TMPDIR:-/tmp}/jdl-precommit.log" 2>&1 || {
+  tail -40 "${TMPDIR:-/tmp}/jdl-precommit.log"
+  echo "pre-commit: checks failed, commit stopped"
   exit 1
 }
-echo "pre-commit: verify passed"
+echo "pre-commit: passed"
