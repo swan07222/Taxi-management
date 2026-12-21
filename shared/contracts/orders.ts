@@ -231,9 +231,10 @@ export interface Operations {
   apply: [Application, { status: 'pending' }]
   application: [Record<string, never>, ApplicationView]
   profile: [Record<string, never>, Profile]
+  reserveUpload: [{ kind: string }, { fileID: string; cloudPath: string }]
   updateProfile: [{ avatar?: string; tags?: string[] }, unknown]
   requestChange: [ChangeRequest, { status: 'pending' }]
-  availability: [{ location: Place }, { available: number }]
+  availability: [{ location: Place }, { available: number; announcement?: string }]
   reverse: [{ location: Place }, { address: string }]
   nearby: [{ location: Place }, Offer[]]
   report: [{ location: Place }, { alertActive?: boolean; activeOrder?: boolean }]
@@ -260,7 +261,7 @@ export interface Operations {
   contact: [{ id: string }, { phone: string; masked: boolean }]
   route: [{ from: Place; to: Place }, { points: { latitude: number; longitude: number }[]; meters: number }]
   rate: [{ id: string; stars: number; tags: string[]; comment: string }, unknown]
-  complain: [{ id: string; category: string; content: string }, { ticketId: string }]
+  complain: [{ id: string; category: string; content: string }, { ticketId: string; duplicate?: boolean }]
   tickets: [Record<string, never>, TicketView[]]
   appeal: [{ ticketId: string; content: string }, { ticketId: string }]
   // `before` as a bare number (strictly older than that createdAt) is still accepted from old clients.
@@ -268,7 +269,10 @@ export interface Operations {
   driverStats: [Record<string, never>, DriverCenter]
   share: [{ id: string }, { token: string }]
   shared: [{ token: string }, SharedTrip]
-  sos: [{ id?: string; location?: Place }, { received: true }]
+  sos: [
+    { id?: string; location?: Place; incidentId?: string; freshFix?: boolean },
+    { received: true; reporter?: 'driver' | 'passenger' },
+  ]
   nickname: [{ nickname: string }, unknown]
   spots: [{ location: Place }, Spot[]]
   help: [Record<string, never>, { faq: { q: string; a: string }[]; hotline: string }]

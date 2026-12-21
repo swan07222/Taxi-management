@@ -3,27 +3,20 @@
 const { requireValue, value } = require('./policy')
 const { inScope } = require('./operations')
 const { normalizePlate } = require('./vehicle')
+const { maxDictionaryItems } = require('./contracts')
 
-const page = 20
-const newest = [
-  ['createdAt', 'desc'],
-  ['_id', 'desc'],
-]
-const pageOf = async (db, table, query, offset) => {
-  requireValue(Number.isSafeInteger(offset) && offset >= 0)
-  const rows = await db.find(table, query, { sort: newest, limit: page, offset })
-  return { items: rows, more: rows.length === page }
-}
+const { pageOf } = require('./pagination')
 
 // Announcements target passengers, drivers or both, optionally one area. The newest active one
 // that matches is shown in the Mini Program; older ones stay as history.
-const announcements = (db, { offset = 0 }) => pageOf(db, 'announcements', {}, offset)
+const announcements = (db, { offset = 0, before = undefined }) =>
+  pageOf(db, 'announcements', {}, { offset, before })
 // A role limited to some areas posts and withdraws announcements of those areas only.
 async function saveAnnouncement(tx, input, admin, role) {
   if (input.id) {
     const id = value(input.id, 100)
     const row = await tx.read('announcements', id)
-    requireValue(row, '公告不存在')
+    requireValue(row && !row.retired, '公告不存在或已归档')
     inScope(role, row.areaId)
     requireValue(typeof input.active === 'boolean')
     await tx.update('announcements', id, { active: input.active })
@@ -75,7 +68,10 @@ async function dictionary(db) {
 async function saveDictionary(tx, input) {
   const id = value(input.id, 40)
   requireValue(Object.hasOwn(dictionaryKeys, id), '字典项不存在')
-  requireValue(Array.isArray(input.items) && input.items.length <= 20, '每项最多 20 个选项')
+  requireValue(
+    Array.isArray(input.items) && input.items.length <= maxDictionaryItems,
+    '每项最多 ' + maxDictionaryItems + ' 个选项',
+  )
   const items = [...new Set(input.items.map((s) => value(s, 20)))]
   await tx.set('dictionary', id, { items })
   return dictionaryKeys[id] + '：' + (items.join('、') || '恢复默认')
@@ -83,7 +79,7 @@ async function saveDictionary(tx, input) {
 
 // Mini Program releases. Clients older than `minimum` are asked to update.
 const versionPattern = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/
-const versions = (db, { offset = 0 }) => pageOf(db, 'appVersions', {}, offset)
+const versions = (db, { offset = 0 }) => pageOf(db, 'appVersions', {}, { offset })
 async function saveVersion(tx, input, admin) {
   const version = value(input.version, 12)
   const minimum = value(input.minimum, 12)
@@ -97,9 +93,10 @@ async function saveVersion(tx, input, admin) {
 
 // Backups and restores are queued here and carried out by scripts/maintenance-worker.cjs, which
 // runs next to the database with pg_dump and pg_restore.
-const jobs = (db, { offset = 0 }) => pageOf(db, 'maintenanceJobs', {}, offset)
+const jobs = (db, { offset = 0 }) => pageOf(db, 'maintenanceJobs', {}, { offset })
 async function requestJob(tx, input, admin) {
   requireValue(['backup', 'restore'].includes(input.kind), '任务类型无效')
+  await tx.advisory('maintenance:queue')
   const running = await tx.find(
     'maintenanceJobs',
     { status: tx.command.in(['requested', 'running']) },
@@ -125,7 +122,7 @@ async function requestJob(tx, input, admin) {
 }
 
 // Blacklisted phones and plates cannot apply as drivers again.
-const blacklist = (db, { offset = 0 }) => pageOf(db, 'blacklist', {}, offset)
+const blacklist = (db, { offset = 0 }) => pageOf(db, 'blacklist', {}, { offset })
 function blacklistKey(kind, raw) {
   if (kind === 'phone') {
     const phone = value(raw, 11)

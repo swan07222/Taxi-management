@@ -1,4 +1,8 @@
 // Service quality: driver statistics, the service score, ratings, complaints and cancellation fault.
+export const passengerDefaults = { orders: 0, completed: 0, cancelled: 0, complaints: 0 }
+export const freeCancelWindow = 2 * 60000
+export const contactWindow = 24 * 3600000
+
 export interface DriverStats {
   // Offers shown by assignment, accepted, declined with a reason, and left unanswered.
   assigned: number
@@ -91,14 +95,14 @@ export const complaintCategories = [
 export const declineReasons = ['距离太远', '方向不顺', '即将收车', '车况不便', '其他']
 // A rating carries at most this many tags; the rating form stops adding more at this count.
 export const maxRatingTags = 4
-export function ratingInput(input: unknown) {
+export function ratingInput(input: unknown, allowed: string[] = ratingTags) {
   if (!input || typeof input !== 'object') return null
   const { stars, tags = [], comment = '' } = input as Record<string, unknown>
   if (!Number.isInteger(stars) || (stars as number) < 1 || (stars as number) > 5) return null
   if (
     !Array.isArray(tags) ||
     tags.length > maxRatingTags ||
-    !tags.every((t) => ratingTags.includes(t as string))
+    !tags.every((t) => allowed.includes(t as string))
   )
     return null
   if (typeof comment !== 'string' || comment.length > 200) return null
@@ -138,7 +142,7 @@ export function cancelFault(
     if (!order.acceptedAt) return 'none'
     if (!order.arrivedAt && order.reason === '司机迟迟未到' && order.driverStalled === true) return 'none'
     // A free change of mind within two minutes of acceptance.
-    if (!order.arrivedAt && (order.cancelledAt || 0) - order.acceptedAt <= 120000) return 'none'
+    if (!order.arrivedAt && (order.cancelledAt || 0) - order.acceptedAt <= freeCancelWindow) return 'none'
     return 'passenger'
   }
   if (order.cancelBy === 'driver') {

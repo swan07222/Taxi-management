@@ -46,38 +46,33 @@ async function next() {
     return job
   })
 }
-// The job list describes the backups on disk, not the data, so a restore must not roll it back:
-// an older copy would show this restore as never requested, hide later backups, and leave the job
-// that took the dump marked running, which blocks every later job.
-const jobFields = ['kind', 'status', 'file', 'note', 'adminId', 'createdAt', 'finishedAt']
-async function jobHistory() {
-  return db.find('maintenanceJobs', {}, { fields: ['_id', ...jobFields], limit: 10000 })
-}
-async function putBack(history) {
-  for (const row of history)
-    await db.set('maintenanceJobs', row._id, Object.fromEntries(jobFields.map((k) => [k, row[k] ?? null])))
-}
-// Accounts deleted since a backup was taken must not come back with a restore. The deletion log
-// is kept out of every dump like the job list, and each account in it that the restore brought
-// back (created before its deletion) is deleted again.
-async function deletions() {
-  return db.find('deletionLog', {}, { fields: ['_id', 'requestedAt'], limit: 100000 })
-}
-async function eraseAgain(log) {
-  for (const row of log) await db.add('deletionLog', row._id, { requestedAt: row.requestedAt })
+// The control schema survives pg_restore. The application must be offline during cutover.
+async function eraseAgain() {
   let erased = 0
-  for (const row of log) {
+  const rows = await db.find('deletionLog', {}, { limit: null })
+  for (const row of rows) {
     const user = await db.read('users', row._id)
-    if (!user || user.status === 'deleting' || !(user.createdAt <= row.requestedAt)) continue
+    if (
+      !user ||
+      user.createdAt > row.requestedAt ||
+      (user.status === 'blocked' && user.deletedAt && !user.phone)
+    )
+      continue
     try {
-      await deleteAccount(db, row._id)
-    } catch {
-      // An open booking in the backup blocks the normal path: freeze the account so the order
-      // timer finishes the erasure once the booking has closed.
-      await db.update('users', row._id, { status: 'deleting', token: require('node:crypto').randomUUID() })
+      await deleteAccount(db, row._id, undefined, row.requestedAt)
+    } catch (error) {
+      if (error.code !== 'ACTIVE_ORDER') throw error
+      // No first-stage cleanup has run yet. Never resume this as a half-erased account.
+      await db.update('users', row._id, {
+        status: 'erase_pending',
+        deletedAt: row.requestedAt,
+        blocked: user.status === 'blocked' || user.blocked === true,
+      })
     }
     erased++
   }
+  if (await db.count('users', { status: 'erase_pending' }))
+    throw Error('Pending restorations require booking reconciliation and an erasure sweep before cutover')
   return erased
 }
 // Keep the reason staff gave and add why the job failed.
@@ -88,19 +83,22 @@ async function run(job) {
     if (job.kind === 'backup') {
       const stamp = new Date(Date.now() + 28800000).toISOString().replace(/\D/g, '').slice(0, 14)
       file = 'jdl-' + stamp.slice(0, 8) + '-' + stamp.slice(8) + '.dump'
-      tool('pg_dump', [
-        '--format=custom',
-        '--schema=jdl',
-        '--exclude-table-data=jdl."maintenanceJobs"',
-        '--exclude-table-data=jdl."deletionLog"',
-        '--file',
-        path.join(dir, file),
-        toolUrl,
-      ])
+      tool('pg_dump', ['--format=custom', '--schema=jdl', '--file', path.join(dir, file), toolUrl])
     } else {
       if (!safeName(file) || !fs.existsSync(path.join(dir, file))) throw Error('backup file not found')
-      const history = await jobHistory()
-      const erased = await deletions()
+      const manifest = spawnSync(path.join(bin, 'pg_restore'), ['--list', path.join(dir, file)], {
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+      if (
+        manifest.status !== 0 ||
+        !manifest.stdout.includes('TABLE jdl uploads ') ||
+        !manifest.stdout.includes('TABLE jdl recordingBindings ') ||
+        !manifest.stdout.includes('TABLE jdl confirmedUploads ') ||
+        !manifest.stdout.includes('FUNCTION jdl erase_order_recordings() ') ||
+        manifest.stdout.includes('TABLE jdl deletionLog ')
+      )
+        throw Error('Restore pre-019 backups in isolation and migrate first')
       tool('pg_restore', [
         '--clean',
         '--if-exists',
@@ -110,8 +108,7 @@ async function run(job) {
         toolUrl,
         path.join(dir, file),
       ])
-      await putBack(history)
-      const again = await eraseAgain(erased)
+      const again = await eraseAgain()
       if (again) console.log(JSON.stringify({ event: 'maintenance.reerased', accounts: again }))
     }
     await db.update('maintenanceJobs', job._id, { status: 'done', file, finishedAt: Date.now() })

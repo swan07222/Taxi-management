@@ -1,5 +1,8 @@
 // @ts-check
 // Driver profile. Photo and tags change at once; plate, model, seats and papers wait for staff review.
+const { randomUUID } = require('node:crypto')
+const { verifyUploads } = require('./uploads')
+const { ownedUploads } = require('./postgres.cjs')
 const { check } = require('./errors')
 const { transact } = require('./repository')
 const { driverFor } = require('./drivers')
@@ -30,7 +33,7 @@ async function profile(db, uid) {
     plate: d.plate,
     model: d.vehicleModel,
     seats: d.seats || 0,
-    avatar: d.avatar || '',
+    avatar: (await ownedUploads(db, uid, { avatar: d.avatar })).avatar || '',
     tags: d.tags || [],
     photos: kinds(d.photos),
     expiry: d.expiry || {},
@@ -40,7 +43,7 @@ async function profile(db, uid) {
   }
 }
 
-async function updateProfile(db, uid, input) {
+async function updateProfile(db, uid, input, cloud) {
   const patch = {}
   if (input.avatar !== undefined) {
     check(input.avatar === '' || validFile(input.avatar), '头像上传失败，请重新上传', 'INVALID')
@@ -52,15 +55,20 @@ async function updateProfile(db, uid, input) {
     patch.tags = tags
   }
   check(Object.keys(patch).length, '没有需要保存的内容', 'INVALID')
+  const confirm = patch.avatar && (await verifyUploads(db, uid, { avatar: patch.avatar }, cloud))
   return transact(db, async (repo) => {
     const d = await driverFor(repo, uid, await repo.read('users', uid))
+    if (confirm) await confirm(repo)
     await repo.update('drivers', d._id, patch)
     return {}
   })
 }
 
 // Key fields go to staff. A new request replaces one that has not been reviewed yet.
-async function requestChange(db, uid, input) {
+async function requestChange(db, uid, input, cloud) {
+  const { photos, error } = photosInput(input.photos, [])
+  check(photos, error, 'INVALID')
+  const confirm = Object.keys(photos).length ? await verifyUploads(db, uid, photos, cloud) : null
   return transact(db, async (repo, now) => {
     const d = await driverFor(repo, uid, await repo.read('users', uid))
     const changes = {}
@@ -75,10 +83,9 @@ async function requestChange(db, uid, input) {
       check(seats, '请填写核载人数（1 至 9 人）', 'INVALID')
       if (seats !== d.seats) changes.seats = seats
     }
-    if (input.photos !== undefined) {
-      const { photos, error } = photosInput(input.photos, [])
-      check(photos, error, 'INVALID')
-      if (Object.keys(photos).length) changes.photos = photos
+    if (confirm) {
+      await confirm(repo)
+      changes.photos = photos
     }
     if (input.expiry !== undefined) {
       const { expiry, error } = expiryInput(input.expiry, [], now)
@@ -86,7 +93,12 @@ async function requestChange(db, uid, input) {
       if (Object.keys(expiry).length) changes.expiry = expiry
     }
     check(Object.keys(changes).length, '资料没有变化', 'INVALID')
-    await repo.update('drivers', d._id, { changes, changedAt: now, changeReason: '' })
+    await repo.update('drivers', d._id, {
+      changes,
+      reviewRevision: randomUUID(),
+      changedAt: now,
+      changeReason: '',
+    })
     return { status: 'pending' }
   })
 }

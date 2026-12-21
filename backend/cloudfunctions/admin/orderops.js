@@ -4,11 +4,10 @@
 const { requireValue, value } = require('./policy')
 const { inScope } = require('./operations')
 const { leaseMs } = require('./contracts')
-const { distance, cell } = require('./booking')
+const { expiryState } = require('./documents')
+const { canOffer, cell, dispatchRadius } = require('./booking')
 const { bumpDriver } = require('./counters')
 
-// Drivers further than this are not offered as candidates.
-const candidateMeters = 5000
 // A staff offer waits this long unless the area's 指派 rules give another time.
 const offerSeconds = 60
 // The longest a staff member may stretch one call's wait from now.
@@ -36,51 +35,47 @@ async function assignCandidates(db, { id }, role) {
   const now = Date.now()
   requireValue(waiting(order, now), '订单已不在等待中')
   inScope(role, order.areaId)
-  const pickup = pointOf(order.pickup)
-  const live = await db.find(
-    'driverPresence',
-    { status: 'active', online: true, lastSeenAt: db.command.gte(now - leaseMs) },
-    { fields: ['_id', 'location', 'activeOrderId'], limit: 500 },
+  const settings = await db.read('settings', 'default')
+  const radius = dispatchRadius(settings?.radiusMeters)
+  if (!radius) return []
+  const eligible = await db.candidates(
+    pointOf(order.pickup),
+    radius,
+    now - leaseMs,
+    [],
+    order.passengerOpenid,
+    now,
+    order.areaId || '',
+    order._id,
   )
-  const near = live
-    .filter((p) => !p.activeOrderId && p.location)
-    .map((p) => ({ id: p._id, meters: Math.round(distance(pointOf(p.location), pickup)) }))
-    .filter((p) => p.meters <= candidateMeters)
-    .sort((a, b) => a.meters - b.meters)
-    .slice(0, 20)
-  const out = []
-  for (const c of near) {
-    const d = await db.read('drivers', c.id)
-    if (!d || d.status !== 'active' || d.paused || d.dispatchEnabled === false || d.activeOrderId) continue
-    if (d.boundOpenid === order.passengerOpenid) continue
-    if (order.areaId && d.areaId && d.areaId !== order.areaId) continue
-    out.push({ _id: d._id, name: d.name, plate: d.plate, meters: c.meters })
-    if (out.length >= 10) break
-  }
-  return out
+  return eligible
+    .slice(0, 10)
+    .map(({ _id, name, plate, meters }) => ({ _id, name, plate, meters: Math.round(meters) }))
 }
 
-async function assignOrder(tx, input, admin, role) {
+async function assignOrder(tx, input, _admin, role) {
   const order = await tx.read('orders', value(input.id, 100))
   const now = Date.now()
   requireValue(waiting(order, now), '订单已不在等待中，请刷新')
   inScope(role, order.areaId)
   const driverId = value(input.driverId, 100)
   const d = await tx.read('drivers', driverId)
+  const settings = await tx.read('settings', 'default')
   const live = await tx.read('driverPresence', driverId)
   requireValue(
-    d &&
-      d.status === 'active' &&
-      d.online &&
-      !d.paused &&
-      d.dispatchEnabled !== false &&
-      !d.activeOrderId &&
-      d.boundOpenid !== order.passengerOpenid &&
-      live?.online &&
-      live.lastSeenAt >= now - leaseMs,
+    canOffer(
+      d,
+      live && { ...live, location: pointOf(live.location) },
+      order.passengerOpenid,
+      order.areaId,
+      pointOf(order.pickup),
+      settings?.radiusMeters,
+      now - leaseMs,
+    ) &&
+      !expiryState(d.expiry, now).expired.length &&
+      !(await tx.read('declines', order._id + ':' + driverId)),
     '该司机当前不能接单，请刷新后重选',
   )
-  requireValue(!order.areaId || !d.areaId || d.areaId === order.areaId, '司机不在该订单的服务区域')
   const held = await tx.find(
     'orders',
     { status: 'pending', assignedTo: driverId, assignedUntil: tx.command.gt(now) },
@@ -90,8 +85,8 @@ async function assignOrder(tx, input, admin, role) {
     held.every((row) => row._id === order._id),
     '该司机正在处理另一单派单',
   )
-  const settings = await tx.read('settings', 'default')
-  const seconds = Number(settings?.dispatch?.assignSeconds) || offerSeconds
+  const area = order.areaId ? await tx.read('areas', order.areaId) : null
+  const seconds = Number(area?.dispatch?.assignSeconds || settings?.dispatch?.assignSeconds) || offerSeconds
   const tried = Array.isArray(order.assignTried) ? order.assignTried : []
   await tx.update('orders', order._id, {
     assignedTo: driverId,
@@ -103,7 +98,7 @@ async function assignOrder(tx, input, admin, role) {
   return '指派给 ' + d.name + ' · ' + d.plate
 }
 
-async function extendOrder(tx, input, admin, role) {
+async function extendOrder(tx, input, _admin, role) {
   const order = await tx.read('orders', value(input.id, 100))
   const now = Date.now()
   requireValue(waiting(order, now), '订单已不在等待中，请刷新')
@@ -122,13 +117,21 @@ async function extendOrder(tx, input, admin, role) {
 
 // 改派: the driver keeps no claim on the call and is never offered it again. The passenger keeps
 // the booking and a fresh wait starts. Nobody is blamed here; staff judge fault separately.
-async function requeueOrder(tx, input, admin, role) {
+async function requeueOrder(tx, input, _admin, role) {
   const order = await tx.read('orders', value(input.id, 100))
   requireValue(
     order && (order.status === 'accepted' || order.status === 'arrived') && order.driverId,
     '订单状态已变化，请刷新',
   )
   inScope(role, order.areaId)
+  const expected = input.assignment
+  requireValue(
+    expected &&
+      expected.driverId === order.driverId &&
+      expected.acceptedAt === order.acceptedAt &&
+      expected.redispatches === (order.redispatches || 0),
+    '接单司机已变化，请刷新后再操作',
+  )
   const reason = value(input.reason, 60)
   const now = Date.now()
   const driverId = order.driverId
@@ -141,6 +144,9 @@ async function requeueOrder(tx, input, admin, role) {
   await tx.update('orders', order._id, {
     status: 'pending',
     driverId: '',
+    privacyNumber: null,
+    privacyBinding: null,
+    privacyUntil: null,
     acceptedAt: null,
     arrivedAt: null,
     acceptMeters: null,

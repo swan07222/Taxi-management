@@ -29,6 +29,10 @@ const relations = new Set([
   'blacklist',
   'maintenanceJobs',
   'recordings',
+  'recordingBindings',
+  'uploads',
+  'confirmedUploads',
+  'retiredBindings',
   'deletionLog',
 ])
 const links = new Set([
@@ -79,7 +83,7 @@ function column(name) {
 }
 function table(name) {
   if (!relations.has(name)) throw Error('Unknown relation')
-  return 'jdl.' + column(name)
+  return (['maintenanceJobs', 'deletionLog'].includes(name) ? 'jdl_control.' : 'jdl.') + column(name)
 }
 function encode(key, value) {
   if ((links.has(key) || key === 'phone') && value === '') return null
@@ -152,6 +156,9 @@ const unlocked = new Set([
   'blacklist',
   'deletionLog',
 ])
+// Older SOS rows recorded the caller only in the detail text.
+const driverSos = `kind='sos' AND (reporter='driver' OR (reporter IS NULL AND detail LIKE '司机发起紧急求助%'))`
+
 function repository(client, locked = false, postgis = false) {
   const run = (sql, values) => client.query(sql, values)
   async function find(name, filter, options = {}) {
@@ -163,7 +170,8 @@ function repository(client, locked = false, postgis = false) {
       sql +=
         ' ORDER BY ' +
         options.sort.map(([k, dir]) => column(k) + (dir === 'desc' ? ' DESC' : ' ASC')).join(',')
-    if (!options.count) sql += ' LIMIT ' + bind(options.limit ?? 20) + ' OFFSET ' + bind(options.offset ?? 0)
+    if (!options.count && options.limit !== null)
+      sql += ' LIMIT ' + bind(options.limit ?? 20) + ' OFFSET ' + bind(options.offset ?? 0)
     return (await run(sql, params)).rows.map(decode)
   }
   async function put(name, id, fields, replace) {
@@ -211,6 +219,7 @@ function repository(client, locked = false, postgis = false) {
   // Index-assisted prefilter around point($1,$2) within $3 metres. The exact inclusive
   // jdl.metres predicate still decides eligibility.
   function near(key, point, args) {
+    // Two metres cover sphere radius differences. The exact predicate still decides eligibility.
     if (postgis)
       return (
         ' AND public.ST_DWithin(jdl.search_point(' +
@@ -226,8 +235,74 @@ function repository(client, locked = false, postgis = false) {
     const hi = '$' + args.push('(' + (point.longitude + lon) + ',' + (point.latitude + delta) + ')')
     return ' AND ' + key + ' <@ box(' + lo + '::point,' + hi + '::point)'
   }
+  function areaFilter(alias, areaId, args) {
+    if (!areaId) return ''
+    const field = alias + '."areaId"'
+    return ` AND (${field} IS NULL OR ${field}='' OR ${field}=$${args.push(areaId)})`
+  }
+  // SQL counterpart of expiryState. Dates are validated ISO calendar days, not instants.
+  const validPapers = (day) => `NOT EXISTS (SELECT 1 FROM jsonb_each_text(d.expiry) e
+    WHERE e.key IN ('license','vehicleLicense','permit','insurance') AND e.value < ${day})`
+  const chinaDay = (now) => new Date(now + 28800000).toISOString().slice(0, 10)
   return {
     command,
+    async recordDeletion(uid, at) {
+      await run(
+        `INSERT INTO jdl_control."deletionLog" (_id,"requestedAt") VALUES ($1,$2)
+        ON CONFLICT (_id) DO UPDATE SET "requestedAt"=greatest("deletionLog"."requestedAt",excluded."requestedAt")`,
+        [uid, at],
+      )
+    },
+    async detachUploads(uid, now) {
+      const result = await run(
+        `UPDATE jdl.uploads SET owner=NULL,deleting=true,"cleanupAt"=$2
+        WHERE owner=$1 RETURNING _id`,
+        [uid, now],
+      )
+      return result.rows.map((row) => row._id)
+    },
+    async claimUploads(now) {
+      const result = await run(
+        `WITH due AS (SELECT _id FROM jdl.uploads WHERE "cleanupAt"<=$1
+        ORDER BY "cleanupAt" LIMIT 30 FOR UPDATE SKIP LOCKED)
+        UPDATE jdl.uploads u SET deleting=true,owner=NULL,"cleanupAt"=$1::bigint+300000
+        FROM due WHERE due._id=u._id RETURNING u._id`,
+        [now],
+      )
+      return result.rows.map((row) => row._id)
+    },
+    async retireAnnouncements(areaId) {
+      await run(`UPDATE jdl.announcements SET "areaId"=NULL, retired=true WHERE "areaId"=$1 AND NOT active`, [
+        areaId,
+      ])
+    },
+    scopedPresence(scope) {
+      return (bind) =>
+        '_id IN (SELECT _id FROM jdl.drivers WHERE status=\'active\' AND online AND "areaId"=ANY(' +
+        bind(scope) +
+        '::text[]))'
+    },
+    async hotSpots(since, scope, cell) {
+      const { rows } = await run(
+        `SELECT count(*)::int AS count, sum(count(*)) OVER ()::int AS total,
+        avg(pickup[0]) AS longitude,avg(pickup[1]) AS latitude,
+        (array_agg("pickupAddress" ORDER BY "boardedAt" DESC,_id))[1] AS address
+        FROM jdl.orders WHERE "boardedAt">=$1 AND status IN ('riding','completed')
+        AND (cardinality($2::text[])=0 OR "areaId"=ANY($2::text[]))
+        GROUP BY floor(pickup[0]/$3::float8+0.5),floor(pickup[1]/$3::float8+0.5)
+        ORDER BY count DESC,longitude,latitude LIMIT 30`,
+        [since, scope, cell],
+      )
+      return {
+        orders: rows[0]?.total || 0,
+        items: rows.map(({ count, longitude, latitude, address }) => ({
+          count,
+          longitude,
+          latitude,
+          address,
+        })),
+      }
+    },
     find,
     point: (p) => ({ longitude: p.longitude, latitude: p.latitude }),
     count: async (name, filter) => (await find(name, filter, { count: true }))[0].total,
@@ -271,6 +346,16 @@ function repository(client, locked = false, postgis = false) {
     },
     insert: (name, fields) => put(name, randomUUID(), fields, false),
     remove: (name, id) => run('DELETE FROM ' + table(name) + ' WHERE _id=$1', [id]),
+    // Driver-only calls have no passenger link. Scrub them before detaching the driver.
+    async eraseDriverSos(driverId, uid) {
+      await run(
+        `UPDATE jdl.alerts SET location=NULL, "locationVersion"=0, "locationErased"=true,
+        detail='司机发起紧急求助'
+        WHERE "driverId"=$1 AND ${driverSos}
+        AND EXISTS (SELECT 1 FROM jdl.drivers WHERE _id=$1 AND "boundOpenid"=$2)`,
+        [driverId, uid],
+      )
+    },
     // Keep the ownership predicate even though the deleting account is locked.
     async anonymize(name, ids, uid) {
       if (!ids.length) return
@@ -282,7 +367,7 @@ function repository(client, locked = false, postgis = false) {
       const sql = {
         orders:
           'UPDATE jdl.orders SET "passengerOpenid"=NULL, "passengerPhone"=\'\', note=NULL, route=NULL,' +
-          ' contacts=NULL, "shareToken"=NULL, "shareUntil"=NULL, "privacyNumber"=NULL, "privacyBinding"=NULL,' +
+          ' contacts=NULL, "shareToken"=NULL, "shareUntil"=NULL, "privacyNumber"=NULL, "privacyBinding"=NULL, "privacyUntil"=NULL,' +
           ' "pickupAddress"=' +
           gone +
           ', pickup=' +
@@ -300,9 +385,12 @@ function repository(client, locked = false, postgis = false) {
         // What the person wrote is erased; staff keep the category, outcome and history.
         tickets: 'UPDATE jdl.tickets SET "fromOpenid"=NULL, content=' + gone + ' WHERE "fromOpenid"=$1',
         ticketsAbout: 'UPDATE jdl.tickets SET "passengerOpenid"=NULL WHERE "passengerOpenid"=$1',
-        alerts:
-          'UPDATE jdl.alerts SET "passengerOpenid"=NULL,' +
-          " detail=regexp_replace(detail, '-?\\d{1,3}\\.\\d{3,}', '…', 'g') WHERE \"passengerOpenid\"=$1",
+        alerts: `UPDATE jdl.alerts SET "passengerOpenid"=NULL,
+          location=CASE WHEN ${driverSos} THEN location END,
+          "locationVersion"=CASE WHEN ${driverSos} THEN "locationVersion" ELSE 0 END,
+          "locationErased"=CASE WHEN ${driverSos} THEN "locationErased" ELSE kind='sos' END,
+          detail=CASE WHEN ${driverSos} THEN detail WHEN kind='sos' THEN split_part(detail,'，位置 ',1)
+          ELSE regexp_replace(detail, '-?\\d{1,3}\\.\\d{3,}', '…', 'g') END WHERE "passengerOpenid"=$1`,
       }
       if (!Object.hasOwn(sql, name)) throw Error('Unexpected cleanup target')
       await run(sql[name] + ' AND _id = ANY($2::text[])', [uid, ids])
@@ -316,6 +404,45 @@ function repository(client, locked = false, postgis = false) {
         [now, now - maxAge],
       )
       return result.rowCount
+    },
+    // Lock the resolved order before the upsert so erasure either scrubs this write
+    // or completes first and makes the order ineligible, including historical matches.
+    async saveRecording(bindingId, callId, url, seconds, now) {
+      const result = await run(
+        `WITH matched AS (
+           SELECT _id FROM jdl.orders WHERE "passengerOpenid" IS NOT NULL AND _id=coalesce(
+             (SELECT _id FROM jdl.orders WHERE "privacyBinding"=$2 AND "privacyUntil">$6::bigint-86400000 LIMIT 1),
+             (SELECT "orderId" FROM jdl."recordingBindings" WHERE _id=$2 AND "expiresAt">$6)
+           ) FOR SHARE
+         )
+         INSERT INTO jdl.recordings AS prior (_id,"orderId","callId",url,seconds,"createdAt")
+         VALUES ($1, (SELECT _id FROM matched), $3, CASE WHEN EXISTS (SELECT 1 FROM matched) THEN $4 END, $5, $6)
+         ON CONFLICT (_id) DO UPDATE SET "orderId"=coalesce(prior."orderId",excluded."orderId"),
+           url=CASE WHEN excluded."orderId" IS NULL THEN prior.url ELSE excluded.url END,
+           seconds=excluded.seconds, "createdAt"=excluded."createdAt"
+         WHERE prior."orderId" IS NULL OR excluded."orderId" IS NULL OR prior."orderId"=excluded."orderId"`,
+        ['call:' + callId, bindingId, callId, url, seconds, now],
+      )
+      return result.rowCount === 1
+    },
+    async clearRecordingBindings(cutoff) {
+      // The trigger retains the original deadline for delayed callbacks. Leave
+      // in-flight claims alone and discard legacy bindings with no known expiry.
+      await run(
+        `WITH due AS (
+          SELECT _id FROM jdl.orders WHERE "privacyBinding" IS NOT NULL AND "privacyBinding" NOT LIKE 'claim:%'
+            AND ("privacyUntil" IS NULL OR "privacyUntil" <= $1)
+          ORDER BY "privacyUntil" NULLS FIRST LIMIT 1000 FOR UPDATE SKIP LOCKED
+        ) UPDATE jdl.orders o SET "privacyBinding"=NULL, "privacyNumber"=NULL, "privacyUntil"=NULL
+          FROM due WHERE o._id=due._id`,
+        [cutoff],
+      )
+      await run(
+        `DELETE FROM jdl."recordingBindings" WHERE _id IN (
+          SELECT _id FROM jdl."recordingBindings" WHERE "expiresAt" <= $1 ORDER BY "expiresAt" LIMIT 1000
+        )`,
+        [cutoff],
+      )
     },
     async clearExpiredCodes(cutoff) {
       const result = await run(
@@ -377,63 +504,88 @@ function repository(client, locked = false, postgis = false) {
       )
       return result.rows.map((row) => row._id)
     },
-    async dailyCalls(midnight, now, counts = {}) {
+    async dailyCalls(midnight, now, counts = {}, scope = []) {
       // Scalar subqueries retain independent index scans and share one statement snapshot.
       const params = [midnight, now]
       const bind = (v) => '$' + params.push(v)
-      const metrics = Object.entries(counts).map(
-        ([alias, [name, query]]) =>
-          ', (SELECT count(*)::int FROM ' +
-          table(name) +
-          ' WHERE ' +
-          where(query, bind) +
-          ') AS ' +
-          column(alias),
-      )
+      const area = scope.length ? '"areaId" = ANY(' + bind(scope) + '::text[])' : ''
+      const metrics = Object.entries(counts).map(([alias, [name, query]]) => {
+        let filter = where(query, bind)
+        if (area) {
+          // Presence has no area. Match eligible drivers without multiplying order rows.
+          const scopeFilter =
+            name === 'driverPresence'
+              ? `_id IN (SELECT _id FROM jdl.drivers WHERE ${area} AND status='active' AND online)`
+              : area
+          filter = '(' + filter + ') AND ' + scopeFilter
+        }
+        return ', (SELECT count(*)::int FROM ' + table(name) + ' WHERE ' + filter + ') AS ' + column(alias)
+      })
       const result = await run(
         `SELECT count(*) FILTER (WHERE "createdAt">=$1)::int AS calls,
           count(*) FILTER (WHERE status='cancelled' AND "createdAt">=$1)::int AS cancelled,
-          count("acceptedAt")::int AS accepted,
-          avg("acceptedAt"-"createdAt")::float8 AS ms,
+          count("acceptedAt") FILTER (WHERE "createdAt">=$1)::int AS accepted,
+          avg("acceptedAt"-"createdAt") FILTER (WHERE "createdAt">=$1)::float8 AS ms,
           count(*) FILTER (WHERE status='pending' AND "expiresAt">$2)::int AS waiting,
           min("createdAt") FILTER (WHERE status='pending' AND "expiresAt">$2) AS oldest
           ${metrics.join('\n')}
-        FROM jdl.orders WHERE "createdAt">=$1 OR status='pending'`,
+        FROM jdl.orders WHERE ("createdAt">=$1 OR status='pending') ${area ? 'AND ' + area : ''}`,
         params,
       )
       return result.rows[0]
     },
-    // Claim at most five opt-ins once per booking. A retry cannot spend another subscription.
-    async claimAlerts(id, now) {
+    // Claim at most five opt-ins once per booking or assigned offer. A retry cannot spend another subscription.
+    async claimAlerts(id, now, assignment = undefined) {
       const result = await run(
         `WITH booking AS (
-        UPDATE jdl.orders SET "alertsChecked"=true WHERE _id=$1 AND status='pending' AND NOT "alertsChecked" AND "expiresAt">$2 RETURNING *
+        UPDATE jdl.orders SET "alertsChecked"=true WHERE _id=$1 AND status='pending' AND NOT "alertsChecked" AND "expiresAt">$2
+        AND ($4::text IS NULL OR ("assignedTo"=$4 AND "assignedUntil"=$5 AND "assignedUntil">$2))
+        RETURNING *
       ), candidates AS (
         SELECT p._id,d."boundOpenid" AS recipient
         FROM booking b JOIN jdl."driverPresence" p ON p."alertUntil">$2
         JOIN jdl.drivers d ON p._id=d._id CROSS JOIN jdl.settings s
-        WHERE s._id='default' AND p.online AND d.online AND d.status='active'
+        WHERE s._id='default' AND p.online AND d.online AND d.status='active' AND d."dispatchEnabled"
+        AND NOT d.paused AND p.status='active' AND p."activeOrderId" IS NULL AND ${validPapers('$3')}
+        AND (b."areaId" IS NULL OR d."areaId" IS NULL OR d."areaId"=b."areaId")
+        AND NOT EXISTS (SELECT 1 FROM jdl.declines x WHERE x."driverId"=d._id AND x."orderId"=b._id)
+        AND ((b."assignedTo"=d._id AND b."assignedUntil">$2) OR
+          ((b."assignedTo" IS NULL OR b."assignedUntil"<=$2) AND
+          coalesce((SELECT nullif(a.dispatch->>'mode','') FROM jdl.areas a WHERE a._id=b."areaId"),s.dispatch->>'mode','grab')<>'assign'))
         AND d."activeOrderId" IS NULL AND d."boundOpenid"<>b."passengerOpenid"
         AND p."lastSeenAt">=$2::bigint-60000
-        AND jdl.metres(p.location,b.pickup)<=least(s."radiusMeters",2500)
+        AND jdl.metres(p.location,b.pickup)<=least(s."radiusMeters",2500)+1e-7
         ORDER BY jdl.metres(p.location,b.pickup),p._id LIMIT 5 FOR UPDATE OF p SKIP LOCKED
       ) UPDATE jdl."driverPresence" p SET "alertUntil"=NULL FROM candidates c WHERE p._id=c._id RETURNING c.recipient`,
-        [id, now],
+        [id, now, chinaDay(now), assignment?.driverId ?? null, assignment?.assignedUntil ?? null],
       )
       return result.rows
     },
     // Drivers who could take an assigned call: on duty, free, fresh location, inside the radius,
     // not the passenger and not already tried. Ranked by the caller.
     // A driver holding a live offer on another call is busy until it is answered or lapses.
-    async candidates(point, radius, cutoff, exclude, uid, now = Date.now()) {
-      const args = [point.longitude, point.latitude, radius, cutoff, exclude, uid, now]
+    async candidates(point, radius, cutoff, exclude, uid, now = Date.now(), areaId = '', orderId = '') {
+      const args = [
+        point.longitude,
+        point.latitude,
+        radius,
+        cutoff,
+        exclude,
+        uid,
+        now,
+        orderId,
+        chinaDay(now),
+      ]
       const result = await run(
-        `SELECT d._id, d.score, d."areaId", coalesce(d."lastTripAt", d."onlineSince", 0) AS since,
+        `SELECT d._id, d.name,d.plate, d.score, d."areaId", coalesce(d."lastTripAt", d."onlineSince", 0) AS since,
           jdl.metres(p.location, point($1,$2)) AS meters
         FROM jdl."driverPresence" p JOIN jdl.drivers d ON d._id = p._id
         WHERE p.online AND d.online AND NOT d.paused AND d.status = 'active' AND d."dispatchEnabled"
           AND d."activeOrderId" IS NULL AND p."lastSeenAt" >= $4 AND d."boundOpenid" <> $6
-          AND NOT (d._id = ANY($5::text[]))
+          AND NOT (d._id = ANY($5::text[])) AND p.status='active' AND p."activeOrderId" IS NULL
+          AND ${validPapers('$9')}
+          AND NOT EXISTS (SELECT 1 FROM jdl.declines x WHERE x."orderId"=$8 AND x."driverId"=d._id)
+          ${areaFilter('d', areaId, args)}
           AND NOT EXISTS (SELECT 1 FROM jdl.orders o WHERE o.status = 'pending'
             AND o."assignedTo" = d._id AND o."assignedUntil" > $7)` +
           near('p.location', point, args) +
@@ -478,10 +630,18 @@ function repository(client, locked = false, postgis = false) {
     },
     // Offers exclude calls held by another driver and calls this driver declined. With
     // `assignedOnly` (assignment mode) a driver sees only the calls assigned to them.
-    async nearby(availability, point, radius, cutoff, uid, driverId = '', assignedOnly = false) {
+    async nearby(
+      availability,
+      point,
+      radius,
+      cutoff,
+      uid,
+      driverId = '',
+      assignedOnly = false,
+      areaId = '',
+      mode = 'grab',
+    ) {
       const key = availability ? 'location' : 'pickup'
-      const delta = ((radius / 6371000) * 180) / Math.PI
-      const lon = delta / Math.cos(((Math.abs(point.latitude) + delta) * Math.PI) / 180)
       const args = [point.longitude, point.latitude, radius, cutoff]
       const metres = 'jdl.metres(' + key + ',point($1,$2))'
       let sql = availability
@@ -490,19 +650,16 @@ function repository(client, locked = false, postgis = false) {
           "assignedTo","assignedUntil","areaId",${metres} AS meters FROM jdl.orders o WHERE status='pending' AND "expiresAt">$4
           AND "passengerOpenid"<>$5 AND ${assignedOnly ? '"assignedTo" = $6 AND "assignedUntil" > $4' : '("assignedTo" IS NULL OR "assignedTo" = $6 OR "assignedUntil" <= $4)'}
           AND NOT EXISTS (SELECT 1 FROM jdl.declines x WHERE x."orderId" = o._id AND x."driverId" = $6)`
-      if (!availability) args.push(uid, driverId)
-      if (postgis) {
-        // An extra two metres absorbs small differences between the two sphere radii.
-        // The exact inclusive distance predicate below still governs eligibility.
-        sql +=
-          ' AND public.ST_DWithin(jdl.search_point(' +
-          key +
-          '),jdl.search_point(point($1,$2)),$3::double precision + 2,false)'
-      } else if (lon > 0 && Math.abs(point.longitude) + lon < 180 && Math.abs(point.latitude) + delta < 90) {
-        const lo = '$' + args.push('(' + (point.longitude - lon) + ',' + (point.latitude - delta) + ')')
-        const hi = '$' + args.push('(' + (point.longitude + lon) + ',' + (point.latitude + delta) + ')')
-        sql += ' AND ' + key + ' <@ box(' + lo + '::point,' + hi + '::point)'
+      if (!availability) {
+        args.push(uid, driverId)
+        sql += areaFilter('o', areaId, args)
+        // Match rulesFor even for existing bookings in a now-disabled area.
+        // The separate direct lookup already requires a live assignment to this driver.
+        if (!assignedOnly)
+          sql += ` AND (("assignedTo"=$6 AND "assignedUntil">$4)
+          OR coalesce((SELECT nullif(a.dispatch->>'mode','') FROM jdl.areas a WHERE a._id=o."areaId"),$${args.push(mode)}::text) <> 'assign')`
       }
+      sql += near(key, point, args)
       sql += ' AND ' + metres + ' <= $3::double precision + 1e-7'
       if (!availability) sql += ' ORDER BY meters,"createdAt",_id LIMIT 50'
       return (await run(sql, args)).rows.map(decode)
@@ -585,4 +742,34 @@ function connect(
     },
   }
 }
-module.exports = { connect, command, repository }
+// Only expose the exact kind and file ID issued for this account. Submission locks
+// the reservations until the driver trigger has marked them in use.
+async function ownedUploads(repo, uid, photos, lock = false) {
+  const entries = Object.entries(photos || {}).filter(([, id]) => typeof id === 'string' && id)
+  if (!uid || !entries.length) return {}
+  const rows = []
+  if (lock) {
+    for (const [, id] of entries) rows.push(await repo.read('uploads', id))
+  } else
+    rows.push(
+      ...(await repo.find(
+        'uploads',
+        { owner: uid, _id: repo.command.in(entries.map(([, id]) => id)) },
+        { limit: entries.length },
+      )),
+    )
+  return Object.fromEntries(
+    entries.filter(([kind, id]) =>
+      rows.some(
+        (r) =>
+          r &&
+          r._id === id &&
+          r.owner === uid &&
+          !r.deleting &&
+          r.kind === kind &&
+          (r.cleanupAt == null || r.cleanupAt > Date.now()),
+      ),
+    ),
+  )
+}
+module.exports = { connect, command, repository, ownedUploads }

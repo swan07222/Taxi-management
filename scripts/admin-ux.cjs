@@ -9,6 +9,7 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'zh-CN' })
     page.setDefaultTimeout(4500)
+    let locationVersion = 0
     let hold
     const errors = [],
       calls = [],
@@ -58,6 +59,10 @@ async function main() {
       const input = req.postDataJSON()
       calls.push(input)
       const { action } = input
+      const first =
+        action === 'alerts' && input.before
+          ? Number(input.before.id.slice('urgent'.length)) + 1
+          : input.offset
       if (hold?.action === action) await hold.promise
       if (fail.has(action)) return route.fulfill({ status: 503, json: { message: '模拟加载失败' } })
       const role = builtin[input.username] || sections
@@ -71,10 +76,12 @@ async function main() {
                     ? []
                     : Array.from({ length: data.pendingCount.sos }, (_, i) => ({
                         _id: 'urgent' + i,
+                        createdAt: Date.now() - i,
                         kind: 'sos',
+                        locationVersion,
                         handled: false,
-                      })),
-                more: false,
+                      })).slice(first, first + 20),
+                more: data.pendingCount.sos > first + 20,
               }
             : action === 'orders'
               ? {
@@ -139,6 +146,14 @@ async function main() {
     await button('查看求助电话和定位（留痕）').click()
     await loc('dialog[open] a[href^="tel:"]').waitFor()
     assert.equal(last('sosContact').id, 'urgent0')
+    locationVersion = 2
+    data.sosContact.point = '42.90000,129.50000'
+    await advance(16000)
+    await page.getByText('已收到最新定位').waitFor()
+    assert.equal(await loc('dialog[open] a[href^="tel:"]').count(), 0)
+    await button('查看求助电话和定位（留痕）').click()
+    await page.getByText(/在腾讯地图查看 42.90000/).waitFor()
+    assert.equal(count('sosContact'), 2)
     await button('确认接手').click()
     await loc('dialog[open]').waitFor()
     assert.equal(last('handleAlert').stage, 'claimed')
@@ -154,6 +169,12 @@ async function main() {
     assert.equal(await loc('tbody .flag').count(), 2)
     assert.equal(last('alerts').filter.kind, 'sos')
     assert.equal(last('alerts').filter.handled, 'open')
+    data.pendingCount.sos = 21
+    await button('刷新').first().click()
+    await button('下一页').click()
+    await page.getByText(/第 2 页/).waitFor()
+    assert.equal(last('alerts').before.id, 'urgent19')
+    assert.equal(await loc('tbody .flag').count(), 1)
     data.pendingCount.unacknowledged = []
     data.pendingCount.sos = 0
     await go('dashboard')

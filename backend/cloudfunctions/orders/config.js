@@ -3,6 +3,7 @@
 const { defaultFareRule, fareRuleInput, extraReasons } = require('./fare')
 const { defaultDispatch, dispatchRulesInput, mergeRules, locate } = require('./areas')
 const { reasons } = require('./dispatch')
+const { maxDictionaryItems } = require('./contracts')
 const { declineReasons, complaintCategories, ratingTags } = require('./quality')
 
 function fareRule(settings, area) {
@@ -15,20 +16,36 @@ function dispatchRules(settings, area) {
 }
 async function areas(repo) {
   if (!repo.find) return []
-  return repo.find('areas', { enabled: true }, { limit: 200 })
+  return repo.find('areas', { enabled: true }, { sort: [['_id', 'asc']], limit: null })
 }
 // Where a point falls and which rules apply there.
 async function rulesAt(repo, settings, point) {
   const where = locate(point, await areas(repo))
-  return {
-    ...where,
-    fare: fareRule(settings, where.area),
-    dispatch: dispatchRules(settings, where.area),
-  }
+  return { ...where, ...areaRules(settings, where.area) }
+}
+function areaRules(settings, area) {
+  return { area, fare: fareRule(settings, area), dispatch: dispatchRules(settings, area) }
 }
 async function rulesFor(repo, settings, areaId) {
-  const area = areaId ? await repo.read('areas', areaId) : null
-  return { area, fare: fareRule(settings, area), dispatch: dispatchRules(settings, area) }
+  return areaRules(settings, areaId ? await repo.read('areas', areaId) : null)
+}
+// Existing calls keep their area's overrides even when it no longer accepts new bookings.
+async function offerRules(repo, settings, calls) {
+  const ids = [...new Set(calls.map((row) => row.areaId).filter(Boolean))]
+  const rules = new Map()
+  if (ids.length) {
+    const rows = await repo.find(
+      'areas',
+      { _id: repo.command.in(ids) },
+      {
+        fields: ['_id', 'dispatch', 'fare'],
+        limit: ids.length,
+      },
+    )
+    for (const area of rows) rules.set(area._id, areaRules(settings, area))
+  }
+  const fallback = areaRules(settings, null)
+  return (id) => rules.get(id) || fallback
 }
 const defaults = {
   cancelReasons: reasons,
@@ -44,7 +61,7 @@ async function options(repo) {
   const rows = await repo.find('dictionary', {}, { limit: 50 })
   for (const row of rows)
     if (Object.hasOwn(defaults, row._id) && Array.isArray(row.items) && row.items.length)
-      result[row._id] = row.items.filter((item) => typeof item === 'string').slice(0, 20)
+      result[row._id] = row.items.filter((item) => typeof item === 'string').slice(0, maxDictionaryItems)
   return result
 }
-module.exports = { dispatchRules, rulesAt, rulesFor, options, areas }
+module.exports = { dispatchRules, rulesAt, rulesFor, offerRules, options, areas }

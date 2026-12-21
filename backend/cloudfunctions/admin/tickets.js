@@ -1,5 +1,6 @@
 // @ts-check
 // Tickets (工单): complaints, appeals, disputes and fare objections, from creation to closing.
+const { pageOf } = require('./pagination')
 const { requireValue, value, mask } = require('./policy')
 const { redact, inScope, scoped, limited } = require('./operations')
 const { bumpDriver, bumpPassenger } = require('./counters')
@@ -7,15 +8,14 @@ const { bumpDriver, bumpPassenger } = require('./counters')
 const kinds = ['complaint', 'appeal', 'dispute', 'fare', 'feedback']
 const statuses = ['open', 'assigned', 'resolved', 'closed']
 const faults = ['driver', 'passenger', 'platform', 'none']
-const page = 20
 const step = (adminId, action, note = '') => ({ at: Date.now(), by: adminId, action, note })
 
 /**
- * @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input
+ * @param {any} db @param {{ filter?: Record<string, any>, offset?: number, before?: {id:string,createdAt:number} }} input
  * @param {{ scope: string[] } | null} [role]
  */
-async function tickets(db, { filter = {}, offset = 0 }, role = null) {
-  requireValue(filter && typeof filter === 'object' && Number.isSafeInteger(offset) && offset >= 0)
+async function tickets(db, { filter = {}, offset = 0, before }, role = null) {
+  requireValue(filter && typeof filter === 'object')
   /** @type {Record<string, any>} */
   const query = {}
   if (filter.status) {
@@ -28,13 +28,22 @@ async function tickets(db, { filter = {}, offset = 0 }, role = null) {
   }
   if (filter.driverId) query.driverId = value(filter.driverId, 100)
   if (filter.passengerId) query.passengerOpenid = value(filter.passengerId, 100)
-  const rows = await db.find('tickets', scoped(db, role, query), {
-    sort: [
-      ['createdAt', 'desc'],
-      ['_id', 'desc'],
-    ],
-    limit: page,
+  const { items: rows, more } = await pageOf(db, 'tickets', scoped(db, role, query), {
     offset,
+    before,
+    fields: [
+      '_id',
+      'createdAt',
+      'kind',
+      'fromRole',
+      'category',
+      'content',
+      'orderId',
+      'driverId',
+      'status',
+      'assignee',
+      'fault',
+    ],
   })
   return {
     items: rows.map((r) => ({
@@ -50,7 +59,7 @@ async function tickets(db, { filter = {}, offset = 0 }, role = null) {
       assignee: r.assignee || '',
       fault: r.fault || '',
     })),
-    more: rows.length === page,
+    more,
   }
 }
 

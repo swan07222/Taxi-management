@@ -84,6 +84,63 @@ async function restoreDrill(db, url, folder, total) {
         .rows[0].allowed,
       false,
     )
+    // Exercise the actual schema-only worker with deletion requests outside the archive.
+    const job = async (kind, file = null, expected = 'done') => {
+      const id = await restored.insert('maintenanceJobs', {
+        kind,
+        file,
+        createdAt: Date.now(),
+        status: 'requested',
+        adminId: 'staff-after-snapshot',
+      })
+      await assert.rejects(
+        restored.insert('maintenanceJobs', { kind, createdAt: Date.now(), status: 'requested' }),
+        { code: '23505' },
+      )
+      const worker = spawnSync(process.execPath, ['scripts/maintenance-worker.cjs', '--once'], {
+        env: { ...env, MAINTENANCE_DATABASE_URL: target.href, BACKUP_DIR: folder, PG_BIN: bin },
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: 90000,
+      })
+      assert.equal(worker.status, 0, worker.stderr)
+      const done = await restored.read('maintenanceJobs', id)
+      assert.equal(done.status, expected, worker.stderr)
+      if (expected === 'failed') assert.match(done.note, /Pending restorations/)
+      return done.file
+    }
+    await restored.recordDeletion('repeat-user', 100)
+    await restored.add('users', 'repeat-user', { createdAt: 200, status: 'active' })
+    await restored.add('users', 'restore-driver', { createdAt: 150, status: 'active', role: 'driver' })
+    await restored.add('drivers', 'restore-d', {
+      boundOpenid: 'restore-driver',
+      phone: '13911111111',
+      plate: 'RESTORE',
+      name: 'test',
+      vehicleModel: 'test',
+      status: 'active',
+      createdAt: 150,
+    })
+    await restored.update('users', 'restore-driver', { driverId: 'restore-d' })
+    await restored.add('users', 'restore-passenger', { createdAt: 150, status: 'active' })
+    await restored.add('orders', 'hold', {
+      status: 'accepted',
+      driverId: 'restore-d',
+      passengerOpenid: 'restore-passenger',
+      pickup: { latitude: 42, longitude: 129 },
+      pickupAddress: 'test',
+      acceptedAt: 200,
+      createdAt: 190,
+      expiresAt: 500,
+    })
+    await restored.update('users', 'restore-passenger', { activeOrderId: 'hold' })
+    await restored.update('drivers', 'restore-d', { activeOrderId: 'hold' })
+    const backup = await job('backup')
+    await restored.recordDeletion('repeat-user', 300)
+    await restored.recordDeletion('repeat-user', 110)
+    await job('restore', backup)
+    assert.equal(await restored.read('users', 'repeat-user'), null)
+    assert.equal((await restored.read('deletionLog', 'repeat-user')).requestedAt, 300)
     assert.equal(await restored.expireBatch(Date.now(), 1), 1)
     assert.equal(await restored.count('offers', {}), total - 1)
     await assertConsistent(restored)
@@ -92,6 +149,16 @@ async function restoreDrill(db, url, folder, total) {
       'UPDATE jdl.users SET "activeOrderId"=NULL WHERE _id=(SELECT _id FROM jdl.offers LIMIT 1)',
     )
     assert.equal((await restored.pool.query(diagnostic)).rows[0].missing_passenger, 1)
+    await restored.recordDeletion('restore-driver', 300)
+    await job('restore', backup, 'failed')
+    assert.equal((await restored.read('users', 'restore-driver')).status, 'erase_pending')
+    await assert.rejects(route(restored, 'restore-driver', { action: 'login' }), { code: 'UNAUTHENTICATED' })
+    await restored.update('orders', 'hold', { status: 'cancelled' })
+    await restored.update('users', 'restore-passenger', { activeOrderId: '' })
+    await restored.update('drivers', 'restore-d', { activeOrderId: '' })
+    await sweep(restored)
+    assert.equal(await restored.read('users', 'restore-driver'), null)
+    assert.equal((await restored.read('drivers', 'restore-d')).status, 'deleted')
     console.log(
       'PASS pg_dump restore, permissions, reservations, audit history and writes in isolated database',
     )
@@ -144,6 +211,269 @@ async function burst(db, staff, backup) {
   await assertConsistent(db)
   assert.equal((await staff.dailyCalls(Date.now() - 600000, Date.now())).waiting, 0)
 }
+// Roll back the entire high-density fixture before running the normal trip workflows.
+async function denseArea(db) {
+  const { repository } = require('../backend/cloudfunctions/orders/postgres.cjs')
+  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
+  const client = await db.pool.connect()
+  const repo = repository(client, false, !!ci)
+  const q = (sql, args) => client.query(sql, args)
+  const now = Date.parse('2026-02-01T12:00:00+08:00')
+  const point = { longitude: 100.5, latitude: 30 }
+  try {
+    await q('BEGIN')
+    await q(`INSERT INTO jdl.areas (_id,name,kind,polygon,dispatch,"createdAt")
+      VALUES ('B','B','city','[]','{"mode":"assign"}',1),('A','A','city','[]','{"mode":"grab"}',1)`)
+    await q(
+      `INSERT INTO jdl.users (_id,status,"createdAt") SELECT 'p'||i,'active',1 FROM generate_series(0,51) i`,
+    )
+    await q(`INSERT INTO jdl.drivers (_id,"boundOpenid",phone,name,plate,"vehicleModel",status,online,"createdAt","areaId")
+      SELECT 'd'||i,CASE WHEN i<=51 THEN 'p'||i END,'139'||lpad(i::text,8,'0'),'name','TEST'||i,'car','active',true,1,CASE WHEN i<=50 THEN 'B' ELSE 'A' END FROM generate_series(1,2051) i`)
+    await q(
+      `INSERT INTO jdl."driverPresence" (_id,status,online,plate,location,"lastSeenAt","locationUpdatedAt")
+      SELECT 'd'||i,'active',true,'TEST'||i,point(100.5+i*0.0001,30),$1,$1 FROM generate_series(1,2051) i`,
+      [now],
+    )
+    await q(
+      `INSERT INTO jdl.orders (_id,"passengerOpenid",status,pickup,"pickupAddress","createdAt","expiresAt","areaId")
+      SELECT 'o'||i,'p'||i,'pending',point(100.5+i*0.0001,30),'x',$1,$2,CASE WHEN i<=50 THEN 'B' ELSE 'A' END FROM generate_series(1,51) i`,
+      [now, now + 300000],
+    )
+    const candidates = async (area) =>
+      (await repo.candidates(point, 2500, now - 60000, [], 'p0', now, area)).map((r) => r._id)
+    const offers = async (area, mode) =>
+      (await repo.nearby(false, point, 2500, now, 'p0', 'd51', false, area, mode)).map((r) => r._id)
+    const results = {
+      assigned: await candidates('A'),
+      open: await offers('A', 'grab'),
+      mixed: await offers('', 'grab'),
+    }
+    assert.deepEqual(results, { assigned: ['d51'], open: ['o51'], mixed: ['o51'] })
+    assert.equal((await candidates('')).length, 50)
+    const scoped = await repo.find(
+      'driverPresence',
+      repo.command.and([
+        repo.scopedPresence(['A']),
+        { location: repo.command.within({ west: 100.70505, east: 100.70515, south: 29.99, north: 30.01 }) },
+      ]),
+    )
+    assert.deepEqual(
+      scoped.map((r) => r._id),
+      ['d2051'],
+    )
+    await q(`UPDATE jdl.drivers SET expiry='{"license":"2025-12-31"}' WHERE _id='d51'`)
+    assert.deepEqual(await candidates('A'), [])
+    await q(`UPDATE jdl.drivers SET expiry=NULL WHERE _id='d51'`)
+    await q(`UPDATE jdl."driverPresence" SET "alertUntil"=$1`, [now + 60000])
+    assert.deepEqual(await repo.claimAlerts('o2', now), [])
+    const offer = { driverId: 'd6', assignedUntil: now + 30000 }
+    await q(
+      `UPDATE jdl.orders SET "assignedTo"='d6',"assignedUntil"=$1,"alertsChecked"=false WHERE _id='o2'`,
+      [offer.assignedUntil],
+    )
+    assert.deepEqual(await repo.claimAlerts('o2', now, { ...offer, driverId: 'd5' }), [])
+    assert.deepEqual(await repo.claimAlerts('o2', now, { ...offer, assignedUntil: now + 1000 }), [])
+    assert.deepEqual(await repo.claimAlerts('o2', now, offer), [{ recipient: 'p6' }])
+    assert.deepEqual(await repo.claimAlerts('o2', now, offer), [])
+    await q(`UPDATE jdl.orders SET "assignedTo"=NULL,"assignedUntil"=NULL WHERE _id='o2'`)
+    await q(`UPDATE jdl.orders SET "assignedTo"='d3',"assignedUntil"=$1 WHERE _id='o3'`, [now + 60000])
+    assert.deepEqual(await repo.claimAlerts('o3', now), []) // self
+    await q(`UPDATE jdl.orders SET "assignedTo"='d3',"assignedUntil"=$1 WHERE _id='o4'`, [now + 60000])
+    assert.deepEqual(await repo.claimAlerts('o4', now), [{ recipient: 'p3' }])
+    assert.equal((await repo.read('driverPresence', 'd4')).alertUntil, now + 60000)
+    await q(`UPDATE jdl.orders SET "assignedTo"=NULL,"assignedUntil"=NULL WHERE _id IN ('o3','o4')`)
+    await q("UPDATE jdl.drivers SET online=false WHERE _id='d1'")
+    assert.deepEqual(await candidates('A'), ['d51'])
+    await q(`UPDATE jdl.areas SET enabled=false WHERE _id='A'`)
+    const { offerRules } = require('../backend/cloudfunctions/orders/config')
+    const rulesOf = await offerRules(repo, {}, [{ areaId: 'A' }, { areaId: 'B' }, { areaId: 'missing' }])
+    assert.equal(rulesOf('A').dispatch.mode, 'grab')
+    assert.equal(rulesOf('B').dispatch.mode, 'assign')
+    assert.equal(rulesOf('missing').dispatch.mode, 'grab')
+    assert.deepEqual(await offers('', 'assign'), ['o51'])
+    await q(`UPDATE jdl.areas SET dispatch='{"idle":1}' WHERE _id='B'`)
+    assert.equal((await offers('', 'grab')).length, 50)
+    assert.deepEqual(await offers('', 'assign'), ['o51'])
+    await q(`UPDATE jdl.orders SET "assignedTo"='d51',"assignedUntil"=$1 WHERE _id='o1'`, [now + 5000])
+    assert.deepEqual(await offers('', 'assign'), ['o1', 'o51'])
+    await q(`UPDATE jdl.orders SET "assignedUntil"=$1 WHERE _id='o1'`, [now])
+    assert.deepEqual(await offers('', 'assign'), ['o51'])
+    await q(`UPDATE jdl.orders SET "areaId"=NULL WHERE _id='o1'`)
+    assert.deepEqual(await offers('A', 'grab'), ['o1', 'o51'])
+    await q(
+      `INSERT INTO jdl.declines (_id,"orderId","driverId",reason,assigned,"createdAt") VALUES ('test','o1','d51','test',false,1)`,
+    )
+    assert.deepEqual(await offers('A', 'grab'), ['o51'])
+    assert.deepEqual(await repo.candidates(point, 2500, now - 60000, [], 'p0', now, 'A', 'o1'), [])
+    await q(`UPDATE jdl.orders SET "areaId"='B' WHERE _id='o1'`)
+    await q(`UPDATE jdl."driverPresence" SET online=false WHERE _id='d2051'`)
+    let count = 1
+    for (const target of [5000, 5001, 5101]) {
+      await q(
+        `INSERT INTO jdl.orders (_id,"passengerOpenid",status,pickup,"pickupAddress","createdAt","expiresAt","areaId","cancelledAt")
+        SELECT 'cancel'||i,'p0','cancelled',point(100.5,30),'x',$1,$2,'A',$1 FROM generate_series($3::int,$4::int) i`,
+        [now, now + 300000, count, target - 1],
+      )
+      count = target
+      if (target === 5001) await q(`UPDATE jdl."driverPresence" SET online=true WHERE _id='d2051'`)
+      const summary = await dashboard({ ...repo }, now, ['A'])
+      const expected = (
+        await q(
+          `SELECT count(*)::int AS calls,count(*) FILTER (WHERE status='cancelled')::int AS cancelled FROM jdl.orders WHERE "areaId"='A'`,
+        )
+      ).rows[0]
+      assert.equal(summary.calls, expected.calls)
+      assert.equal(summary.cancelled, expected.cancelled)
+      assert.equal(summary.cancellationRate, 100)
+      assert.equal(summary.online, target === 5000 ? 2000 : 2001)
+      assert.equal(summary.available, summary.online)
+    }
+    assert.equal((await dashboard(repo, now, ['A', 'B'])).calls, 5151)
+    assert.equal((await dashboard(repo, now)).calls, 5151)
+    assert.equal((await dashboard(repo, now, ['empty'])).calls, 0)
+    await q(
+      `INSERT INTO jdl.orders (_id,"driverId",status,pickup,"pickupAddress","createdAt","expiresAt","areaId","boardedAt","completedAt")
+       SELECT 'trip'||i,'d51','completed',point(100.5,30),'boarded',$1::bigint-100,$1,'A',$1,$1 FROM generate_series(1,5001)i`,
+      [now],
+    )
+    const hot = await repo.hotSpots(now - 1000, ['A'], 0.005)
+    assert.equal(hot.orders, 5001)
+    assert.equal(hot.items[0].address, 'boarded')
+    assert.equal((await repo.hotSpots(now - 1000, ['B'], 0.005)).orders, 0)
+    console.log('PASS dense cross-area assignment, offer visibility and uncapped regional metrics')
+  } finally {
+    await q('ROLLBACK')
+    client.release()
+  }
+}
+
+async function recordingPrivacy(db, orders, staff) {
+  const now = Date.now()
+  const day = 86400000
+  const media = 'https://example.test/audio'
+  const trip = {
+    passengerOpenid: 'call-passenger',
+    status: 'cancelled',
+    pickup: { longitude: 129, latitude: 42 },
+    pickupAddress: 'test',
+    createdAt: 1,
+    expiresAt: 2,
+  }
+  await db.add('users', trip.passengerOpenid, { status: 'active', createdAt: 1 })
+  await assert.rejects(orders.update('recordings', 'call:missing', { url: null }), { code: '42501' })
+  await db.add('orders', 'retire-me', {
+    ...trip,
+    privacyBinding: 'retired-provider',
+    privacyUntil: now + 3600000,
+  })
+  await staff.update('orders', 'retire-me', {
+    privacyBinding: null,
+    privacyUntil: null,
+    privacyNumber: null,
+  })
+  assert.equal((await orders.read('retiredBindings', 'retired-provider')).expiresAt, now + 3600000)
+  await orders.remove('retiredBindings', 'retired-provider')
+  const history = await orders.read('recordingBindings', 'retired-provider')
+  assert.equal(history.expiresAt, now + 3600000 + day)
+  await orders.update('orders', 'retire-me', { privacyBinding: 'claim:pending' })
+  await orders.clearRecordingBindings(now)
+  assert.equal((await orders.read('orders', 'retire-me')).privacyBinding, 'claim:pending')
+  await orders.update('orders', 'retire-me', { privacyBinding: 'replacement', privacyUntil: now + 7200000 })
+  assert.equal(await orders.read('recordingBindings', 'claim:pending'), null)
+  await staff.saveRecording('retired-provider', 'delayed', media, 2, now)
+  await staff.saveRecording('replacement', 'live', null, 3, now)
+  assert.equal((await staff.read('recordings', 'call:delayed')).orderId, 'retire-me')
+  assert.equal((await staff.read('recordings', 'call:live')).orderId, 'retire-me')
+
+  // Without a renewal the final binding still expires, even if the timer is late.
+  const expired = now - 60000
+  const cutoff = expired + day
+  await db.add('orders', 'different-trip', {
+    ...trip,
+    privacyBinding: 'different-provider',
+    privacyNumber: '17000000000',
+    privacyUntil: expired,
+  })
+  const original = await staff.read('recordings', 'call:delayed')
+  assert.equal(
+    await staff.saveRecording('different-provider', 'delayed', 'https://example.test/other', 99, now + 1),
+    false,
+  )
+  assert.deepEqual(await staff.read('recordings', 'call:delayed'), original)
+  async function detached(id) {
+    const row = await staff.read('recordings', 'call:' + id)
+    assert.equal(row.orderId, '')
+    assert.equal(row.url, undefined)
+  }
+  await staff.saveRecording('different-provider', 'boundary', media, 1, cutoff - 1)
+  assert.equal((await staff.read('recordings', 'call:boundary')).url, media)
+  await staff.saveRecording('different-provider', 'outside', media, 1, cutoff)
+  await detached('outside')
+  await orders.clearRecordingBindings(now)
+  const cleared = await orders.read('orders', 'different-trip')
+  for (const field of ['privacyBinding', 'privacyNumber', 'privacyUntil'])
+    assert.equal(cleared[field], undefined)
+  assert.equal(await orders.read('retiredBindings', 'different-provider'), null)
+  assert.equal((await orders.read('recordingBindings', 'different-provider')).expiresAt, cutoff)
+  await staff.saveRecording('different-provider', 'pending', null, 4, cutoff - 1)
+  await staff.saveRecording('different-provider', 'pending', media, 5, cutoff)
+  const pending = await staff.read('recordings', 'call:pending')
+  assert.equal(pending.orderId, 'different-trip')
+  assert.equal(pending.url, undefined)
+  await orders.clearRecordingBindings(cutoff)
+  assert.equal(await orders.read('recordingBindings', 'different-provider'), null)
+  await orders.update('orders', 'different-trip', { privacyBinding: 'stale', privacyUntil: now - day - 1 })
+  await orders.clearRecordingBindings(now)
+  assert.equal(await orders.read('recordingBindings', 'stale'), null)
+  assert.equal((await orders.read('orders', 'different-trip')).privacyBinding, undefined)
+  await db.remove('orders', 'different-trip')
+
+  await staff.saveRecording('retired-provider', 'too-late', media, 4, history.expiresAt)
+  await detached('too-late')
+  await orders.clearRecordingBindings(history.expiresAt)
+  assert.equal(await orders.read('recordingBindings', 'retired-provider'), null)
+  await staff.saveRecording('retired-provider', 'delayed', null, 5, history.expiresAt)
+  const retried = await staff.read('recordings', 'call:delayed')
+  assert.equal(retried.orderId, 'retire-me')
+  assert.equal(retried.seconds, 5)
+  assert.equal(retried.url, media)
+
+  await orders.update('orders', 'retire-me', {
+    privacyBinding: 'final',
+    privacyUntil: history.expiresAt + day,
+  })
+  await staff.saveRecording('final', 'last', media, 3, history.expiresAt)
+  assert.equal((await staff.read('recordings', 'call:last')).url, media)
+  // Hold erasure open while a provider callback resolves the old historical mapping.
+  let racing
+  await orders.runTransaction(async (tx) => {
+    await tx.anonymize('orders', ['retire-me'], trip.passengerOpenid)
+    racing = staff.saveRecording('replacement', 'racing', media, 3, history.expiresAt)
+    for (let i = 0; i < 100; i++) {
+      const { rowCount } = await db.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE usename='jdl_admin' AND wait_event_type='Lock'",
+      )
+      if (rowCount) return
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.fail('callback did not wait for passenger erasure')
+  })
+  await racing
+  assert.equal(await orders.read('recordingBindings', 'final'), null)
+  assert.equal(await orders.read('recordingBindings', 'replacement'), null)
+  await detached('delayed')
+  await detached('live')
+  await staff.saveRecording('replacement', 'live', media, 5, history.expiresAt + 1)
+  for (const id of ['outside', 'too-late', 'delayed', 'live', 'racing', 'last']) {
+    await detached(id)
+    await db.remove('recordings', 'call:' + id)
+  }
+  await db.remove('orders', 'retire-me')
+  await orders.remove('retiredBindings', 'final')
+  await db.remove('users', trip.passengerOpenid)
+  console.log('PASS recording expiry, revocation, conflict, retries and concurrent passenger erasure')
+}
+
 async function inspect(db, url, folder) {
   if (ci) assert.equal(new URL(ci).pathname, '/jdl_ci')
   await db.pool.query(fs.readFileSync('backend/database/001_postgresql.sql', 'utf8'))
@@ -189,8 +519,31 @@ async function inspect(db, url, folder) {
     await assert.rejects(staff.set('users', 'x', { status: 'active', createdAt: 1 }), { code: '42501' })
     // 006 and every later migration, in order.
     for (const file of fs.readdirSync('backend/database').sort())
-      if (/^\d{3}_/.test(file) && file >= '006')
+      if (/^\d{3}_/.test(file) && file >= '006') {
+        if (file.startsWith('015_')) {
+          await db.set('alerts', 'legacy', {
+            kind: 'sos',
+            detail: '乘客发起紧急求助，位置 旧地址（129.12345,42.12345）',
+            createdAt: 1,
+            reporter: 'passenger',
+          })
+        }
+        if (file.startsWith('019_')) {
+          await db.pool
+            .query(`INSERT INTO jdl.orders (_id,status,pickup,"pickupAddress","createdAt","expiresAt")
+            VALUES ('erased','cancelled',point(129,42),'已注销',1,2);
+            INSERT INTO jdl.recordings (_id,"orderId","callId",url,"createdAt")
+            VALUES ('call:legacy','erased','legacy','https://example.test/legacy',1)`)
+        }
         await db.pool.query(fs.readFileSync('backend/database/' + file, 'utf8'))
+        if (file.startsWith('019_')) {
+          const scrubbed = await staff.read('recordings', 'call:legacy')
+          assert.equal(scrubbed.orderId, '')
+          assert.equal(scrubbed.url, undefined)
+          await db.remove('recordings', 'call:legacy')
+          await db.remove('orders', 'erased')
+        }
+      }
     await db.update('admins', 'staff', { staffRole: 'owner' })
     const viewer = { username: 'readonly', passwordHash: await bcrypt.hash('readonly-test', 4) }
     await db.set('admins', 'viewer', viewer)
@@ -215,6 +568,10 @@ async function inspect(db, url, folder) {
     const owner =
       'Bearer ' +
       (await handleAdmin(staff, '', { action: 'login', username: 'ops', password: 'local' })).token
+    const legacy = await handleAdmin(staff, owner, { action: 'sosContact', id: 'legacy' })
+    assert.equal(legacy.point, '42.12345,129.12345')
+    await db.remove('alerts', 'legacy')
+    console.log('PASS existing 014 SOS stays readable after upgrade')
     await orders.runTransaction((tx) => tx.read('areas', 'missing'))
     await staff.runTransaction((tx) => tx.read('blacklist', 'missing'))
     await handleAdmin(staff, owner, {
@@ -231,6 +588,36 @@ async function inspect(db, url, folder) {
     })
     assert.equal((await db.find('blacklist', {})).length, 1)
     await handleAdmin(staff, owner, { action: 'removeBlacklist', id: 'plate:吉H12345', confirmed: true })
+    await handleAdmin(staff, owner, {
+      action: 'saveBlacklist',
+      kind: 'phone',
+      value: '13812345678',
+      reason: 'test',
+    })
+    await handleAdmin(staff, owner, { action: 'removeBlacklist', id: 'phone:13812345678', confirmed: true })
+    assert.ok(
+      !JSON.stringify(await db.find('adminLogs', { action: 'removeBlacklist' })).includes('13812345678'),
+    )
+    await recordingPrivacy(db, orders, staff)
+    await db.add('areas', 'notice-zone', { name: 'area', kind: 'city', polygon: [], createdAt: 1 })
+    await handleAdmin(staff, owner, {
+      action: 'saveAnnouncement',
+      title: 'area',
+      content: 'local',
+      audience: 'passenger',
+      areaId: 'notice-zone',
+    })
+    const [notice] = await db.find('announcements', { areaId: 'notice-zone' })
+    const removeZone = () =>
+      handleAdmin(staff, owner, { action: 'removeArea', id: 'notice-zone', confirmed: true })
+    await assert.rejects(removeZone(), /公告/)
+    await handleAdmin(staff, owner, { action: 'saveAnnouncement', id: notice._id, active: false })
+    await removeZone()
+    assert.equal((await db.read('announcements', notice._id)).retired, true)
+    await assert.rejects(
+      handleAdmin(staff, owner, { action: 'saveAnnouncement', id: notice._id, active: true }),
+      /已归档/,
+    )
     assert.equal((await db.find('blacklist', {})).length, 0)
     console.log('PASS read-only reference tables and blacklist writes under service roles')
     const held = await Promise.all(Array.from({ length: 4 }, () => orders.pool.connect()))
@@ -247,6 +634,7 @@ async function inspect(db, url, folder) {
     }
     assert.equal(orders.pool.waitingCount, 0)
     console.log('PASS bounded pool rejects excess work and drains queued reads')
+    await denseArea(db)
     await workflows(orders, staff, relay)
     await reviewFixes(orders, db)
     await burst(orders, staff, folder ? (total) => restoreDrill(db, url, folder, total) : null)
@@ -259,8 +647,20 @@ async function workflows(db, staff, relay) {
     'Bearer ' + (await handleAdmin(staff, '', { action: 'login', username: 'ops', password: 'local' })).token
   const admin = (action, fields = {}) => handleAdmin(staff, auth, { action, ...fields })
   const sms = {}
+  const uploaded = new Set()
+  const storage = {
+    async getTempFileURL({ fileList }) {
+      return {
+        fileList: fileList.map(({ fileID }) => ({
+          fileID,
+          status: 0,
+          tempFileURL: 'https://storage.test/' + fileID,
+        })),
+      }
+    },
+  }
   const call = (user, action, fields = {}) =>
-    route(db, user, { action, agreed: true, termsVersion: 't1', ...fields }, {}, async (p, c) => {
+    route(db, user, { action, agreed: true, termsVersion: 't1', ...fields }, storage, async (p, c) => {
       sms[p] = c
     })
   const cache = ci
@@ -269,6 +669,7 @@ async function workflows(db, staff, relay) {
   if (ci) await cache.connect()
   const secret = randomBytes(32).toString('hex')
   const live = await start(relay, cache, secret)
+  let storageFetch
   try {
     live.server.listen(0, '127.0.0.1')
     await once(live.server, 'listening')
@@ -294,6 +695,11 @@ async function workflows(db, staff, relay) {
       data: { serviceCity: '测试', announcement: '', radiusMeters: 2500, orderTimeoutSeconds: 300 },
     })
     const pickup = { latitude: 42.9, longitude: 129.5, name: '广场' }
+    storageFetch = require('node:test').mock.method(global, 'fetch', async (url) =>
+      uploaded.has(url.slice('https://storage.test/'.length))
+        ? new Response('x', { status: 206 })
+        : new Response(null, { status: 404 }),
+    )
     for (let i = 0; i < 4; i++) {
       const user = 'u' + i,
         phone = '1390000000' + i
@@ -301,22 +707,57 @@ async function workflows(db, staff, relay) {
       await call(user, 'bindPhone', { phone, code: sms[phone] })
       assert.equal((await call(user, 'login')).verified, true)
       if (i < 2) continue
-      await call(user, 'apply', { name: '测试司机', plate: '吉H1234' + i, model: '捷达', ...papers })
+      process.env.PAPER_STORAGE_ROOT = 'cloud://test.bucket'
+      const photos = {}
+      for (const kind of Object.keys(papers.photos))
+        photos[kind] = (await call(user, 'reserveUpload', { kind })).fileID
+      const apply = () =>
+        call(user, 'apply', { name: '测试司机', plate: '吉H1234' + i, model: '捷达', ...papers, photos })
+      for (const file of Object.values(photos)) if (file !== photos.face) uploaded.add(file)
+      await assert.rejects(apply(), { code: 'INVALID' })
+      assert.ok((await db.read('uploads', photos.face)).cleanupAt)
+      assert.equal(await db.read('confirmedUploads', photos.idCard), null)
+      uploaded.add(photos.face)
+      await apply()
+      assert.ok((await staff.read('confirmedUploads', photos.face)).confirmedAt)
+      assert.equal((await db.read('uploads', photos.face)).cleanupAt, undefined)
       const id = (await db.read('users', user)).applicationId
-      await admin('reviewDriver', { id, approve: true })
+      await admin('reviewDriver', {
+        id,
+        revision: (await db.read('drivers', id)).reviewRevision,
+        approve: true,
+      })
+      if (i === 2) {
+        const face = (await call(user, 'reserveUpload', { kind: 'face' })).fileID
+        uploaded.add(face)
+        await call(user, 'requestChange', { photos: { face } })
+        assert.equal((await db.read('uploads', face)).cleanupAt, undefined)
+        await admin('reviewChange', {
+          id,
+          revision: (await db.read('drivers', id)).reviewRevision,
+          approve: false,
+          reason: '模糊',
+        })
+        assert.deepEqual(await db.claimUploads(Date.now() + 1000), [face])
+        await db.remove('uploads', face)
+        assert.equal(await db.read('confirmedUploads', face), null)
+        assert.equal((await db.read('uploads', photos.face)).cleanupAt, undefined)
+        await assert.rejects(call(user, 'requestChange', { photos: { face } }), { code: 'INVALID' })
+      }
       await call(user, 'duty', { online: true, location: pickup })
       await call(user, 'report', { location: pickup })
     }
     process.env.REALTIME_SECRET = secret
+    storageFetch.mock.restore()
     const sosFeed = new WebSocket('ws://127.0.0.1:' + live.server.address().port + '/live', [
       'jdl-admin',
       (await admin('sosTicket')).ticket,
     ])
     await once(sosFeed, 'open')
     const signal = once(sosFeed, 'message', { signal: AbortSignal.timeout(5000) })
-    await call('u0', 'sos', { location: pickup })
+    const confirmation = { incidentId: 'same-incident', location: pickup }
+    await Promise.all(Array.from({ length: 8 }, () => call('u0', 'sos', confirmation)))
     assert.equal(String((await signal)[0]), 'change')
-    sosFeed.close()
     const queue = await admin('pendingCount', { includeIds: true })
     assert.equal(queue.unacknowledged.length, 1)
     const [incident] = (await admin('alerts', { filter: { kind: 'sos' } })).items
@@ -327,11 +768,47 @@ async function workflows(db, staff, relay) {
       phone: '13900000000',
       point: '42.90000,129.50000',
     })
+    const claimed = once(sosFeed, 'message', { signal: AbortSignal.timeout(5000) })
     await admin('handleAlert', { id: incident._id, stage: 'claimed' })
+    await claimed
+    const beforeFix = await db.read('alerts', incident._id)
+    const gpsUpdate = once(sosFeed, 'message', { signal: AbortSignal.timeout(5000) })
+    const fresh = { ...confirmation, freshFix: true, location: { ...pickup, latitude: 42.91 } }
+    await Promise.all([call('u0', 'sos', fresh), call('u0', 'sos', confirmation)])
+    assert.equal(String((await gpsUpdate)[0]), 'change')
+    sosFeed.close()
+    const afterFix = await db.read('alerts', incident._id)
+    assert.equal(afterFix.locationVersion, 2)
+    assert.equal(afterFix.responseState, 'claimed')
+    assert.equal(afterFix.handledBy, beforeFix.handledBy)
+    assert.equal(afterFix.respondedAt, beforeFix.respondedAt)
+    assert.equal((await admin('sosContact', { id: incident._id })).point, '42.91000,129.50000')
     assert.deepEqual((await admin('pendingCount', { includeIds: true })).unacknowledged, [])
     await admin('handleAlert', { id: incident._id, stage: 'resolved', note: '测试已核实' })
+    await call('u0', 'sos', confirmation)
     assert.equal((await admin('pendingCount')).sos, 0)
-    console.log('PASS pre-booking SOS push, callback, claim and resolution')
+    await assert.rejects(admin('sosContact', { id: incident._id }), { safe: true })
+    for (const stage of ['claimed', 'resolved']) {
+      const incidentId = 'race-' + stage
+      await call('u0', 'sos', { incidentId })
+      const [openAlert] = await db.find('alerts', { kind: 'sos', handled: false })
+      const act = (stage) => admin('handleAlert', { id: openAlert._id, stage, note: '测试已核实' })
+      if (stage === 'resolved') await act('claimed')
+      await Promise.all([act(stage), call('u0', 'sos', { incidentId, freshFix: true, location: pickup })])
+      const result = await db.read('alerts', openAlert._id)
+      assert.equal(result.responseState, stage)
+      assert.ok(result.handledBy)
+      if (stage === 'claimed') {
+        assert.equal(result.locationVersion, 2)
+        await act('resolved')
+      }
+      await call('u0', 'sos', { incidentId, freshFix: true, location: { ...pickup, latitude: 40 } })
+      const closed = await db.read('alerts', openAlert._id)
+      assert.equal(closed.handled, true)
+      assert.deepEqual(closed.location, result.location)
+    }
+    assert.equal((await admin('pendingCount')).sos, 0)
+    console.log('PASS concurrent SOS, late GPS wakeup, callback, claim and resolution')
     const roster = (await admin('drivers')).items
     assert.equal(roster.length, 2)
     assert.ok(roster.every((row) => Number.isSafeInteger(row.createdAt) && !('boundOpenid' in row)))
@@ -461,7 +938,12 @@ async function workflows(db, staff, relay) {
     const next = await call('u0', 'create', { ...book, requestId: 'booking-002' })
     await call(winner, 'accept', { id: next.id, location: pickup })
     // Staff 改派 and 延长等待 run under the jdl_admin column grants.
-    await admin('requeueOrder', { id: next.id, reason: '司机联系不上', confirmed: true })
+    await admin('requeueOrder', {
+      id: next.id,
+      assignment: (await admin('orderDetail', { id: next.id })).assignment,
+      reason: '司机联系不上',
+      confirmed: true,
+    })
     assert.equal((await db.read('orders', next.id)).status, 'pending')
     await admin('extendOrder', { id: next.id, minutes: 2 })
     await assert.rejects(call(winner, 'accept', { id: next.id, location: pickup }))
@@ -501,7 +983,19 @@ async function workflows(db, staff, relay) {
     await db.anonymize('feedback', ['other'], 'u1')
     assert.equal((await db.read('feedback', 'other')).openid, 'u0')
     await db.update('orders', last.id, { note: '南门等', shareToken: 'share-secret' })
-    await call('u1', 'deleteAccount')
+    const toErase = { incidentId: 'erase-passenger', location: pickup }
+    await call('u1', 'sos', toErase)
+    const [passengerAlert] = await db.find('alerts', { passengerOpenid: 'u1', kind: 'sos' })
+    await Promise.all([
+      call('u1', 'sos', { ...toErase, freshFix: true }).catch((error) =>
+        assert.equal(error.code, 'UNAUTHENTICATED'),
+      ),
+      call('u1', 'deleteAccount'),
+    ])
+    const erased = await db.read('alerts', passengerAlert._id)
+    assert.equal(erased.locationErased, true)
+    assert.equal(erased.location, undefined)
+    assert.doesNotMatch(erased.detail, /广场|129\.5/)
     // What the person wrote is erased with the account; the rows stay for staff history.
     assert.equal(await db.count('feedback', { openid: '', content: '已注销' }), 42)
     const scrubbed = await db.read('orders', last.id)
@@ -526,12 +1020,41 @@ async function workflows(db, staff, relay) {
     assert.equal(grabs.filter((x) => x.status === 'fulfilled').length, 1)
     assert.equal(await db.count('orders', { status: 'accepted' }), 1)
     assert.equal(await db.count('offers', {}), users.length - 1)
+    const heldIndex = grabs.findIndex((result) => result.status === 'fulfilled')
+    const linked = { incidentId: 'driver-on-trip', id: calls[heldIndex].id, location: pickup }
+    await call(winner, 'sos', linked)
+    const [linkedAlert] = await db.find('alerts', { orderId: linked.id, kind: 'sos' })
+    assert.equal(linkedAlert.passengerOpenid, users[heldIndex])
     await Promise.all(calls.map(({ id }, i) => call(users[i], 'cancel', { id })))
+    await call(users[heldIndex], 'deleteAccount')
+    const unlinked = await db.read('alerts', linkedAlert._id)
+    assert.equal(unlinked.passengerOpenid, '')
+    assert.equal(unlinked.locationErased, false)
+    assert.equal(unlinked.locationVersion, 1)
+    assert.deepEqual(unlinked.location, linkedAlert.location)
+    await call(winner, 'sos', { ...linked, freshFix: true, location: { ...pickup, latitude: 42.92 } })
+    assert.equal((await db.read('alerts', linkedAlert._id)).location.latitude, 42.92)
     assert.equal(await db.count('offers', {}), 0)
     assert.equal((await db.read('drivers', (await db.read('users', winner)).driverId)).activeOrderId, '')
     console.log('PASS 32 concurrent bookings, one driver, no stranded reservations after cancellations')
     await call(winner, 'duty', { online: false })
+    const report = { incidentId: 'erase-driver', location: pickup }
+    await call(winner, 'sos', report)
+    const [driverAlert] = await db.find('alerts', {
+      driverId: (await db.read('users', winner)).driverId,
+      orderId: '',
+      kind: 'sos',
+      reporter: 'driver',
+    })
+    assert.ok(driverAlert.location)
     await call(winner, 'deleteAccount')
+    const erasedDriver = await db.read('alerts', driverAlert._id)
+    assert.equal((await db.read('alerts', linkedAlert._id)).locationErased, true)
+    assert.equal(erasedDriver.locationErased, true)
+    assert.equal(erasedDriver.location, undefined)
+    assert.equal((await admin('sosContact', { id: driverAlert._id })).point, '')
+    await assert.rejects(call(winner, 'sos', { ...report, freshFix: true }), { code: 'UNAUTHENTICATED' })
+    console.log('PASS passenger and driver SOS location erasure')
     assert.equal(await db.read('users', winner), null)
     for (const uid of ['u0', winner === 'u2' ? 'u3' : 'u2']) {
       const user = await db.read('users', uid)
@@ -559,6 +1082,7 @@ async function workflows(db, staff, relay) {
       'PASS SMS, approval, geospatial lookup, simultaneous bookings, competing drivers, pickup, export, recovery, expiry, deletion',
     )
   } finally {
+    storageFetch?.mock.restore()
     live.close()
     if (ci) cache.destroy()
   }
@@ -655,6 +1179,12 @@ async function reviewFixes(db, owner) {
       return { fileList: fileList.map((fileID) => ({ fileID, status: 0 })) }
     },
   }
+  for (const [kind, id] of Object.entries({
+    avatar: 'cloud://env/a.jpg',
+    face: 'cloud://env/p/face.jpg',
+    idCard: 'cloud://env/p/id.jpg',
+  }))
+    await db.add('uploads', id, { kind, owner: 'rf_d2', createdAt: Date.now() })
   await route(db, 'rf_d2', { action: 'deleteAccount' }, storage)
   const gone = await db.read('drivers', 'rf2')
   for (const key of ['photos', 'changes', 'faceCheck', 'expiry', 'seats', 'avatar', 'tags', 'stats'])

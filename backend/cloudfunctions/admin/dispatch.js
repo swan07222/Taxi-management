@@ -14,8 +14,9 @@ function position(point) {
   return { latitude, longitude }
 }
 function snapshot(drivers, orders, now) {
-  const points = [],
-    disconnected = []
+  /** @type {Array<{kind:import('../../../shared/domain/dispatch').DispatchPointKind,label:string,time:number,paused?:boolean,longitude:number,latitude:number}>} */
+  const points = []
+  const disconnected = []
   let missing = 0
   for (const d of drivers.slice(0, limit)) {
     // Presence rows exist only while on duty; online is false during a break (暂停接单).
@@ -71,32 +72,17 @@ async function dispatch(db, now, bounds, scope = []) {
     { status: 'riding' },
   ])
   const active = scope.length ? c.and([calls, { areaId: c.in(scope) }]) : calls
-  // Presence rows carry no area. For a limited role, pick its on-duty drivers first so drivers
-  // of other areas cannot fill the page and hide them. Off-duty, disabled and deleted drivers
-  // have no presence, so they are left out of the lookup.
-  const mine = scope.length
-    ? await db.find(
-        'drivers',
-        { areaId: c.in(scope), status: 'active', online: true },
-        { fields: ['_id'], sort: [['_id', 'asc']], limit: 2000 },
-      )
-    : null
-  if (mine && !mine.length) return snapshot([], await activeOrders(), now)
+  const presence = {
+    status: 'active',
+    lastSeenAt: c.gte(now - 600000),
+    ...(area ? { location: area } : {}),
+  }
   const [drivers, orders] = await Promise.all([
-    db.find(
-      'driverPresence',
-      {
-        status: 'active',
-        lastSeenAt: c.gte(now - 600000),
-        ...(mine ? { _id: c.in(mine.map((d) => d._id)) } : {}),
-        ...(area ? { location: area } : {}),
-      },
-      {
-        fields: ['_id', 'online', 'status', 'lastSeenAt', 'plate', 'location', 'activeOrderId'],
-        sort: [['lastSeenAt', 'desc']],
-        limit: limit + 1,
-      },
-    ),
+    db.find('driverPresence', scope.length ? c.and([presence, db.scopedPresence(scope)]) : presence, {
+      fields: ['_id', 'online', 'status', 'lastSeenAt', 'plate', 'location', 'activeOrderId'],
+      sort: [['lastSeenAt', 'desc']],
+      limit: limit + 1,
+    }),
     activeOrders(),
   ])
   return snapshot(drivers, orders, now)

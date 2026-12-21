@@ -2,30 +2,17 @@
 // The metered part of a booking: boarding to drop-off. The driver's location reports build the
 // route; the fare comes from the distance driven, the time and the waiting time at the pickup.
 const { computeFare, fareRuleInput, roadFactor } = require('./fare')
-const { extend, trackMeters, legMeters, risk, stoppedSince, maxSpeed } = require('./areas')
+const { appendLeg, trackMeters, driven, tripMeasure, risk, stoppedSince } = require('./areas')
 const { raise } = require('./scores')
 
 const routeOf = (order) => (Array.isArray(order.route) ? order.route : [])
-// The running distance kept on the order. Orders metered before it existed use the route.
-function driven(order) {
-  return Number.isFinite(order.tripMeters) ? order.tripMeters : trackMeters(routeOf(order))
-}
 // The fare rule the booking was made under; orders from before the snapshot use today's rule.
 function ruleOf(order, current) {
   return fareRuleInput(order.fareRule) || current
 }
 function measure(order, now) {
   const end = order.completedAt || now
-  const startedAt = order.boardedAt || end
-  const seconds = Math.max(0, (end - startedAt) / 1000)
-  return {
-    // No car covers more than the riding time at the top plausible speed.
-    meters: Math.round(Math.min(driven(order), seconds * maxSpeed)),
-    seconds,
-    waitSeconds:
-      order.arrivedAt && order.boardedAt ? Math.max(0, (order.boardedAt - order.arrivedAt) / 1000) : 0,
-    startedAt,
-  }
+  return tripMeasure(driven(order), order.boardedAt || end, end, order.boardedAt && order.arrivedAt)
 }
 function liveFare(order, rule, now) {
   if (order.fare && order.status === 'completed') return order.fare
@@ -39,14 +26,11 @@ function liveFare(order, rule, now) {
 async function record(repo, order, location, now) {
   if (order.status !== 'riding') return
   const route = routeOf(order)
-  const next = extend(route, location, now)
+  const leg = appendLeg(route, location, now)
   const patch = {}
-  if (next !== route) {
-    patch.route = next
-    // Count the new leg before any thinning can shorten the stored route. A gap while the app was
-    // hidden counts as the straight line between the two reports.
-    const last = route[route.length - 1]
-    patch.tripMeters = driven(order) + (last ? legMeters(last, next[next.length - 1]) : 0)
+  if (leg) {
+    patch.route = leg.route
+    patch.tripMeters = driven(order) + leg.meters
   } else if (
     stoppedSince(route, now) >= risk.longStopMinutes * 60000 &&
     (!order.stopAlertAt || order.stopAlertAt < route[route.length - 1][2])
@@ -124,10 +108,14 @@ async function fatigue(repo, driver, now) {
 async function watchTrips(db, transact) {
   if (!db.silentTrips) return { silentTrips: 0 }
   const ids = await db.silentTrips(Date.now() - risk.silentMinutes * 60000, 50)
-  for (const id of ids)
-    await transact(db, async (repo, now) => {
+  let raised = 0
+  for (const id of ids) {
+    const inserted = await transact(db, async (repo, now) => {
       const order = await repo.read('orders', id)
-      if (order?.status !== 'riding') return
+      if (order?.status !== 'riding') return false
+      const presence = await repo.read('driverPresence', order.driverId)
+      const last = Math.max(order.boardedAt || 0, presence?.lastSeenAt || 0)
+      if (last >= now - risk.silentMinutes * 60000 || (order.silentAlertAt || 0) >= last) return false
       await repo.update('orders', id, { silentAlertAt: now })
       await raise(repo, {
         kind: 'silent',
@@ -138,7 +126,10 @@ async function watchTrips(db, transact) {
         detail: '行程中超过 ' + risk.silentMinutes + ' 分钟未收到司机定位，请联系司机和乘客',
         createdAt: now,
       })
+      return true
     })
-  return { silentTrips: ids.length }
+    if (inserted) raised++
+  }
+  return { silentTrips: raised }
 }
 module.exports = { measure, liveFare, record, settle, fatigue, ruleOf, watchTrips }

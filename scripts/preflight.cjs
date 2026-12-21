@@ -6,7 +6,7 @@ function preflight(client, env) {
   if (!client || typeof client !== 'object') client = {}
   const issues = []
   try {
-    publicConfig(client)
+    client = publicConfig(client)
   } catch {
     issues.push('Invalid or incomplete public Mini Program configuration')
   }
@@ -62,7 +62,23 @@ function preflight(client, env) {
       env.TERMS_VERSION.trim() === client.termsVersion.trim(),
     'TERMS_VERSION',
   )
-  check(env.ACCEPT_TEMPLATE_ID && env.ACCEPT_TEMPLATE_ID === client.templateId, 'ACCEPT_TEMPLATE_ID')
+  if (env.PRIVACY_NUMBER_URL || env.PRIVACY_NUMBER_TOKEN || env.PRIVACY_REVOKE_URL) {
+    for (const key of ['PRIVACY_NUMBER_URL', 'PRIVACY_REVOKE_URL'])
+      check(/^https:\/\/[^/\s]+/.test(env[key] || ''), key)
+    check(!!env.PRIVACY_NUMBER_TOKEN, 'PRIVACY_NUMBER_TOKEN')
+  }
+  const accepted =
+    client.templates?.accepted || (typeof client.templateId === 'string' ? client.templateId.trim() : '')
+  const ids = [accepted, client.templates?.arrived, client.templates?.closed, client.driverTemplateId].filter(
+    Boolean,
+  )
+  check(new Set(ids).size === ids.length, 'Duplicate template IDs')
+  check(
+    /^cloud:\/\/[\w.-]+$/.test(env.PAPER_STORAGE_ROOT || '') &&
+      env.PAPER_STORAGE_ROOT.startsWith('cloud://' + client.environment + '.'),
+    'PAPER_STORAGE_ROOT',
+  )
+  check(env.ACCEPT_TEMPLATE_ID && env.ACCEPT_TEMPLATE_ID === accepted, 'ACCEPT_TEMPLATE_ID')
   // 司机已到达 and 叫车结果 notices are optional, but the client and the server must agree on them.
   for (const [event, key] of [
     ['arrived', 'ARRIVE'],
@@ -77,13 +93,22 @@ function preflight(client, env) {
     } catch {
       mapped = null
     }
-    check(mapped && typeof mapped === 'object' && Object.keys(mapped).length > 0, key + '_TEMPLATE_FIELDS')
+    check(
+      mapped &&
+        typeof mapped === 'object' &&
+        !Array.isArray(mapped) &&
+        Object.keys(mapped).length > 0 &&
+        Object.values(mapped).every((value) =>
+          ['name', 'plate', 'pickup', 'status', 'phone', 'reason'].includes(value),
+        ),
+      key + '_TEMPLATE_FIELDS',
+    )
   }
   if (client.driverTemplateId || env.DRIVER_TEMPLATE_ID) {
     check(
       client.driverTemplateId &&
         client.driverTemplateId === env.DRIVER_TEMPLATE_ID &&
-        env.DRIVER_TEMPLATE_ID !== client.templateId,
+        env.DRIVER_TEMPLATE_ID !== accepted,
       'DRIVER_TEMPLATE_ID',
     )
     check(/^thing[0-9]+$/.test(env.DRIVER_TEMPLATE_FIELD || ''), 'DRIVER_TEMPLATE_FIELD')

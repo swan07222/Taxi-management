@@ -7,6 +7,8 @@ export function dayStart(now: number) {
 }
 
 export const leaseMs = 60000
+// The driver form can submit one amount for every configured extra reason.
+export const maxDictionaryItems = 20
 export const reviewAfter = 30 * 60000
 // A trip that is still open this long after boarding needs staff to close it.
 export const tripReviewAfter = 4 * 3600000
@@ -31,6 +33,7 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
   acceptTerms: consent,
   sendCode: (v) => consent(v) && typeof v.phone === 'string',
   bindPhone: (v) => consent(v) && typeof v.phone === 'string' && typeof v.code === 'string',
+  reserveUpload: (v) => text(v.kind, 30),
   apply: (v) =>
     typeof v.name === 'string' &&
     typeof v.plate === 'string' &&
@@ -59,7 +62,9 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
   accept: (v) => hasId(v) && hasLocation(v),
   arrive: (v) => hasId(v) && (v.location === undefined || hasLocation(v)),
   board: hasId,
-  complete: (v) => hasId(v) && (v.extras === undefined || (Array.isArray(v.extras) && v.extras.length <= 4)),
+  complete: (v) =>
+    hasId(v) &&
+    (v.extras === undefined || (Array.isArray(v.extras) && v.extras.length <= maxDictionaryItems)),
   cancel: (v) => hasId(v) && (v.reason === undefined || text(v.reason, 40)),
   decline: (v) => hasId(v) && text(v.reason, 40),
   contact: hasId,
@@ -75,7 +80,11 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
   driverStats: () => true,
   share: hasId,
   shared: (v) => typeof v.token === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(v.token),
-  sos: (v) => v.id === undefined || hasId(v),
+  sos: (v) =>
+    (v.id === undefined || hasId(v)) &&
+    (v.incidentId === undefined ||
+      (typeof v.incidentId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(v.incidentId))) &&
+    (v.freshFix === undefined || (typeof v.freshFix === 'boolean' && !!v.incidentId)),
   nickname: (v) => text(v.nickname, 20),
   spots: hasLocation,
   help: () => true,

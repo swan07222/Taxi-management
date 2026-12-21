@@ -1,7 +1,8 @@
+const { olderRows, newest, pageSize } = require('./pagination')
 const { leaseMs } = require('./contracts')
 const { overdue, overdueQuery } = require('./recovery')
-const { requireValue, value, mask, orderView, filters } = require('./policy')
-const { redact } = require('./operations')
+const { requireValue, value, mask, orderView, orderSummaryFields, filters } = require('./policy')
+const { redact, scoped } = require('./operations')
 const { log } = require('./audit')
 const { expiryNote } = require('./documents')
 const { normalizePlate } = require('./vehicle')
@@ -22,27 +23,13 @@ const fields = {
     'seats',
     'expiry',
     'changedAt',
+    'reviewRevision',
     'score',
     'stats',
     'dispatchEnabled',
     'areaId',
   ],
-  orders: [
-    '_id',
-    'createdAt',
-    'driverId',
-    'status',
-    'pickupAddress',
-    'destinationAddress',
-    'passengerPhone',
-    'acceptedAt',
-    'arrivedAt',
-    'boardedAt',
-    'areaId',
-    'fare',
-    'fault',
-    'estimateMeters',
-  ],
+  orders: [...orderSummaryFields, 'acceptedAt', 'arrivedAt', 'boardedAt', 'estimateMeters'],
   feedback: ['_id', 'createdAt', 'content', 'handled'],
   adminLogs: ['_id', 'createdAt', 'adminId', 'action', 'target', 'detail'],
 }
@@ -80,7 +67,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   // Papers expiring soon are found by reading active drivers in batches until a page is full.
   const expiring = table === 'drivers' && filter.status === 'expiring'
   if (expiring) requireValue(offset === 0)
-  const limit = exporting ? 100 : 20
+  const limit = exporting ? 100 : pageSize
   /** @type {Record<string, any>} */
   let query = {}
   if (table === 'orders') {
@@ -106,32 +93,12 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   // 姓名 / 车牌 / 手机号 search: an exact match on whichever the keyword looks like.
   if (table === 'drivers' && filter.keyword) query = { ...query, ...keywordQuery(filter.keyword) }
   // A role limited to some areas sees only their orders and drivers.
-  if (scope.length && (table === 'orders' || table === 'drivers')) {
-    const c = db.command
-    const limited = { areaId: c.in(scope) }
-    query = typeof query === 'function' || Object.keys(query).length ? c.and([query, limited]) : limited
-  }
-  if (before !== undefined) {
-    requireValue(offset === 0 && Number.isSafeInteger(before?.createdAt))
-    before = { id: value(before.id, 100), createdAt: before.createdAt }
-  }
-  const c = db.command
-  // Rows older than the cursor, newest first.
+  if (table === 'orders' || table === 'drivers') query = scoped(db, { scope }, query)
   const read = (cursor, size, skip = 0) => {
-    let q = query
-    if (cursor) {
-      const boundary = c.or([
-        { createdAt: c.lt(cursor.createdAt) },
-        { createdAt: cursor.createdAt, _id: c.lt(cursor.id) },
-      ])
-      q = typeof q === 'function' || Object.keys(q).length ? c.and([q, boundary]) : boundary
-    }
+    const q = olderRows(db, query, cursor, skip)
     return db.find(table, q, {
       fields: fields[table],
-      sort: [
-        ['createdAt', 'desc'],
-        ['_id', 'desc'],
-      ],
+      sort: newest,
       limit: size,
       offset: skip,
     })
@@ -216,6 +183,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
           online: status === 'active' && !!row.online && onlineIds.has(_id),
           seats: row.seats || '',
           papers: expiryNote(row.expiry, now),
+          revision: row.reviewRevision,
           changed: !!row.changedAt,
           score: row.score ?? 100,
           dispatchEnabled: row.dispatchEnabled !== false,
@@ -234,7 +202,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
       case 'feedback':
         return { _id, content: redact(content), createdAt, handled }
       default:
-        return { ...row, detail: redact(row.detail) }
+        return { ...row, target: redact(row.target), detail: redact(row.detail) }
     }
   })
   // Pages counted by offset know their total; the 证件到期 scan and export pages do not.

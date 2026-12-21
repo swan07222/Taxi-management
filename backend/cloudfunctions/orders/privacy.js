@@ -39,7 +39,13 @@ function bind(orderId, a, b, expireMinutes = 120) {
         res.on('end', () => {
           try {
             const json = JSON.parse(buffer)
-            const ok = res.statusCode === 200 && /^\+?\d{5,20}$/.test(json.number)
+            const ok =
+              res.statusCode === 200 &&
+              typeof json.bindingId === 'string' &&
+              json.bindingId.length > 0 &&
+              json.bindingId.length <= 100 &&
+              !json.bindingId.startsWith('claim:') &&
+              /^\+?\d{5,20}$/.test(json.number)
             resolve(
               ok ? { number: json.number, bindingId: String(json.bindingId || '').slice(0, 100) } : null,
             )
@@ -50,9 +56,58 @@ function bind(orderId, a, b, expireMinutes = 120) {
         res.on('error', () => resolve(null))
       },
     )
-    // Fall back to the real number rather than leave the people unable to call.
+    // Let the caller retry without disclosing a real number.
     req.on('error', () => resolve(null))
     req.end(body)
   })
 }
-module.exports = { bind, configured }
+const ttlMinutes = 120
+function current(order, now = Date.now()) {
+  return order.privacyUntil > now ? order.privacyNumber : ''
+}
+// Retire old assignments even if the provider was still binding during a hand-back.
+// The provider must treat repeated revocations of the same binding ID as success.
+async function drainBindings(db, now = Date.now()) {
+  const url = process.env.PRIVACY_REVOKE_URL
+  const ready = url?.startsWith('https://') && process.env.PRIVACY_NUMBER_TOKEN
+  const due = await db.find(
+    'retiredBindings',
+    ready ? { retryAt: db.command.lte(now) } : { expiresAt: db.command.lte(now) },
+    {
+      sort: [
+        ['retryAt', 'asc'],
+        ['expiresAt', 'asc'],
+      ],
+      limit: 10,
+    },
+  )
+  let failed = 0
+  await Promise.all(
+    due.map(async (row) => {
+      if (row.expiresAt > now) {
+        try {
+          const res = await fetch(String(url), {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(4000),
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + process.env.PRIVACY_NUMBER_TOKEN,
+            },
+            body: JSON.stringify({ bindingId: row._id }),
+          })
+          await res.body?.cancel()
+          if (!res.ok && res.status !== 404) throw Error('revocation failed')
+        } catch {
+          failed++
+          await db.update('retiredBindings', row._id, { retryAt: now + 60000 })
+          return
+        }
+      }
+      await db.remove('retiredBindings', row._id)
+    }),
+  )
+  if (db.clearRecordingBindings) await db.clearRecordingBindings(now)
+  return failed
+}
+module.exports = { bind, configured, current, ttlMinutes, drainBindings }

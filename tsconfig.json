@@ -4,6 +4,7 @@
     "module": "commonjs",
     "strict": true,
     "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "skipLibCheck": true,
     "types": ["miniprogram-api-typings"],
     "rootDir": "frontend/miniprogram",

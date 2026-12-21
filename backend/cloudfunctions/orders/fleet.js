@@ -7,8 +7,10 @@ const { check } = require('./errors')
 const { driverFor, requirePapers } = require('./drivers')
 const { transact } = require('./repository')
 const { estimate, roadFactor } = require('./fare')
-const { rulesFor } = require('./config')
+const { announcementFor } = require('./session')
+const { offerRules, rulesAt, dispatchRules } = require('./config')
 const { record, fatigue, ruleOf } = require('./trips')
+const { dispatchTransaction } = require('./notifications')
 const { release } = require('./assign')
 
 function presenceUpdate(driver, point, now, toPoint, force = false) {
@@ -25,9 +27,9 @@ function presenceUpdate(driver, point, now, toPoint, force = false) {
   if (changes.location !== undefined) changes.lastSeenAt = now
   return changes
 }
-async function duty(db, uid, { online, location }) {
+async function duty(db, uid, { online, location }, cloud = undefined) {
   check(typeof online === 'boolean')
-  return transact(db, async (repo, now) => {
+  return dispatchTransaction(db, cloud, async (repo, now) => {
     const user = await repo.read('users', uid)
     if (!user?.driverId && !online) return {}
     const driver = await driverFor(repo, uid, user)
@@ -91,12 +93,17 @@ async function nearby(db, uid, { action, location }) {
   check(user?.status === 'active' && validPlace(location), '参数不正确', 'INVALID')
   check(user.phone, '请先绑定手机号', 'PHONE_REQUIRED')
   requireTerms(user)
-  const radiusMeters = dispatchRadius((await repo.read('settings', 'default'))?.radiusMeters)
+  const settings = await repo.read('settings', 'default')
+  const radiusMeters = dispatchRadius(settings?.radiusMeters)
   check(radiusMeters > 0, '接单范围未配置', 'INVALID')
   const now = Date.now()
   if (action === 'availability') {
     const [row] = await db.nearby(true, location, radiusMeters, now - leaseMs, uid)
-    return { available: row?.available || 0 }
+    const { area } = await rulesAt(repo, settings, location)
+    return {
+      available: row?.available || 0,
+      announcement: await announcementFor(repo, settings, 'passenger', area?._id, now),
+    }
   }
   const d = await driverFor(repo, uid, user)
   requirePapers(d, now)
@@ -109,32 +116,25 @@ async function nearby(db, uid, { action, location }) {
   check(live.location && distance(location, place(live.location, '')) < 250, '请更新司机定位', 'OUT_OF_RANGE')
   // On a break, or with offers stopped by staff, the driver keeps reporting location but gets no calls.
   if (d.paused || d.dispatchEnabled === false) return []
-  const settings = await repo.read('settings', 'default')
-  // Each call follows the dispatch mode of its own area, as create and accept do: in 指派 mode
-  // a driver sees only the call offered to them, in 抢单 mode every call nobody else holds.
-  const rules = new Map()
-  const rulesOf = async (key) => {
-    if (!rules.has(key)) rules.set(key, await rulesFor(repo, settings, key))
-    return rules.get(key)
-  }
-  const visible = async (row) => {
-    const mine = row.assignedTo === d._id && row.assignedUntil > now
-    if ((await rulesOf(row.areaId || '')).dispatch.mode === 'assign') return mine
-    // A lapsed assignment no longer holds the call.
-    return !row.assignedTo || row.assignedTo === d._id || !(row.assignedUntil > now)
-  }
-  let list = await db.nearby(false, location, radiusMeters, now, uid, d._id, false)
+  const mode = dispatchRules(settings, null).mode
+  const offersNear = (assignedOnly) =>
+    db.nearby(false, location, radiusMeters, now, uid, d._id, assignedOnly, d.areaId || '', mode)
+  let list = await offersNear(false)
   // A full page of open calls could push out the one assigned to this driver. Fetch it separately.
   if (list.length >= 50) {
-    const assigned = await db.nearby(false, location, radiusMeters, now, uid, d._id, true)
+    const assigned = await offersNear(true)
     const seen = new Set(list.map((row) => row._id))
     list = [...assigned.filter((row) => !seen.has(row._id)), ...list]
   }
+  const calls = list.filter((row) => !d.areaId || !row.areaId || row.areaId === d.areaId)
+  const rulesOf = await offerRules(repo, settings, calls)
   const offers = []
-  for (const row of list) {
-    if (d.areaId && row.areaId && row.areaId !== d.areaId) continue
-    if (!(await visible(row))) continue
-    const key = row.areaId || ''
+  for (const row of calls) {
+    const { dispatch, fare } = rulesOf(row.areaId)
+    const mine = row.assignedTo === d._id && row.assignedUntil > now
+    if (dispatch.mode === 'assign') {
+      if (!mine) continue
+    } else if (row.assignedTo && row.assignedTo !== d._id && row.assignedUntil > now) continue
     /** @type {import('../../../shared/contracts/orders').Offer} */
     const offer = {
       id: row._id,
@@ -148,13 +148,12 @@ async function nearby(db, uid, { action, location }) {
     if (row.estimateMeters > 0)
       offer.estimate = {
         meters: row.estimateMeters,
-        fare: estimate(ruleOf(row, (await rulesOf(key)).fare), row.estimateMeters / roadFactor, row.createdAt)
-          .total,
+        fare: estimate(ruleOf(row, fare), row.estimateMeters / roadFactor, row.createdAt).total,
       }
     if (row.note) offer.note = row.note
-    if (row.assignedTo === d._id && row.assignedUntil > now) {
+    if (mine) {
       offer.assignedUntil = row.assignedUntil
-      offer.answerSeconds = (await rulesOf(row.areaId || '')).dispatch.assignSeconds
+      offer.answerSeconds = dispatch.assignSeconds
     }
     offers.push(offer)
   }
@@ -165,9 +164,9 @@ function coordinates(point) {
   return { latitude, longitude }
 }
 // 休息: stay on duty, keep reporting location, leave the dispatch pool until resumed.
-async function pause(db, uid, { paused }) {
+async function pause(db, uid, { paused }, cloud = undefined) {
   check(typeof paused === 'boolean', '参数不正确', 'INVALID')
-  return transact(db, async (repo, now) => {
+  return dispatchTransaction(db, cloud, async (repo, now) => {
     const d = await driverFor(repo, uid, await repo.read('users', uid))
     check(d.online, '请先开始接单', 'STATE_CHANGED')
     check(!d.activeOrderId, '请先完成当前订单', 'ACTIVE_ORDER')

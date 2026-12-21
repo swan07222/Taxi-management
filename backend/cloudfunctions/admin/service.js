@@ -7,6 +7,7 @@ const {
   value,
   settingsInput,
   orderView,
+  orderSummaryFields,
   mask,
 } = require('./policy')
 const { overdue } = require('./recovery')
@@ -14,7 +15,9 @@ const { dispatch } = require('./dispatch')
 const { dashboard } = require('./dashboard')
 const { log } = require('./audit')
 const { list } = require('./lists')
+const { newest, pageSize } = require('./pagination')
 const { mutate, isMutation } = require('./mutations')
+const { ownedUploads } = require('./postgres.cjs')
 const { links } = require('./files')
 const { expiryState } = require('./documents')
 const { acceptanceRate, completionRate, averageRating, recentCancels, stats } = require('./quality')
@@ -24,14 +27,21 @@ const risk = require('./risk')
 const rules = require('./rules')
 const content = require('./content')
 
-// Read-only actions besides the generic lists in lists.js. Readers of area-bound records get
-// the role so a role limited to some areas sees only those.
-async function areaOptions(db, input, role) {
+// Dropdowns never need polygons or pricing. Apply the role's scope before loading area records.
+async function areaOptions(db, { action }, role) {
+  const global = !role.scope.length
+  const query = global ? {} : { _id: db.command.in(role.scope) }
+  const namesOnly = action === 'announcementAreas'
+  const rows = await db.find('areas', query, {
+    fields: namesOnly ? ['_id', 'name'] : ['_id', 'name', 'kind', 'enabled'],
+    sort: [['createdAt', 'asc']],
+    limit: null,
+  })
   return {
-    global: !role.scope.length,
-    items: (await rules.areas(db)).items
-      .filter((a) => !role.scope.length || role.scope.includes(a._id))
-      .map(({ _id, name, kind, enabled }) => ({ _id, name, kind, enabled })),
+    global,
+    items: rows.map(({ _id, name, kind, enabled }) =>
+      namesOnly ? { _id, name } : { _id, name, kind, enabled },
+    ),
   }
 }
 const readers = {
@@ -39,7 +49,7 @@ const readers = {
   orderAreas: areaOptions,
   dispatch: (db, input, role) => dispatch(db, Date.now(), input.bounds, role.scope),
   assignCandidates: (db, input, role) => assignCandidates(db, input, role),
-  dashboard: (db, input, role) => dashboard(db, Date.now(), role.scope),
+  dashboard: (db, _input, role) => dashboard(db, Date.now(), role.scope),
   settings: async (db) => {
     const data = await db.read('settings', 'default')
     return data
@@ -54,14 +64,8 @@ const readers = {
   rules: (db) => rules.rules(db),
   areas: (db) => rules.areas(db),
   spots: (db) => rules.spots(db),
-  hotSpots: (db, input, role) => rules.hotSpots(db, Date.now(), role.scope),
-  // Publishing needs a scoped destination list, not access to the polygon editor.
-  announcementAreas: async (db, input, role) => ({
-    global: !role.scope.length,
-    items: (await rules.areas(db)).items
-      .filter((a) => !role.scope.length || role.scope.includes(a._id))
-      .map(({ _id, name }) => ({ _id, name })),
-  }),
+  hotSpots: (db, _input, role) => rules.hotSpots(db, Date.now(), role.scope),
+  announcementAreas: areaOptions,
   announcements: (db, input) => content.announcements(db, input),
   dictionary: (db) => content.dictionary(db),
   versions: (db, input) => content.versions(db, input),
@@ -113,8 +117,8 @@ async function driverDetail(db, admin, role, id, action = 'driverDetail') {
   // Reviewers pick the service area while approving.
   const areas =
     action === 'applicantDetail'
-      ? (await rules.areas(db)).items
-          .filter((a) => a.kind === 'city' && a.enabled && (!role.scope.length || role.scope.includes(a._id)))
+      ? (await areaOptions(db, { action }, role)).items
+          .filter((a) => a.kind === 'city' && a.enabled)
           .map((a) => ({ _id: a._id, name: a.name }))
       : undefined
   const s = stats(d.stats)
@@ -122,6 +126,7 @@ async function driverDetail(db, admin, role, id, action = 'driverDetail') {
   const complaints = await db.count('tickets', { driverId: d._id, kind: 'complaint' })
   return {
     _id: d._id,
+    revision: d.reviewRevision,
     name: d.name,
     phone: mask(d.phone),
     plate: d.plate,
@@ -131,9 +136,13 @@ async function driverDetail(db, admin, role, id, action = 'driverDetail') {
     reason: redact(d.reason) || '',
     expiry: d.expiry || {},
     papers: expiryState(d.expiry, now),
-    photos: await links(d.photos),
+    photos: await links(await ownedUploads(db, d.boundOpenid, d.photos)),
     changes: d.changes
-      ? { ...d.changes, photos: await links(d.changes.photos), submittedAt: d.changedAt || 0 }
+      ? {
+          ...d.changes,
+          photos: await links(await ownedUploads(db, d.boundOpenid, d.changes.photos)),
+          submittedAt: d.changedAt || 0,
+        }
       : null,
     changeReason: d.changeReason || '',
     score: d.score ?? 100,
@@ -161,18 +170,16 @@ async function passengerDetail(db, admin, role, id) {
   const u = await db.read('users', value(id, 100))
   requireValue(u && u.role === 'passenger', '乘客不存在')
   await log(db, admin._id, 'passengerDetail', id)
-  const newest = [
-    ['createdAt', 'desc'],
-    ['_id', 'desc'],
-  ]
   // Passengers belong to no area, but a limited role sees only their trips and tickets there.
   const orders = await db.find('orders', scoped(db, role, { passengerOpenid: u._id }), {
     sort: newest,
-    limit: 20,
+    limit: pageSize,
+    fields: orderSummaryFields,
   })
   const about = await db.find('tickets', scoped(db, role, { passengerOpenid: u._id }), {
     sort: newest,
-    limit: 20,
+    limit: pageSize,
+    fields: ['_id', 'createdAt', 'kind', 'fromRole', 'category', 'status', 'fault'],
   })
   const st = u.stats || {}
   return {
@@ -209,13 +216,15 @@ async function orderDetail(db, admin, role, id) {
   await log(db, admin._id, 'orderDetail', id, sensitive ? '含行程轨迹与通话记录' : '')
   const now = Date.now()
   const fare = row.fare || null
+  const silentMinutes = await risk.silentMinutes(db, row, now)
   return {
     ...orderView(row, true),
+    assignment: { driverId: row.driverId, acceptedAt: row.acceptedAt, redispatches: row.redispatches || 0 },
     reason: redact(row.reason),
     note: row.note || '',
     canResolve: admin.canResolveOrders === true && overdue(row, now) && row.status !== 'riding',
-    canCloseTrip: admin.canResolveOrders === true && (await risk.closable(db, row, now)),
-    silentMinutes: await risk.silentMinutes(db, row, now),
+    canCloseTrip: admin.canResolveOrders === true && (await risk.closable(db, row, now, silentMinutes)),
+    silentMinutes,
     ...dispatchFlags(row, now, role.permissions),
     driver: driver ? driver.name + ' · ' + driver.plate : '—',
     estimateMeters: row.estimateMeters || 0,
@@ -266,8 +275,13 @@ async function handleAdmin(db, auth, input) {
       const reporterId = reporter && (driver ? row.driverId : row.passengerOpenid)
       const person = reporterId && (await db.read(driver ? 'drivers' : 'users', reporterId))
       const match = /（(-?\d{1,3}\.\d{5}),(-?\d{1,2}\.\d{5})）$/.exec(row.detail)
-      const point =
-        match && Math.abs(+match[1]) <= 180 && Math.abs(+match[2]) <= 90 ? match[2] + ',' + match[1] : ''
+      const point = row.locationErased
+        ? ''
+        : row.location
+          ? row.location.latitude.toFixed(5) + ',' + row.location.longitude.toFixed(5)
+          : match && Math.abs(+match[1]) <= 180 && Math.abs(+match[2]) <= 90
+            ? match[2] + ',' + match[1]
+            : ''
       await log(db, admin._id, action, id)
       return { phone: /^1\d{10}$/.test(person?.phone || '') ? person.phone : '', point }
     }

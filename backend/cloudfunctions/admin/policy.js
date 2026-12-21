@@ -49,6 +49,18 @@ function settingsInput(data, { allowEmptyCity = false } = {}) {
   }
 }
 const mask = (number) => (/^1\d{10}$/.test(number) ? number.slice(0, 3) + '****' + number.slice(7) : '—')
+const orderSummaryFields = [
+  '_id',
+  'driverId',
+  'status',
+  'pickupAddress',
+  'destinationAddress',
+  'createdAt',
+  'passengerPhone',
+  'areaId',
+  'fare',
+  'fault',
+]
 function orderView(row, detail = false) {
   const {
     _id,
@@ -194,5 +206,6 @@ module.exports = {
   settingsInput,
   mask,
   orderView,
+  orderSummaryFields,
   filters,
 }

@@ -1,16 +1,15 @@
 // @ts-check
 // 异常订单 and safety alerts: detours, long stops, fatigue, frequent cancels, fare changes, SOS.
 // Also the staff decisions on an order: cancellation responsibility and closing a stuck trip.
+const { pageOf } = require('./pagination')
 const { requireValue, value, mask } = require('./policy')
 const { redact, inScope, scoped } = require('./operations')
 const { bumpDriver, bumpPassenger } = require('./counters')
 const { computeFare, defaultFareRule, fareRuleInput } = require('./fare')
-const { trackMeters, maxSpeed, risk } = require('./areas')
-const { leaseMs } = require('./contracts')
-const { overdue } = require('./contracts')
+const { driven, tripMeasure, risk } = require('./areas')
+const { leaseMs, overdue } = require('./contracts')
 
 const kinds = ['detour', 'longStop', 'fatigue', 'frequentCancel', 'fareChange', 'sos', 'silent']
-const page = 20
 
 // Older alerts predate the reporter column. Never guess a callback party for unknown formats.
 function reporterOf(row) {
@@ -20,11 +19,11 @@ function reporterOf(row) {
   return ''
 }
 /**
- * @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input
+ * @param {any} db @param {{ filter?: Record<string, any>, offset?: number, before?: {id:string,createdAt:number} }} input
  * @param {{ scope: string[] } | null} [role]
  */
-async function alerts(db, { filter = {}, offset = 0 }, role = null) {
-  requireValue(filter && typeof filter === 'object' && Number.isSafeInteger(offset) && offset >= 0)
+async function alerts(db, { filter = {}, offset = 0, before }, role = null) {
+  requireValue(filter && typeof filter === 'object')
   /** @type {Record<string, any>} */
   const query = {}
   if (filter.kind) {
@@ -33,13 +32,26 @@ async function alerts(db, { filter = {}, offset = 0 }, role = null) {
   }
   if (filter.handled === 'open') query.handled = false
   else if (filter.handled === 'done') query.handled = true
-  const rows = await db.find('alerts', scoped(db, role, query), {
-    sort: [
-      ['createdAt', 'desc'],
-      ['_id', 'desc'],
-    ],
-    limit: page,
+  const { items: rows, more } = await pageOf(db, 'alerts', scoped(db, role, query), {
     offset,
+    before,
+    fields: [
+      '_id',
+      'createdAt',
+      'kind',
+      'orderId',
+      'driverId',
+      'detail',
+      'reporter',
+      'locationErased',
+      'locationVersion',
+      'areaId',
+      'handled',
+      'responseState',
+      'responder',
+      'respondedAt',
+      'note',
+    ],
   })
   return {
     items: rows.map((r) => ({
@@ -50,6 +62,7 @@ async function alerts(db, { filter = {}, offset = 0 }, role = null) {
       driverId: r.driverId || '',
       detail: r.kind === 'sos' ? (r.detail || '').split('，位置 ')[0] : redact(r.detail),
       reporter: r.kind === 'sos' ? { driver: '司机', passenger: '乘客' }[reporterOf(r)] || '未知身份' : '',
+      locationVersion: r.locationErased ? -1 : r.locationVersion || 0,
       unassigned: !r.areaId,
       responseState: r.handled ? 'resolved' : r.responseState || 'open',
       responder: r.responder || '',
@@ -57,7 +70,7 @@ async function alerts(db, { filter = {}, offset = 0 }, role = null) {
       handled: !!r.handled,
       note: redact(r.note || ''),
     })),
-    more: rows.length === page,
+    more,
   }
 }
 
@@ -119,11 +132,6 @@ async function judgeFault(tx, input, admin, role) {
   return before + ' → ' + input.fault + '：' + reason
 }
 
-/**
- * End a trip left open for hours: the fare is metered up to the last recorded position, under the
- * rule saved with the booking (today's rule for older orders) and the same distance and speed cap as
- * a drop-off by the driver.
- */
 // Minutes since the driver of a running trip last reported, or null while reports are fresh.
 async function silentMinutes(db, order, now) {
   if (order?.status !== 'riding' || !order.driverId) return null
@@ -132,12 +140,15 @@ async function silentMinutes(db, order, now) {
   return now - last >= leaseMs ? Math.floor((now - last) / 60000) : null
 }
 // A trip may be closed once it is overdue, or early once the driver has been silent long enough.
-async function closable(db, order, now) {
+async function closable(db, order, now, silent = undefined) {
   if (order?.status !== 'riding') return false
   if (overdue(order, now)) return true
-  const silent = await silentMinutes(db, order, now)
+  // The detail view supplies its reading, including null for fresh reports.
+  // Closing the trip always reads again inside the write transaction.
+  if (silent === undefined) silent = await silentMinutes(db, order, now)
   return silent !== null && silent >= risk.closeSilentMinutes
 }
+// Bill through the last report using the booking's saved fare rule where available.
 async function closeTrip(tx, input, admin, role) {
   requireValue(admin.canResolveOrders === true, '没有处理异常订单的权限')
   const order = await tx.read('orders', value(input.id, 100))
@@ -154,17 +165,9 @@ async function closeTrip(tx, input, admin, role) {
   }
   const route = Array.isArray(order.route) ? order.route : []
   const last = route.length ? route[route.length - 1][2] : order.boardedAt
-  const seconds = Math.max(0, (last - order.boardedAt) / 1000)
-  const driven = Number.isFinite(order.tripMeters) ? order.tripMeters : trackMeters(route)
   const fare = computeFare(
     rule,
-    {
-      // No car covers more than the riding time at the top plausible speed.
-      meters: Math.round(Math.min(driven, seconds * maxSpeed)),
-      seconds,
-      waitSeconds: order.arrivedAt ? Math.max(0, (order.boardedAt - order.arrivedAt) / 1000) : 0,
-      startedAt: order.boardedAt,
-    },
+    tripMeasure(driven(order), order.boardedAt, last, order.arrivedAt),
     Array.isArray(order.adjustments) ? order.adjustments : [],
   )
   await tx.update('orders', order._id, { status: 'completed', completedAt: last, fare, notifyPending: false })
@@ -189,7 +192,7 @@ async function sensitive(db, order) {
       ...c,
       ...(c.phone ? { phone: mask(c.phone) } : {}),
     })),
-    privacyNumber: order.privacyNumber || '',
+    privacyNumber: order.privacyUntil > Date.now() ? order.privacyNumber || '' : '',
     recordings: recordings.map((r) => ({
       callId: r.callId,
       url: r.url || '',

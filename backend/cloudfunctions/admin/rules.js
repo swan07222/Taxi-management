@@ -34,7 +34,7 @@ async function saveRules(tx, { data }) {
 }
 
 async function areas(db) {
-  const rows = await db.find('areas', {}, { sort: [['createdAt', 'asc']], limit: 200 })
+  const rows = await db.find('areas', {}, { sort: [['createdAt', 'asc']], limit: null })
   return { items: rows }
 }
 /** Per-area overrides are partial; only the fields given replace the global rules. */
@@ -101,6 +101,12 @@ async function removeArea(tx, input, _admin, role) {
     !roles.some((r) => Array.isArray(r.scope) && r.scope.includes(id)),
     '仍有员工角色限定在该区域，请先调整角色',
   )
+  // The FK restricts deletion while any notice targets this area.
+  requireValue(
+    !(await tx.find('announcements', { areaId: id, active: true }, { fields: ['_id'], limit: 1 })).length,
+    '该区域有关联公告，请先撤下公告',
+  )
+  await tx.retireAnnouncements(id)
   await tx.remove('areas', id)
   return '删除区域 ' + row.name
 }
@@ -156,34 +162,7 @@ const cell = 0.005
 /** Pickups of the last seven days counted on a grid of about 500 m. The busiest cells first. */
 /** @param {string[]} [scope] area ids of a limited staff role; empty means every area */
 async function hotSpots(db, now, scope = []) {
-  const recent = { createdAt: db.command.gte(now - 7 * 86400000) }
-  const rows = await db.find('orders', scope.length ? { ...recent, areaId: db.command.in(scope) } : recent, {
-    fields: ['pickup', 'pickupAddress'],
-    sort: [['createdAt', 'desc']],
-    limit: 5000,
-  })
-  const cells = new Map()
-  for (const { pickup, pickupAddress } of rows) {
-    if (!validPoint(pickup)) continue
-    const key = Math.round(pickup.longitude / cell) + ':' + Math.round(pickup.latitude / cell)
-    const c = cells.get(key) || { count: 0, longitude: 0, latitude: 0, address: pickupAddress || '' }
-    c.count++
-    c.longitude += pickup.longitude
-    c.latitude += pickup.latitude
-    cells.set(key, c)
-  }
-  return {
-    items: [...cells.values()]
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 30)
-      .map((c) => ({
-        count: c.count,
-        address: c.address,
-        longitude: Math.round((c.longitude / c.count) * 1e6) / 1e6,
-        latitude: Math.round((c.latitude / c.count) * 1e6) / 1e6,
-      })),
-    orders: rows.length,
-  }
+  return db.hotSpots(now - 7 * 86400000, scope, cell)
 }
 
 module.exports = { rules, saveRules, areas, saveArea, removeArea, spots, saveSpot, removeSpot, hotSpots }

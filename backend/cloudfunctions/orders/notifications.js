@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto')
 const { transact } = require('./repository')
 const { notify } = require('./integrations')
 
@@ -17,8 +18,7 @@ const notices = {
 }
 const eventOf = (order) => (Object.hasOwn(notices, order.notifyEvent) ? order.notifyEvent : 'accepted')
 
-// Immediate delivery and scheduled recovery use the same reservation. The attempt
-// number fences off late replies from a previous worker after its lease expires.
+// Each reservation has a unique token even when redispatch restarts the event counter.
 async function deliver(cloud, db, id) {
   const job = await transact(db, async (repo, now) => {
     const order = await repo.read('orders', id)
@@ -40,8 +40,9 @@ async function deliver(cloud, db, id) {
       return null
     }
     const attempt = order.notifyAttempts + 1
-    await repo.update('orders', id, { notifyAt: now + leaseMs, notifyAttempts: attempt })
-    return { order, driver, attempt, event }
+    const token = randomUUID()
+    await repo.update('orders', id, { notifyAt: now + leaseMs, notifyAttempts: attempt, notifyToken: token })
+    return { order, driver, attempt, event, token }
   })
   if (!job) return
   let sent = false
@@ -51,7 +52,13 @@ async function deliver(cloud, db, id) {
   } finally {
     await transact(db, async (repo, now) => {
       const current = await repo.read('orders', id)
-      if (!current?.notifyPending || current.notifyAttempts !== job.attempt) return
+      if (
+        !current?.notifyPending ||
+        current.notifyAttempts !== job.attempt ||
+        current.notifyToken !== job.token ||
+        eventOf(current) !== job.event
+      )
+        return
       const retry =
         !sent &&
         eventOf(current) === job.event &&
@@ -82,11 +89,32 @@ async function retryNotifications(cloud, db) {
   }
   return { notificationsChecked: data.length, notificationFailures }
 }
-async function alertDrivers(cloud, db, id) {
+// Only the successful transaction attempt can send. A sweep batches sends across orders.
+async function dispatchTransaction(db, cloud, work, batch = undefined) {
+  const { result, queued } = await transact(db, async (tx, now) => {
+    const queued = new Map()
+    function queueDriverAlert(id, assignment = undefined) {
+      if (assignment || !queued.has(id)) queued.set(id, assignment)
+    }
+    const result = await work({ ...tx, queueDriverAlert }, now)
+    return { result, queued }
+  })
+  const sends = batch || []
+  for (const [id, assignment] of queued) {
+    sends.push(
+      alertDrivers(cloud, db, id, assignment).catch(() => {
+        console.warn(JSON.stringify({ event: 'driver.alert.failed', order: id }))
+      }),
+    )
+  }
+  if (!batch || sends.length >= 5) await Promise.all(sends.splice(0))
+  return result
+}
+async function alertDrivers(cloud, db, id, assignment = undefined) {
   const templateId = process.env.DRIVER_TEMPLATE_ID
   const key = process.env.DRIVER_TEMPLATE_FIELD
-  if (!templateId || !key) return
-  const recipients = await db.claimAlerts(id, Date.now())
+  if (!cloud || !templateId || !key) return
+  const recipients = await db.claimAlerts(id, Date.now(), assignment)
   const sends = Promise.allSettled(
     recipients.map(async ({ recipient }) => {
       await cloud.openapi.subscribeMessage.send({
@@ -119,4 +147,4 @@ async function alertDrivers(cloud, db, id) {
     clearTimeout(timer)
   }
 }
-module.exports = { deliver, retryNotifications, alertDrivers }
+module.exports = { deliver, retryNotifications, alertDrivers, dispatchTransaction }

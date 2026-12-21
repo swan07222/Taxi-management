@@ -57,7 +57,7 @@ async function notify(cloud, order, d, event = 'accepted') {
     pickup: order.pickupAddress.slice(0, 20),
     status:
       event === 'accepted' ? '司机已接单' : event === 'arrived' ? '司机已到达上车点' : closedStatus(order),
-    phone: order.privacyNumber || '',
+    phone: require('./privacy').current(order) || '',
     reason: (order.reason || (order.status === 'expired' ? '附近暂无可接单司机' : '')).slice(0, 20),
   }
   const fields = JSON.parse(process.env[fieldsKey] || '{}')

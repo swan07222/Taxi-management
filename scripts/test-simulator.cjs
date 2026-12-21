@@ -175,6 +175,19 @@ async function main() {
   const demo = require(rootPath + '/services/demo')
   const done = await open('passenger')
   assert.equal(done.data.phase, 'idle')
+  const categories = Array.from({ length: 20 }, (_, i) => '类'.repeat(18) + String(i + 1).padStart(2, '0'))
+  done.instance.setData({ complaintCategories: categories })
+  done.instance.openComplaint()
+  await tick()
+  const choices = done.querySelectorAll('.complaint-categories .previous')
+  assert.equal(choices.length, 20)
+  for (const i of [0, 19]) {
+    choices[i].dispatchEvent('tap')
+    await tick()
+    assert.equal(done.data.category, categories[i])
+  }
+  await tap(done, '.complaint-sheet .btn-text')
+  assert.equal(done.data.complaining, false)
   // The picker always returns places[1]. Exercise the optional field before moving the pickup there.
   const selected = demo.places[1]
   const address = (index) => done.querySelectorAll('.address-row')[index]

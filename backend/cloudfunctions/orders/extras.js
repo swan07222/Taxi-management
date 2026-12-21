@@ -1,7 +1,7 @@
 // @ts-check
 // Contact, trip sharing, emergency reports, nickname, pickup points, help and driving routes.
 const https = require('node:https')
-const { randomBytes } = require('node:crypto')
+const { randomBytes, createHash } = require('node:crypto')
 const { check } = require('./errors')
 const { transact } = require('./repository')
 const { member } = require('./account')
@@ -13,59 +13,95 @@ const privacy = require('./privacy')
 
 // Masked contact after drop-off, for lost items. Only the passenger may call; the driver may not
 // reach a former passenger.
-const afterTripMs = 24 * 3600000
+const { contactWindow } = require('./quality')
 // Who may reach whom on this order: the passenger and the assigned driver while it is open, and
 // the passenger for a day after a completed trip.
 async function parties(repo, uid, id, now = Date.now()) {
   const order = await repo.read('orders', id)
   const passenger = order?.passengerOpenid === uid
   const recent =
-    passenger && order.status === 'completed' && order.completedAt + afterTripMs > now && !!order.driverId
+    passenger && order.status === 'completed' && order.completedAt + contactWindow > now && !!order.driverId
   check(order && (active(order) || recent) && order.driverId, '订单已结束', 'STATE_CHANGED')
   const driver = await repo.read('drivers', order.driverId)
   check(passenger || driver?.boundOpenid === uid, '无权执行该操作')
   return { order, driver, passenger }
 }
-// One masked-number binding per order. The first caller claims the order (privacyBinding
-// "claim:<ms>") and binds outside any transaction; a simultaneous caller waits for that number.
+// Bind outside the transaction. A unique claim belongs to just one assignment.
 const claimMs = 10000
-const claimOf = (order) => Number(/^claim:(\d+)$/.exec(order.privacyBinding || '')?.[1] || 0)
+const claimOf = (order) => Number(/^claim:(\d+):/.exec(order.privacyBinding || '')?.[1] || 0)
 async function contact(db, uid, input) {
   await member(db, uid)
   const masked = privacy.configured()
-  let claim = 0
+  let claim = ''
+  let expires = 0
   const first = await transact(db, async (repo, now) => {
+    claim = ''
     const found = await parties(repo, uid, input.id, now)
-    if (masked && !found.order.privacyNumber && now - claimOf(found.order) > claimMs) {
-      claim = now
-      await repo.update('orders', found.order._id, { privacyBinding: 'claim:' + now })
+    if (masked && !privacy.current(found.order, now) && now - claimOf(found.order) > claimMs) {
+      claim = 'claim:' + now + ':' + randomBytes(12).toString('hex')
+      expires = now + privacy.ttlMinutes * 60000
+      await repo.update('orders', found.order._id, {
+        privacyBinding: claim,
+        privacyNumber: null,
+        privacyUntil: null,
+      })
     }
     return found
   })
   let binding = null
-  if (claim) binding = await privacy.bind(first.order._id, first.order.passengerPhone, first.driver.phone)
-  else if (masked && !first.order.privacyNumber) await settled(db, input.id)
-  const outcome = await transact(db, async (repo, now) => {
-    const { order, driver, passenger } = await parties(repo, uid, input.id, now)
-    // Record the attempt even when no number can be given: it is evidence for cancellation fault.
-    const patch = {
-      contacts: [
-        ...(Array.isArray(order.contacts) ? order.contacts : []),
-        { by: passenger ? 'passenger' : 'driver', at: now },
-      ].slice(-50),
+  if (claim)
+    binding = await privacy.bind(
+      first.order._id + ':' + (first.order.redispatches || 0) + ':' + claim.split(':')[2],
+      first.order.passengerPhone,
+      first.driver.phone,
+      privacy.ttlMinutes,
+    )
+  else if (masked && !privacy.current(first.order)) await settled(db, input.id)
+  let installed = false
+  let outcome
+  try {
+    outcome = await transact(db, async (repo, now) => {
+      installed = false
+      const { order, driver, passenger } = await parties(repo, uid, input.id, now)
+      check(
+        order.driverId === first.order.driverId &&
+          order.acceptedAt === first.order.acceptedAt &&
+          order.redispatches === first.order.redispatches,
+        '司机已变化，请刷新',
+        'STATE_CHANGED',
+      )
+      // Record the attempt even when no number can be given: it is evidence for cancellation fault.
+      const patch = {
+        contacts: [
+          ...(Array.isArray(order.contacts) ? order.contacts : []),
+          { by: passenger ? 'passenger' : 'driver', at: now },
+        ].slice(-50),
+      }
+      let number = privacy.current(order, now)
+      const mine = claim && !number && order.privacyBinding === claim
+      if (mine && binding && expires > now) {
+        installed = true
+        number = binding.number
+        Object.assign(patch, {
+          privacyNumber: binding.number,
+          privacyBinding: binding.bindingId,
+          privacyUntil: expires,
+        })
+      } else if (mine) patch.privacyBinding = null
+      await repo.update('orders', order._id, patch)
+      if (!number && masked) return null
+      return { phone: number || (passenger ? driver.phone : order.passengerPhone), masked: !!number }
+    })
+  } catch (error) {
+    installed = false
+    throw error
+  } finally {
+    if (binding && !installed) {
+      const latest = await db.read('orders', input.id)
+      if (latest?.privacyBinding !== binding.bindingId)
+        await db.add('retiredBindings', binding.bindingId, { expiresAt: expires })
     }
-    let number = order.privacyNumber
-    const mine = claim && !number && claimOf(order) === claim
-    if (mine && binding) {
-      number = binding.number
-      Object.assign(patch, { privacyNumber: binding.number, privacyBinding: binding.bindingId })
-    } else if (mine) patch.privacyBinding = null
-    else if (claim && binding)
-      console.warn(JSON.stringify({ event: 'privacy.orphan', order: order._id, binding: binding.bindingId }))
-    await repo.update('orders', order._id, patch)
-    if (!number && masked) return null
-    return { phone: number || (passenger ? driver.phone : order.passengerPhone), masked: !!number }
-  })
+  }
   // With masked numbers configured, never fall back to a real number.
   check(outcome, '暂时无法接通，请稍后重试', 'CONTACT_UNAVAILABLE')
   return outcome
@@ -74,7 +110,7 @@ async function contact(db, uid, input) {
 async function settled(db, id) {
   for (let i = 0; i < 20; i++) {
     const order = await db.read('orders', id)
-    if (!order || order.privacyNumber || !claimOf(order)) return
+    if (!order || privacy.current(order) || !claimOf(order)) return
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
 }
@@ -94,21 +130,33 @@ async function share(db, uid, input) {
 // What a contact the passenger shared with may see: no phone numbers, no route history.
 async function shared(db, uid, input) {
   await member(db, uid)
-  const now = Date.now()
-  const [order] = await db.find('orders', { shareToken: input.token }, { limit: 1 })
-  check(order && order.shareUntil > now, '分享已失效', 'STATE_CHANGED')
-  const driver = order.driverId ? await db.read('drivers', order.driverId) : null
-  const live = order.driverId && active(order) ? await db.read('driverPresence', order.driverId) : null
-  return {
-    status: order.status,
-    pickup: order.pickupAddress,
-    destination: order.destinationAddress || '',
-    plate: driver?.plate || '',
-    model: driver?.vehicleModel || '',
-    driver: driver ? driver.name.slice(0, 1) + '师傅' : '',
-    location: live?.location && live.lastSeenAt >= now - leaseMs ? place(live.location, '车辆位置') : null,
-    updatedAt: live?.lastSeenAt || order.completedAt || order.cancelledAt || order.createdAt,
-  }
+  return db.runTransaction(
+    async (tx) => {
+      const now = Date.now()
+      const [order] = await tx.find('orders', { shareToken: input.token }, { limit: 1 })
+      check(order && order.shareUntil > now, '分享已失效', 'STATE_CHANGED')
+      const driver = order.driverId ? await tx.read('drivers', order.driverId) : null
+      const live = order.driverId && active(order) ? await tx.read('driverPresence', order.driverId) : null
+      return {
+        status: order.status,
+        pickup: order.pickupAddress,
+        destination: order.destinationAddress || '',
+        plate: driver?.plate || '',
+        model: driver?.vehicleModel || '',
+        driver: driver ? driver.name.slice(0, 1) + '师傅' : '',
+        location:
+          live?.activeOrderId === order._id && live?.location && live.lastSeenAt >= now - leaseMs
+            ? place(live.location, '车辆位置')
+            : null,
+        updatedAt:
+          (live?.activeOrderId === order._id && live?.lastSeenAt) ||
+          order.completedAt ||
+          order.cancelledAt ||
+          order.createdAt,
+      }
+    },
+    { readOnly: true },
+  )
 }
 // Request: { action: 'sos', id?: orderId, location?: Place }. Either party of the order may raise
 // it: the passenger of their own order, or the driver assigned to an open order. Without a usable
@@ -121,7 +169,26 @@ async function sos(db, uid, input) {
     'INVALID',
   )
   return transact(db, async (repo, now) => {
+    // member locks the caller until commit, serializing first delivery and all retries.
+    // The key stays private and survives erasure to suppress late replays.
     const user = await member(repo, uid)
+    const where = validPlace(input.location) ? repo.point(input.location) : null
+    const sosKey = input.incidentId
+      ? createHash('sha256')
+          .update(JSON.stringify([uid, input.incidentId]))
+          .digest('hex')
+      : null
+    if (sosKey) {
+      const [existing] = await repo.find('alerts', { sosKey }, { fields: ['_id'], limit: 1 })
+      if (existing) {
+        // Lock against a concurrent claim, resolution or account cleanup.
+        const row = await repo.read('alerts', existing._id)
+        if (input.freshFix && where && !row.handled && !row.locationErased && row.locationVersion < 2) {
+          await repo.update('alerts', row._id, { location: where, locationVersion: 2 })
+        }
+        return { received: true, reporter: row.reporter }
+      }
+    }
     const driver = user.driverId ? await repo.read('drivers', user.driverId) : null
     const driverId = driver?.boundOpenid === uid ? driver._id : ''
     let order = id ? await repo.read('orders', id) : null
@@ -130,8 +197,10 @@ async function sos(db, uid, input) {
     else if (order && driverId && order.driverId === driverId && active(order)) reporter = 'driver'
     else order = null
     if (!reporter) reporter = driverId && user.role === 'driver' ? 'driver' : 'passenger'
-    const where = input.location && validPlace(input.location) ? input.location : null
     await raise(repo, {
+      sosKey,
+      location: where,
+      locationVersion: where ? (input.freshFix ? 2 : 1) : 0,
       kind: 'sos',
       reporter,
       orderId: order?._id || '',
@@ -139,18 +208,7 @@ async function sos(db, uid, input) {
       passengerOpenid: order?.passengerOpenid || (reporter === 'passenger' ? uid : ''),
       // Without an order area, raise() uses the driver's.
       areaId: order?.areaId || '',
-      detail:
-        (reporter === 'driver' ? '司机' : '乘客') +
-        '发起紧急求助' +
-        (where
-          ? '，位置 ' +
-            where.name +
-            '（' +
-            where.longitude.toFixed(5) +
-            ',' +
-            where.latitude.toFixed(5) +
-            '）'
-          : ''),
+      detail: (reporter === 'driver' ? '司机' : '乘客') + '发起紧急求助',
       createdAt: now,
     })
     return { received: true, reporter }
@@ -187,7 +245,10 @@ const defaultFaq = [
     q: '证照快到期了怎么办？',
     a: '在「司机资料」上传新证照并填写有效期，审核通过后生效。证照过期后不能接单。',
   },
-  { q: '遇到紧急情况怎么办？', a: '点「紧急求助」可拨打 110，平台会同时收到您的位置。' },
+  {
+    q: '遇到紧急情况怎么办？',
+    a: '点「紧急求助」可选择通知平台并拨打 110，或仅通知平台。确认后立即发送求助，获取定位后会尝试补充位置。',
+  },
 ]
 async function help(db, uid) {
   await member(db, uid)

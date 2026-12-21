@@ -79,20 +79,8 @@ function provider() {
   return providers[name]
 }
 
-/** @param {(phone: string, code: string) => Promise<void>} [send] */
-async function sendCode(db, uid, phone, send) {
-  check(validPhone(phone), '请输入正确的手机号', 'INVALID')
-  if (isTestPhone(phone)) {
-    await transact(db, async (repo) => {
-      const user = await repo.read('users', uid)
-      check(!user || user.status === 'active', '账号不可用，请联系客服')
-    })
-    return { resendAfter: RESEND / 1000 }
-  }
-  const deliver = send || provider()
-  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
-  const hash = digest(phone, code)
-  const challenge = crypto.randomUUID()
+// Applies every limit and stores the challenge in one transaction, before anything is sent.
+async function reserve(db, uid, phone, hash, challenge) {
   await transact(db, async (repo, now) => {
     const user = await repo.read('users', uid)
     check(!user || user.status === 'active', '账号不可用，请联系客服')
@@ -144,6 +132,23 @@ async function sendCode(db, uid, phone, send) {
       count: userCount + 1,
     })
   })
+}
+
+/** @param {(phone: string, code: string) => Promise<void>} [send] */
+async function sendCode(db, uid, phone, send) {
+  check(validPhone(phone), '请输入正确的手机号', 'INVALID')
+  if (isTestPhone(phone)) {
+    await transact(db, async (repo) => {
+      const user = await repo.read('users', uid)
+      check(!user || user.status === 'active', '账号不可用，请联系客服')
+    })
+    return { resendAfter: RESEND / 1000 }
+  }
+  const deliver = send || provider()
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+  const hash = digest(phone, code)
+  const challenge = crypto.randomUUID()
+  await reserve(db, uid, phone, hash, challenge)
   try {
     await deliver(phone, code)
   } catch (error) {

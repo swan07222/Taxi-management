@@ -2,10 +2,11 @@
 // 指派 mode: the server offers each call to one driver at a time, best ranked first. A driver who
 // declines or does not answer in time is skipped and the call passes to the next one.
 const { leaseMs } = require('./contracts')
-const { dispatchRadius } = require('./dispatch')
+const { dispatchRadius, canOffer } = require('./dispatch')
 const { rank } = require('./areas')
 const { check } = require('./errors')
-const { transact } = require('./repository')
+const { dispatchTransaction } = require('./notifications')
+const { expiryState } = require('./documents')
 const { driverFor } = require('./drivers')
 const { requireTerms } = require('./terms')
 const { bumpDriver } = require('./scores')
@@ -20,7 +21,16 @@ async function ranked(repo, order, settings, rules, now, exclude) {
   const radius = dispatchRadius(settings?.radiusMeters)
   // Candidates are free, fresh and not holding another live assignment.
   const rows = repo.candidates
-    ? await repo.candidates(order.pickup, radius, now - leaseMs, exclude, order.passenger, now)
+    ? await repo.candidates(
+        order.pickup,
+        radius,
+        now - leaseMs,
+        exclude,
+        order.passenger,
+        now,
+        order.areaId || '',
+        order.id,
+      )
     : []
   const list = rows
     .filter((row) => !row.areaId || !order.areaId || row.areaId === order.areaId)
@@ -39,7 +49,21 @@ async function best(repo, order, settings, rules, now, exclude) {
   for (const candidate of list.slice(0, 5)) {
     if (!repo.find) return candidate
     const d = await repo.read('drivers', candidate.id)
-    if (!d || d.activeOrderId) continue
+    if (!d || expiryState(d.expiry, now).expired.length) continue
+    const live = await repo.read('driverPresence', candidate.id)
+    if (
+      !canOffer(
+        d,
+        live,
+        order.passenger,
+        order.areaId,
+        order.pickup,
+        settings?.radiusMeters,
+        now - leaseMs,
+      ) ||
+      (await repo.read('declines', order.id + ':' + candidate.id))
+    )
+      continue
     const held = await repo.find(
       'orders',
       { status: 'pending', assignedTo: candidate.id, assignedUntil: repo.command.gt(now) },
@@ -94,6 +118,7 @@ async function assignNext(repo, order, settings, rules, now, skip = '') {
   const assignedUntil = Math.min(order.expiresAt, now + rules.assignSeconds * 1000)
   await repo.update('orders', order.id, {
     assignedTo: chosen.id,
+    alertsChecked: false,
     assignedUntil,
     assignTried: [...tried, chosen.id],
     assignCheckedAt: now,
@@ -103,6 +128,7 @@ async function assignNext(repo, order, settings, rules, now, skip = '') {
   order.assignTried = [...tried, chosen.id]
   order.assignCheckedAt = now
   await bumpDriver(repo, chosen.id, (s) => s.assigned++, now)
+  repo.queueDriverAlert?.(order.id, { driverId: chosen.id, assignedUntil })
   return chosen.id
 }
 // An assigned driver ran out of time: count the miss and offer the call to the next driver.
@@ -148,8 +174,8 @@ async function retryUnassigned(repo, order, now) {
   return !!(await assignNext(repo, order, settings, dispatch, now))
 }
 
-async function decline(db, uid, input) {
-  return transact(db, async (repo, now) => {
+async function decline(db, uid, input, cloud = undefined) {
+  return dispatchTransaction(db, cloud, async (repo, now) => {
     const user = await repo.read('users', uid)
     const d = await driverFor(repo, uid, user)
     requireTerms(user)
@@ -180,44 +206,41 @@ async function decline(db, uid, input) {
 }
 // Timer: pass on calls whose assigned driver did not answer, then try calls nobody holds, so a
 // passenger who put the app away still gets a driver who comes on duty.
-async function sweepAssignments(db) {
+async function sweepAssignments(db, cloud = undefined) {
   if (!db.staleAssignments) return { passed: 0, assignFailures: 0 }
-  const result = await passStale(db)
-  if (!db.unassignedCalls) return result
-  const now = Date.now()
-  const ids = await db.unassignedCalls(now, now - retryMs, 100)
-  let retried = 0
-  for (const id of ids) {
-    try {
-      await transact(db, async (repo, at) => {
-        const row = await repo.read('orders', id)
-        if (row?.status === 'pending' && (await retryUnassigned(repo, decode(row), at))) retried++
-      })
-    } catch (error) {
-      result.assignFailures++
-      console.error(
-        JSON.stringify({ event: 'assign.retry_failed', order: id, code: error.code || error.name }),
-      )
-    }
-  }
-  return { ...result, retried }
-}
-async function passStale(db) {
-  const ids = await db.staleAssignments(Date.now(), 200)
-  let passed = 0
+  const sends = []
   let assignFailures = 0
-  for (const id of ids) {
-    try {
-      await transact(db, async (repo, now) => {
-        const row = await repo.read('orders', id)
-        if (row?.status === 'pending' && (await passOn(repo, decode(row), now))) passed++
-      })
-    } catch (error) {
-      assignFailures++
-      console.error(JSON.stringify({ event: 'assign.failed', order: id, code: error.code || error.name }))
+  async function processBatch(ids, attempt, event) {
+    let changed = 0
+    for (const id of ids) {
+      try {
+        const updated = await dispatchTransaction(
+          db,
+          cloud,
+          async (repo, now) => {
+            const row = await repo.read('orders', id)
+            return row?.status === 'pending' && attempt(repo, decode(row), now)
+          },
+          sends,
+        )
+        if (updated) changed++
+      } catch (error) {
+        assignFailures++
+        console.error(JSON.stringify({ event, order: id, code: error.code || error.name }))
+      }
     }
+    return changed
   }
-  return { passed, assignFailures }
+  try {
+    const passed = await processBatch(await db.staleAssignments(Date.now(), 200), passOn, 'assign.failed')
+    if (!db.unassignedCalls) return { passed, assignFailures }
+    const now = Date.now()
+    const ids = await db.unassignedCalls(now, now - retryMs, 100)
+    const retried = await processBatch(ids, retryUnassigned, 'assign.retry_failed')
+    return { passed, assignFailures, retried }
+  } finally {
+    await Promise.all(sends)
+  }
 }
 module.exports = {
   assignNext,

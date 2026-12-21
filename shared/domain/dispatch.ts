@@ -15,6 +15,8 @@ export interface Driver {
   activeId: string
 }
 export type Status = 'pending' | 'accepted' | 'arrived' | 'riding' | 'completed' | 'cancelled' | 'expired'
+export type DispatchPointKind =
+  'free' | 'paused' | 'busy' | Exclude<Status, 'cancelled' | 'completed' | 'expired'>
 export type Role = 'passenger' | 'driver'
 // Grab: nearby drivers race for the call. Assign: the service offers it to one ranked driver at a time.
 export type DispatchMode = 'grab' | 'assign'
@@ -175,7 +177,11 @@ export function active(order: Pick<Order, 'status'>) {
 export function dispatchRadius(metres: number) {
   return Number.isFinite(metres) && metres > 0 ? Math.min(2500, metres) : 0
 }
-export function eligible(driver: Driver, pickup: Place, radius: number) {
+export function eligible(
+  driver: Pick<Driver, 'enabled' | 'online' | 'activeId' | 'place'>,
+  pickup: Place,
+  radius: number,
+) {
   const limit = dispatchRadius(radius)
   return (
     driver.enabled &&
@@ -183,6 +189,55 @@ export function eligible(driver: Driver, pickup: Place, radius: number) {
     !driver.activeId &&
     limit > 0 &&
     distance(driver.place, pickup) <= limit + 1e-7
+  )
+}
+// Both automatic and staff dispatch recheck the locked driver and presence before assigning.
+export function canOffer(
+  driver: {
+    status: string
+    online: boolean
+    paused?: boolean
+    dispatchEnabled?: boolean
+    activeOrderId?: string
+    boundOpenid?: string
+    areaId?: string
+  } | null,
+  live: {
+    online: boolean
+    status: string
+    lastSeenAt: number
+    activeOrderId?: string
+    location?: Place
+  } | null,
+  passenger: string,
+  areaId: string | undefined,
+  pickup: Place,
+  radius: number,
+  cutoff: number,
+) {
+  if (
+    !driver?.boundOpenid ||
+    driver.boundOpenid === passenger ||
+    (areaId && driver.areaId && driver.areaId !== areaId)
+  )
+    return false
+  if (
+    !live?.online ||
+    live.status !== 'active' ||
+    !live.location ||
+    live.activeOrderId ||
+    !(live.lastSeenAt >= cutoff)
+  )
+    return false
+  return eligible(
+    {
+      enabled: driver.status === 'active' && driver.dispatchEnabled !== false,
+      online: driver.online && !driver.paused,
+      activeId: driver.activeOrderId || '',
+      place: live.location,
+    },
+    pickup,
+    radius,
   )
 }
 // Call with the order and account reservations locked in the same transaction.

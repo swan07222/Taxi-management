@@ -1,6 +1,6 @@
 const { transact } = require('./repository')
 const { decode, expire } = require('./model')
-const { finishDeletion } = require('./deletion')
+const { finishDeletion, deleteAccount, removeFiles } = require('./deletion')
 const { watchTrips } = require('./trips')
 
 // A bounded bulk sweep handles bursts without one transaction per passenger.
@@ -100,7 +100,7 @@ async function drainIndividually(db, cutoff, checked) {
   if (stuck.length) console.error(JSON.stringify({ event: 'expiry.stuck', orders: stuck.slice(0, 20) }))
   return { checked, failed }
 }
-async function sweep(db) {
+async function sweep(db, storage = undefined) {
   const result = await drain(db, Date.now())
   let cleanupFailed = 0
   if (db.clearExpiredCodes) await db.clearExpiredCodes(Date.now())
@@ -113,6 +113,20 @@ async function sweep(db) {
       cleanupFailed++
     }
   }
+  const deferred = await db.find(
+    'users',
+    { status: 'erase_pending' },
+    { fields: ['_id', 'deletedAt'], limit: 50 },
+  )
+  for (const row of deferred) {
+    try {
+      await deleteAccount(db, row._id, storage, row.deletedAt)
+    } catch (error) {
+      if (error.code !== 'ACTIVE_ORDER') cleanupFailed++
+    }
+  }
+  if (storage && db.claimUploads)
+    cleanupFailed += await removeFiles(db, storage, await db.claimUploads(Date.now()))
   let watched = { silentTrips: 0 }
   try {
     watched = await watchTrips(db, transact)

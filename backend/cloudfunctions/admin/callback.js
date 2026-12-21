@@ -21,14 +21,8 @@ async function callRecord(db, headers, body) {
   const url = text(body.url, 500)
   if (url && !url.startsWith('https://')) return { status: 400, body: { message: 'invalid' } }
   const seconds = Number.isSafeInteger(body.seconds) && body.seconds >= 0 ? body.seconds : 0
-  const order = (await db.find('orders', { privacyBinding: bindingId }, { limit: 1, fields: ['_id'] }))[0]
-  await db.set('recordings', 'call:' + callId, {
-    orderId: order?._id || null,
-    callId,
-    url: url || null,
-    seconds,
-    createdAt: Date.now(),
-  })
+  const saved = await db.saveRecording(bindingId, callId, url || null, seconds, Date.now())
+  if (!saved) return { status: 409, body: { message: 'conflicting call' } }
   return { status: 200, body: { ok: true } }
 }
 module.exports = { callRecord, authorized }

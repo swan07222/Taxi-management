@@ -58,39 +58,35 @@ async function finishDeletion(db, uid, token, batches = Infinity) {
   })
 }
 
-// Cloud storage file IDs held by a driver record: papers, papers waiting for review and the avatar.
-function driverFiles(driver) {
-  const ids = [
-    ...Object.values(driver?.photos || {}),
-    ...Object.values(driver?.changes?.photos || {}),
-    driver?.avatar,
-  ]
-  return [...new Set(ids.filter((id) => typeof id === 'string' && id.startsWith('cloud://')))]
-}
-// Delete after commit. A storage failure never undoes the account deletion; the IDs are logged
-// for a manual cleanup instead.
-async function removeFiles(storage, files) {
-  if (!files.length) return
-  if (typeof storage?.deleteFile !== 'function') {
-    console.warn(JSON.stringify({ event: 'deletion.files_queued', files }))
-    return
+// Only IDs claimed from the ownership ledger are ever sent to privileged storage.
+async function removeFiles(db, storage, files) {
+  if (!files.length || !storage?.deleteFile) return 0
+  let remaining = files.length
+  for (let i = 0; i < files.length; i += 30) {
+    const batch = files.slice(i, i + 30)
+    try {
+      const { fileList = [] } = await storage.deleteFile({ fileList: batch })
+      for (const entry of fileList) {
+        if (entry.status === 0 && batch.includes(entry.fileID)) {
+          await db.remove('uploads', entry.fileID)
+          remaining--
+        }
+      }
+    } catch {
+      // Claims expire so the timer retries after an outage or a crash.
+    }
   }
-  try {
-    const { fileList = [] } = (await storage.deleteFile({ fileList: files })) || {}
-    const failed = fileList.filter((f) => f.status !== 0).map((f) => f.fileID)
-    if (failed.length) console.error(JSON.stringify({ event: 'deletion.files_failed', files: failed }))
-  } catch (error) {
-    console.error(
-      JSON.stringify({ event: 'deletion.files_failed', files, reason: error?.errCode || error?.name }),
-    )
-  }
+  if (remaining) console.warn(JSON.stringify({ event: 'deletion.files_pending', count: remaining }))
+  return remaining
 }
 
-async function deleteAccount(db, uid, storage = undefined) {
+async function deleteAccount(db, uid, storage = undefined, replayAt = undefined) {
   let files = []
   const token = await transact(db, async (repo, now) => {
     files = []
     const user = await repo.read('users', uid)
+    // A stale sweep can run after another worker finishes and the identity registers again.
+    if (replayAt !== undefined && (!user || user.createdAt > replayAt)) return null
     check(user, '账号不存在', 'INVALID')
     if (user.status === 'deleting') return user.token
     if (user.activeOrderId) {
@@ -104,7 +100,7 @@ async function deleteAccount(db, uid, storage = undefined) {
       check(!driver || driver.boundOpenid === uid, '司机账号不一致', 'STATE_CHANGED')
       if (await repo.read('driverPresence', driverId)) await repo.remove('driverPresence', driverId)
       if (driver) {
-        files = driverFiles(driver)
+        await repo.eraseDriverSos(driverId, uid)
         // repo.set keeps columns it is not given, so name every personal column explicitly.
         await repo.set('drivers', driverId, {
           status: 'deleted',
@@ -143,12 +139,13 @@ async function deleteAccount(db, uid, storage = undefined) {
     }
     if (await repo.read('smsCodes', uid)) await repo.remove('smsCodes', uid)
     // Kept outside backups so a restore can erase this account again (see maintenance-worker).
-    await repo.add('deletionLog', uid, { requestedAt: now })
+    files = await repo.detachUploads(uid, now)
+    await repo.recordDeletion(uid, replayAt ?? now)
     const token = randomUUID()
     await repo.set('users', uid, {
       status: 'deleting',
       token,
-      blocked: user.status === 'blocked',
+      blocked: user.status === 'blocked' || user.blocked === true,
       flagged: user.flagged === true,
       nickname: null,
       stats: null,
@@ -157,8 +154,9 @@ async function deleteAccount(db, uid, storage = undefined) {
     })
     return token
   })
-  await removeFiles(storage, files)
+  if (!token) return { deleted: false }
+  await removeFiles(db, storage, files)
   await finishDeletion(db, uid, token)
   return { deleted: true }
 }
-module.exports = { deleteAccount, finishDeletion, driverFiles }
+module.exports = { deleteAccount, finishDeletion, removeFiles }

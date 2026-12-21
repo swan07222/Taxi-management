@@ -1,6 +1,6 @@
 // @ts-check
 // Driver and passenger counters. Call inside the transaction that changed the order.
-const { stats, serviceScore } = require('./quality')
+const { passengerDefaults, stats, serviceScore } = require('./quality')
 
 /**
  * @param {*} repo
@@ -16,7 +16,6 @@ async function bumpDriver(repo, driverId, change, now, extra = {}) {
   change(s)
   await repo.update('drivers', driverId, { stats: s, score: serviceScore(s, now), ...extra })
 }
-const passengerDefaults = { orders: 0, completed: 0, cancelled: 0, complaints: 0 }
 /** @param {*} repo @param {string} uid @param {(s: typeof passengerDefaults) => void} change */
 async function bumpPassenger(repo, uid, change, extra = {}) {
   if (!uid) return

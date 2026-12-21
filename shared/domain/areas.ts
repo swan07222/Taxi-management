@@ -1,6 +1,7 @@
 // Service areas and recorded routes. Coordinates are GCJ-02 degrees, as everywhere else.
 // Self-contained so the staff service can use it without the order rules.
 import type { DispatchMode } from './dispatch'
+import type { TripMeasure } from './fare'
 export type { DispatchMode }
 type Point = { latitude: number; longitude: number }
 // Same 6371 km sphere as dispatch.ts.
@@ -134,27 +135,47 @@ export function trackMeters(track: Track) {
 // Fastest plausible taxi speed, in metres per second (150 km/h). Location reports are driver
 // input: a point that implies more than this from the previous one is GPS noise or spoofing.
 export const maxSpeed = 150 / 3.6
+// Older bookings have only the stored track. Newer ones keep the distance before thinning.
+export function driven(order: { tripMeters?: number; route?: Track }) {
+  const meters = order.tripMeters
+  if (typeof meters === 'number' && Number.isFinite(meters)) return meters
+  return trackMeters(Array.isArray(order.route) ? order.route : [])
+}
+// Staff stop the clock at the last report. A driver stops it at drop-off.
+export function tripMeasure(meters: number, startedAt: number, end: number, arrivedAt?: number): TripMeasure {
+  const seconds = Math.max(0, (end - startedAt) / 1000)
+  return {
+    meters: Math.round(Math.min(meters, seconds * maxSpeed)),
+    seconds,
+    waitSeconds: arrivedAt ? Math.max(0, (startedAt - arrivedAt) / 1000) : 0,
+    startedAt,
+  }
+}
 // GPS jitter allowed on top of maxSpeed, so two quick reports a few metres apart still count.
 export const jumpSlackMeters = 100
+function withinSpeed(moved: number, elapsed: number) {
+  return moved <= (Math.max(0, elapsed) / 1000) * maxSpeed + jumpSlackMeters
+}
 export function plausible(from: [number, number, number], p: Point, at: number) {
   const moved = distance({ longitude: from[0], latitude: from[1] }, p)
-  return moved <= (Math.max(0, at - from[2]) / 1000) * maxSpeed + jumpSlackMeters
+  return withinSpeed(moved, at - from[2])
 }
 // Add a point when the car has moved enough to matter; thin the middle when the route is full.
 // An implausible jump is dropped: the route, and the running distance built from it, stay put.
 // So is a report stamped before the last point: two reports racing for the order lock can commit
 // out of order, and an older point would make the route run backwards in time.
 export function extend(track: Track, p: Point, at: number, minMeters = 25): Track {
+  return appendLeg(track, p, at, minMeters)?.route ?? track
+}
+export function appendLeg(track: Track, p: Point, at: number, minMeters = 25) {
   const last = track[track.length - 1]
-  if (last) {
-    if (at < last[2]) return track
-    const moved = distance({ longitude: last[0], latitude: last[1] }, p)
-    if (moved < minMeters) return track
-    if (!plausible(last, p, at)) return track
-  }
-  let next: Track = [...track, [p.longitude, p.latitude, at]]
+  if (last && at < last[2]) return null
+  const point: Track[number] = [p.longitude, p.latitude, at]
+  const meters = last ? legMeters(last, point) : 0
+  if (last && (meters < minMeters || !withinSpeed(meters, at - last[2]))) return null
+  let next: Track = [...track, point]
   if (next.length > trackLimit) next = next.filter((_, i) => i === 0 || i === next.length - 1 || i % 2 === 1)
-  return next
+  return { route: next, meters }
 }
 // Risk thresholds shared by the server checks and the staff console text.
 export const risk = {

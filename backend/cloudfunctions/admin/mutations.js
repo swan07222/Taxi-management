@@ -17,7 +17,7 @@ async function releaseOffers(tx, driverId) {
   for (const row of held)
     await tx.update('orders', row._id, { assignedTo: '', assignedUntil: null, assignCheckedAt: 0 })
 }
-async function saveDriver(tx, { id, data }, admin, role) {
+async function saveDriver(tx, { id, data }, _admin, role) {
   const fields = driverInput(data)
   const record = await tx.read('drivers', id)
   requireValue(
@@ -30,8 +30,26 @@ async function saveDriver(tx, { id, data }, admin, role) {
   return '更新车辆及司机资料'
 }
 
+const { randomUUID } = require('node:crypto')
+function checkRevision(record, revision) {
+  requireValue(!!revision && revision === record.reviewRevision, '资料已更新，请刷新并重新核对')
+}
 // Apply or refuse the plate, model, seats and papers a driver submitted from the Mini Program.
-async function reviewChange(tx, input, admin, role) {
+const { ownedUploads } = require('./postgres.cjs')
+async function verifyPapers(tx, record, photos) {
+  const files = await ownedUploads(tx, record.boundOpenid, photos)
+  const ids = Object.values(files)
+  requireValue(ids.length === Object.keys(photos || {}).length, '证件来源无法核实，请重新上传')
+  if (ids.length) {
+    const confirmed = await tx.find(
+      'confirmedUploads',
+      { _id: tx.command.in(ids) },
+      { fields: ['_id'], limit: ids.length },
+    )
+    requireValue(confirmed.length === ids.length, '证件上传未确认，请重新上传')
+  }
+}
+async function reviewChange(tx, input, _admin, role) {
   const { id } = input
   requireValue(typeof input.approve === 'boolean')
   const record = await tx.read('drivers', id)
@@ -40,13 +58,15 @@ async function reviewChange(tx, input, admin, role) {
     '变更不存在或已处理',
   )
   inScope(role, record.areaId)
+  checkRevision(record, input.revision)
   if (!input.approve) {
     const reason = value(input.reason, 60)
     await tx.update('drivers', id, { changes: null, changedAt: null, changeReason: reason })
     return '驳回资料变更：' + reason
   }
   const c = record.changes
-  const patch = { changes: null, changedAt: null, changeReason: '' }
+  await verifyPapers(tx, record, c.photos)
+  const patch = { reviewRevision: randomUUID(), changes: null, changedAt: null, changeReason: '' }
   if (c.plate || c.vehicleModel) {
     requireValue(!record.activeOrderId, '司机正在接单中，请稍后审核')
     const fields = driverInput({
@@ -59,18 +79,20 @@ async function reviewChange(tx, input, admin, role) {
     if (await tx.read('driverPresence', id)) await tx.update('driverPresence', id, { plate: fields.plate })
   }
   if (c.seats) patch.seats = c.seats
+  if (c.photos?.face || c.photos?.idCard) patch.faceCheck = null
   if (c.photos) patch.photos = { ...(record.photos || {}), ...c.photos }
   if (c.expiry) patch.expiry = { ...(record.expiry || {}), ...c.expiry }
   await tx.update('drivers', id, patch)
   return '通过资料变更：' + Object.keys(c).join(',')
 }
 
-async function reviewDriver(tx, input, admin, role) {
+async function reviewDriver(tx, input, _admin, role) {
   const { id } = input
   requireValue(typeof input.approve === 'boolean')
   const record = await tx.read('drivers', id)
   requireValue(record && record.status === 'pending', '申请不存在或已处理')
   inScope(role, record.areaId)
+  checkRevision(record, input.revision)
   const reviewedAt = Date.now()
   // The reviewer may set the service area while approving. A limited role only to its own areas.
   const areaId = input.approve && input.areaId ? value(input.areaId, 100) : ''
@@ -80,6 +102,7 @@ async function reviewDriver(tx, input, admin, role) {
     requireValue(await tx.read('areas', areaId), '区域不存在')
   }
   if (input.approve) {
+    await verifyPapers(tx, record, record.photos)
     const user = await tx.read('users', record.boundOpenid)
     requireValue(
       user &&
@@ -100,14 +123,14 @@ async function reviewDriver(tx, input, admin, role) {
   return '驳回：' + reason
 }
 
-async function changeStatus(tx, { id, action, enabled, reason: note }, admin, role) {
+async function changeStatus(tx, { id, action, enabled, reason: note }, _admin, role) {
   requireValue(typeof enabled === 'boolean')
   const driver = action === 'driverStatus'
   const table = driver ? 'drivers' : 'users'
   const record = await tx.read(table, id)
   requireValue(
     record &&
-      record.status !== 'deleting' &&
+      !['deleting', 'erase_pending'].includes(record.status) &&
       (driver || record.role === 'passenger') &&
       !record.activeOrderId,
     '账号类型不符或已有进行中的订单',
@@ -131,7 +154,7 @@ async function changeStatus(tx, { id, action, enabled, reason: note }, admin, ro
 }
 
 // Per-driver dispatch eligibility and service area.
-async function driverRules(tx, { id, dispatchEnabled, areaId }, admin, role) {
+async function driverRules(tx, { id, dispatchEnabled, areaId }, _admin, role) {
   requireValue(typeof dispatchEnabled === 'boolean')
   const record = await tx.read('drivers', id)
   requireValue(record && ['active', 'disabled'].includes(record.status), '司机不存在')
@@ -169,11 +192,13 @@ async function banDriver(tx, { id, reason: note }, admin, role) {
 }
 
 // The result of comparing the face photo with the ID card, by staff or a verification provider.
-async function faceCheck(tx, { id, passed, note }, admin, role) {
+async function faceCheck(tx, { id, passed, note, revision }, admin, role) {
   requireValue(typeof passed === 'boolean')
   const record = await tx.read('drivers', id)
   requireValue(record && record.status !== 'deleted', '司机不存在')
   inScope(role, record.areaId)
+  checkRevision(record, revision)
+  if (passed) await verifyPapers(tx, record, record.photos)
   const result = { passed, note: value(note ?? '', 60, true), by: admin._id, at: Date.now(), source: 'staff' }
   await tx.update('drivers', id, { faceCheck: result })
   return (passed ? '人脸核验通过' : '人脸核验未通过') + (result.note ? '：' + result.note : '')
@@ -187,7 +212,7 @@ async function passengerInScope(tx, role, uid) {
   })
   inScope(role, rides.length ? role.scope[0] : '')
 }
-async function flagPassenger(tx, { id, flagged }, admin, role) {
+async function flagPassenger(tx, { id, flagged }, _admin, role) {
   requireValue(typeof flagged === 'boolean')
   const record = await tx.read('users', id)
   requireValue(record && record.role === 'passenger', '乘客不存在')
@@ -211,7 +236,7 @@ async function saveSettings(tx, { data }) {
 }
 
 // Ends the caller's current sessions, including the one sending this request.
-async function logout(tx, input, admin) {
+async function logout(tx, _input, admin) {
   await tx.update('admins', admin._id, { sessionVersion: (admin.sessionVersion ?? 0) + 1 })
   return '退出登录'
 }

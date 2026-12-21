@@ -5,7 +5,7 @@ const { sections, builtin, roleOf, actionsFor, deny } = require('./operations')
 
 const lockAfter = 5
 const lockMs = 15 * 60000
-const page = 20
+const { pageOf, pageSize } = require('./pagination')
 
 /**
  * Counts this attempt against the account under its row lock before the password is compared,
@@ -66,7 +66,7 @@ async function staffList(db, { offset = 0 }) {
     {
       fields: ['_id', 'username', 'staffRole', 'status', 'createdAt', 'lastLoginAt', 'lockedUntil'],
       sort: [['username', 'asc']],
-      limit: page,
+      limit: pageSize,
       offset,
     },
   )
@@ -81,25 +81,12 @@ async function staffList(db, { offset = 0 }) {
       lastLoginAt: r.lastLoginAt || '',
       locked: r.lockedUntil > now,
     })),
-    more: rows.length === page,
+    more: rows.length === pageSize,
   }
 }
 
-async function logins(db, { offset = 0 }) {
-  requireValue(Number.isSafeInteger(offset) && offset >= 0)
-  const rows = await db.find(
-    'adminLogins',
-    {},
-    {
-      sort: [
-        ['createdAt', 'desc'],
-        ['_id', 'desc'],
-      ],
-      limit: page,
-      offset,
-    },
-  )
-  return { items: rows, more: rows.length === page }
+function logins(db, { offset = 0 }) {
+  return pageOf(db, 'adminLogins', {}, { offset })
 }
 
 async function roles(db) {

@@ -13,25 +13,24 @@ const { options, dispatchRules } = require('./config')
 
 // The newest active announcement for this role. Area targeting uses the driver's service area.
 async function announcementFor(repo, settings, role, areaId, now) {
-  const rows = repo.find
+  const c = repo.command
+  const [match] = repo.find
     ? await repo.find(
         'announcements',
-        { active: true },
+        c.and([
+          { active: true, audience: c.in(['all', role]) },
+          c.or([{ areaId: '' }, { areaId: areaId || '' }]),
+          c.or([{ expiresAt: null }, { expiresAt: c.gt(now) }]),
+        ]),
         {
           sort: [
             ['createdAt', 'desc'],
             ['_id', 'desc'],
           ],
-          limit: 20,
+          limit: 1,
         },
       )
     : []
-  const match = rows.find(
-    (a) =>
-      (a.audience === 'all' || a.audience === role) &&
-      (!a.areaId || a.areaId === areaId) &&
-      (!a.expiresAt || a.expiresAt > now),
-  )
   return match ? (match.title ? match.title + '：' : '') + match.content : settings?.announcement || ''
 }
 async function latestVersion(repo) {
@@ -101,6 +100,7 @@ async function bindPhone(db, uid, input) {
 async function login(db, uid) {
   const repo = db
   let user = await repo.read('users', uid)
+  check(user?.status !== 'erase_pending', '账号注销中', 'UNAUTHENTICATED')
   if (user?.status === 'deleting') {
     await finishDeletion(db, uid, user.token)
     user = await repo.read('users', uid)
@@ -198,4 +198,4 @@ async function login(db, uid) {
     version: await latestVersion(repo),
   }
 }
-module.exports = { login, acceptTerms, bindPhone }
+module.exports = { announcementFor, login, acceptTerms, bindPhone }

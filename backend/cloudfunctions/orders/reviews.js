@@ -21,10 +21,10 @@ const rateWithin = 7 * 86400000
 const complainWithin = 30 * 86400000
 
 async function rate(db, uid, input) {
-  const rating = ratingInput(input)
-  check(rating, '请选择 1 至 5 星评分', 'INVALID')
   return transact(db, async (repo, now) => {
     await member(repo, uid)
+    const rating = ratingInput(input, (await options(repo)).ratingTags)
+    check(rating, '请选择 1 至 5 星评分', 'INVALID')
     const order = await repo.read('orders', input.id)
     check(order?.passengerOpenid === uid, '订单不存在', 'INVALID')
     check(order.status === 'completed' && order.driverId, '行程结束后才能评价', 'STATE_CHANGED')
@@ -69,7 +69,7 @@ async function complain(db, uid, input) {
     const existing = repo.find
       ? await repo.find('tickets', { orderId: order._id, fromOpenid: uid, kind: 'complaint' }, { limit: 1 })
       : []
-    if (existing[0]) return { ticketId: existing[0]._id }
+    if (existing[0]) return { ticketId: existing[0]._id, duplicate: true }
     const areaId = await areaOf(repo, order.areaId, order.driverId)
     const ticketId = await repo.insert('tickets', {
       kind: 'complaint',

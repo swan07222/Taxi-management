@@ -5,6 +5,50 @@ const jwt = require('jsonwebtoken')
 const { createClient } = require('redis')
 const { connect } = require('./postgres.cjs')
 
+// Browser sockets carry staff-only SOS tickets in the protocol header.
+function readTicket(req, secret) {
+  const header = req.headers.authorization
+  const protocol = req.headers['sec-websocket-protocol']
+  const browser = protocol?.match(/^jdl-admin,\s*([\w.-]+)$/)
+  if (req.url !== '/live' || (protocol && !browser) || (!browser && !header?.startsWith('Bearer ')))
+    return null
+  const {
+    channels,
+    jti,
+    exp,
+    browser: admin,
+  } = jwt.verify(browser ? browser[1] : header.slice(7), secret, {
+    algorithms: ['HS256'],
+    audience: 'jdl-live',
+    maxAge: '10m',
+  })
+  if (Boolean(browser) !== Boolean(admin) || typeof jti !== 'string' || !jti || !Number.isInteger(exp))
+    return null
+  if (!Array.isArray(channels) || !channels.length || channels.length > 30) return null
+  const unique = new Set()
+  for (const channel of channels) {
+    if (typeof channel !== 'string' || !channel || unique.has(channel)) return null
+    if (admin && channel !== 'sos' && !channel.startsWith('sos:')) return null
+    unique.add(channel)
+  }
+  return { channels, jti, exp }
+}
+
+// Redis timeouts fail closed for both claims and health checks.
+async function cacheReply(operation, timeoutMs) {
+  let timer
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function gateway(secret, claim, ready = () => true) {
   if (!secret || Buffer.byteLength(secret) < 32) throw Error('Missing REALTIME_SECRET')
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128, perMessageDeflate: false })
@@ -41,75 +85,45 @@ function gateway(secret, claim, ready = () => true) {
       pending.clear()
     }, 150)
   }
+  function subscribe(ws, channels, exp) {
+    ws.alive = true
+    ws.expires = exp * 1000
+    for (const channel of channels) {
+      if (!groups.has(channel)) groups.set(channel, new Set())
+      groups.get(channel).add(ws)
+    }
+    ws.on('pong', () => {
+      ws.alive = true
+    })
+    ws.on('message', () => ws.terminate())
+    ws.on('error', () => ws.terminate())
+    ws.on('close', () => {
+      pending.delete(ws)
+      for (const channel of channels) {
+        const group = groups.get(channel)
+        group.delete(ws)
+        if (!group.size) groups.delete(channel)
+      }
+    })
+  }
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy())
     const reject = () => socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
     if (!available()) return socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
-    const header = req.headers.authorization
-    const protocol = req.headers['sec-websocket-protocol']
-    const browser = protocol?.match(/^jdl-admin,\s*([\w.-]+)$/)
-    if (req.url !== '/live' || (protocol && !browser) || (!browser && !header?.startsWith('Bearer ')))
-      return reject()
     try {
-      const {
-        channels,
-        jti,
-        exp,
-        browser: admin,
-      } = jwt.verify(browser ? browser[1] : header.slice(7), secret, {
-        algorithms: ['HS256'],
-        audience: 'jdl-live',
-        maxAge: '10m',
-      })
-      if (
-        Boolean(browser) !== Boolean(admin) ||
-        !Array.isArray(channels) ||
-        (admin && channels.some((c) => typeof c !== 'string' || (c !== 'sos' && !c.startsWith('sos:')))) ||
-        !channels.length ||
-        channels.length > 30 ||
-        channels.some((channel) => typeof channel !== 'string' || !channel) ||
-        new Set(channels).size !== channels.length ||
-        typeof jti !== 'string' ||
-        !jti ||
-        !Number.isInteger(exp)
-      )
-        return reject()
+      const ticket = readTicket(req, secret)
+      if (!ticket) return reject()
+      const { channels, jti, exp } = ticket
       handshakes.add(socket)
-      let claimed, timeout
+      let claimed
       try {
-        claimed = await Promise.race([
-          claim(jti, exp),
-          new Promise((resolve) => {
-            timeout = setTimeout(() => resolve(false), 4000)
-          }),
-        ])
+        claimed = await cacheReply(claim(jti, exp), 4000)
       } finally {
         handshakes.delete(socket)
-        clearTimeout(timeout)
       }
       if (socket.destroyed) return
       if (!claimed || !available() || exp * 1000 <= Date.now()) return reject()
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        ws.alive = true
-        ws.expires = exp * 1000
-        for (const channel of channels) {
-          if (!groups.has(channel)) groups.set(channel, new Set())
-          groups.get(channel).add(ws)
-        }
-        ws.on('pong', () => {
-          ws.alive = true
-        })
-        ws.on('message', () => ws.terminate())
-        ws.on('error', () => ws.terminate())
-        ws.on('close', () => {
-          pending.delete(ws)
-          for (const channel of channels) {
-            const group = groups.get(channel)
-            group.delete(ws)
-            if (!group.size) groups.delete(channel)
-          }
-        })
-      })
+      wss.handleUpgrade(req, socket, head, (ws) => subscribe(ws, channels, exp))
     } catch {
       if (!socket.destroyed) reject()
     }
@@ -174,19 +188,10 @@ async function start(db, redis, secret) {
     checkCache()
   }
   async function checkCache() {
-    let timeout
     try {
-      cacheHealthy =
-        (await Promise.race([
-          redis.ping(),
-          new Promise((resolve) => {
-            timeout = setTimeout(() => resolve(null), 3000)
-          }),
-        ])) === 'PONG'
+      cacheHealthy = (await cacheReply(redis.ping(), 3000)) === 'PONG'
     } catch {
       cacheHealthy = false
-    } finally {
-      clearTimeout(timeout)
     }
   }
   function close() {

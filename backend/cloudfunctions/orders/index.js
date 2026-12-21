@@ -11,12 +11,14 @@ const { check } = require('./errors')
 const { acceptance } = require('./terms')
 const { login, acceptTerms, bindPhone } = require('./session')
 const { deleteAccount } = require('./deletion')
+const { drainBindings } = require('./privacy')
 const { sweep } = require('./maintenance')
+const { reserveUpload } = require('./uploads')
 const { apply, application } = require('./drivers')
 const { profile, updateProfile, requestChange } = require('./profile')
 const { sendCode } = require('./sms')
 const { duty, report, nearby, driverAlert, pause } = require('./fleet')
-const { alertDrivers, deliver, retryNotifications } = require('./notifications')
+const { dispatchTransaction, deliver, retryNotifications } = require('./notifications')
 const { reverse } = require('./integrations')
 const { decline, sweepAssignments } = require('./assign')
 const { rate, complain, tickets, appeal, ratings, driverStats } = require('./reviews')
@@ -64,22 +66,24 @@ async function perform(db, uid, input, wechat, sms) {
       return sendCode(db, uid, input.phone, sms)
     case 'bindPhone':
       return bindPhone(db, uid, input)
+    case 'reserveUpload':
+      return reserveUpload(db, uid, input)
     case 'apply':
-      return apply(db, uid, input)
+      return apply(db, uid, input, wechat)
     case 'application':
       return application(db, uid)
     case 'profile':
       return profile(db, uid)
     case 'updateProfile':
-      return updateProfile(db, uid, input)
+      return updateProfile(db, uid, input, wechat)
     case 'requestChange':
-      return requestChange(db, uid, input)
+      return requestChange(db, uid, input, wechat)
     case 'deleteAccount':
       return deleteAccount(db, uid, wechat)
     case 'duty':
-      return duty(db, uid, input)
+      return duty(db, uid, input, wechat)
     case 'pause':
-      return pause(db, uid, input)
+      return pause(db, uid, input, wechat)
     case 'driverAlert':
       return driverAlert(db, uid)
     case 'report':
@@ -95,7 +99,7 @@ async function perform(db, uid, input, wechat, sms) {
     case 'feedback':
       return feedback(db, uid, input)
     case 'decline':
-      return decline(db, uid, input)
+      return decline(db, uid, input, wechat)
     case 'rate':
       return rate(db, uid, input)
     case 'complain':
@@ -125,15 +129,12 @@ async function perform(db, uid, input, wechat, sms) {
         if (view) return view
       }
       /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean, redispatched?: boolean }} */
-      const response = await db.runTransaction((repo) => handle(repo, uid, input))
-      // A new call, or one a driver handed back: wake drivers who subscribed to nearby calls.
-      if ((input.action === 'create' || response.redispatched) && response.status === 'pending') {
-        try {
-          await alertDrivers(wechat, db, response.id)
-        } catch {
-          log('warn', { event: 'driver.alert.failed', order: response.id })
-        }
-      }
+      const response = await dispatchTransaction(db, wechat, async (repo) => {
+        const result = await handle(repo, uid, input)
+        if ((input.action === 'create' || result.redispatched) && result.status === 'pending')
+          repo.queueDriverAlert(result.id)
+        return result
+      })
       delete response.redispatched
       if (response.notify) {
         delete response.notify
@@ -155,18 +156,24 @@ exports.main = async (event, context) => {
   const requestId = context?.request_id || context?.requestId || crypto.randomUUID()
   if (!OPENID && event?.Type === 'Timer' && event.TriggerName === 'expireOrders') {
     const db = (database ||= connect())
-    const [maintenance, notifications, assignments] = await Promise.allSettled([
-      sweep(db),
+    const [maintenance, notifications, assignments, revocations] = await Promise.allSettled([
+      sweep(db, cloud),
       retryNotifications(cloud, db),
-      sweepAssignments(db),
+      sweepAssignments(db, cloud),
+      drainBindings(db),
     ])
     const result = {
+      revocationFailures: revocations.status === 'fulfilled' ? revocations.value : 1,
       ...(maintenance.status === 'fulfilled' ? maintenance.value : { failed: 1, cleanupFailed: 1 }),
       ...(notifications.status === 'fulfilled' ? notifications.value : { notificationFailures: 1 }),
       ...(assignments.status === 'fulfilled' ? assignments.value : { assignFailures: 1 }),
     }
     const failed =
-      result.failed || result.cleanupFailed || result.notificationFailures || result.assignFailures
+      result.failed ||
+      result.cleanupFailed ||
+      result.notificationFailures ||
+      result.assignFailures ||
+      result.revocationFailures
     log(failed ? 'error' : 'remaining' in result && result.remaining ? 'warn' : 'info', {
       requestId,
       event: 'sweep',
