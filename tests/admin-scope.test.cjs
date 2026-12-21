@@ -1,0 +1,556 @@
+// Staff console: data scope, account hierarchy, login lockout, export audit and ticket privacy.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { issue } = require('../backend/cloudfunctions/admin/policy')
+const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+const staff = require('../backend/cloudfunctions/admin/staff')
+const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
+
+const secret = 'local-unit-test-secret-never-used-on-cloud'
+const password = 'local-test'
+const hash = bcrypt.hashSync(password, 4)
+const day = 86400000
+const nextYear = new Date(Date.now() + 365 * day).toISOString().slice(0, 10)
+const soon = new Date(Date.now() + 10 * day).toISOString().slice(0, 10)
+
+function useSecret(t) {
+  const saved = process.env.ADMIN_TOKEN_SECRET
+  process.env.ADMIN_TOKEN_SECRET = secret
+  t.after(() => {
+    if (saved === undefined) delete process.env.ADMIN_TOKEN_SECRET
+    else process.env.ADMIN_TOKEN_SECRET = saved
+  })
+}
+
+// In-memory tables with the query operators the staff service uses. Transactions run one at a
+// time, standing in for PostgreSQL row locks.
+function fixture() {
+  const tables = {
+    admins: {},
+    adminLogs: {},
+    adminLogins: {},
+    staffRoles: {},
+    areas: { n: { _id: 'n', name: '北区' }, s: { _id: 's', name: '南区' } },
+    drivers: {},
+    driverPresence: {},
+    users: {},
+    orders: {},
+    tickets: {},
+    alerts: {},
+    blacklist: {},
+    recordings: {},
+  }
+  function matches(row, query) {
+    if (typeof query === 'function') return query(row)
+    return Object.entries(query).every(([key, value]) =>
+      typeof value === 'function' ? value(row[key]) : (row[key] ?? '') === value,
+    )
+  }
+  let lock = Promise.resolve()
+  let serial = 0
+  const db = {
+    command: {
+      and: (queries) => (row) => queries.every((query) => matches(row, query)),
+      or: (queries) => (row) => queries.some((query) => matches(row, query)),
+      lt: (x) => (y) => y < x,
+      gte: (x) => (y) => y >= x,
+      lte: (x) => (y) => y <= x,
+      gt: (x) => (y) => y > x,
+      in: (values) => (y) => values.includes(y),
+      contains: (text) => (y) => typeof y === 'string' && y.includes(text),
+      range: (lo, hi) => (y) => y >= lo && y < hi,
+    },
+    runTransaction(fn) {
+      const result = lock.then(() => fn(db))
+      lock = result.catch(() => undefined)
+      return result
+    },
+    read: async (t, id) => structuredClone(tables[t][id] || null),
+    update: async (t, id, values) => Object.assign(tables[t][id], values),
+    set: async (t, id, values) => {
+      tables[t][id] = { ...values, _id: id }
+    },
+    remove: async (t, id) => {
+      delete tables[t][id]
+    },
+    insert: async (t, values) => {
+      const id = t + ++serial
+      tables[t][id] = { ...values, _id: id }
+      return id
+    },
+    count: async (t, q) => Object.values(tables[t]).filter((r) => matches(r, q)).length,
+    find: async (t, q, { sort = [], offset = 0, limit = 20, fields } = {}) => {
+      const rows = Object.values(tables[t]).filter((r) => matches(r, q))
+      rows.sort((a, b) => {
+        for (const [k, dir] of sort)
+          if (a[k] !== b[k]) return (a[k] < b[k] ? -1 : 1) * (dir === 'asc' ? 1 : -1)
+        return 0
+      })
+      return rows
+        .slice(offset, offset + limit)
+        .map((r) => structuredClone(fields ? Object.fromEntries(fields.map((k) => [k, r[k]])) : r))
+    },
+  }
+  return { db, tables }
+}
+
+async function account(tables, id, staffRole, extra = {}) {
+  tables.admins[id] = {
+    _id: id,
+    username: id,
+    staffRole,
+    status: 'active',
+    sessionVersion: 0,
+    passwordHash: hash,
+    ...extra,
+  }
+  return 'Bearer ' + (await issue(tables.admins[id], password))
+}
+
+// Two areas, north (n) and south (s), with a driver, an order, a ticket and an alert in each.
+function seed(tables) {
+  const papers = { license: nextYear, vehicleLicense: nextYear, permit: nextYear, insurance: nextYear }
+  const numbers = { dn: 1, ds: 2, dx: 3, ap: 4 }
+  const driver = (id, areaId, status = 'active') => ({
+    _id: id,
+    name: '王师傅',
+    plate: '吉H1234' + numbers[id],
+    vehicleModel: '捷达',
+    phone: '1390000000' + numbers[id],
+    status,
+    areaId,
+    expiry: papers,
+    createdAt: 1,
+    stats: { cancels: [] },
+  })
+  tables.drivers.dn = driver('dn', 'n')
+  tables.drivers.ds = driver('ds', 's')
+  tables.drivers.dx = driver('dx', '')
+  tables.drivers.ap = { ...driver('ap', '', 'pending'), boundOpenid: 'u' }
+  tables.users.p = { _id: 'p', role: 'passenger', status: 'active', phone: '13800000000', createdAt: 1 }
+  const order = (id, areaId, extra = {}) => ({
+    _id: id,
+    areaId,
+    status: 'cancelled',
+    driverId: areaId === 'n' ? 'dn' : 'ds',
+    passengerOpenid: 'p',
+    passengerPhone: '13800000000',
+    createdAt: Date.now(),
+    cancelledAt: 5000,
+    pickup: { longitude: 129.5, latitude: 42.9 },
+    pickupAddress: areaId + ' 站',
+    ...extra,
+  })
+  tables.orders.on = order('on', 'n')
+  tables.orders.os = order('os', 's')
+  const ticket = (id, areaId, orderId) => ({
+    _id: id,
+    kind: 'complaint',
+    orderId,
+    areaId,
+    fromRole: 'passenger',
+    fromOpenid: 'p',
+    passengerOpenid: 'p',
+    driverId: areaId === 'n' ? 'dn' : 'ds',
+    category: '绕路',
+    content: '司机绕路',
+    status: 'open',
+    history: [],
+    createdAt: 10,
+  })
+  tables.tickets.tn = ticket('tn', 'n', 'on')
+  tables.tickets.ts = ticket('ts', 's', 'os')
+  tables.alerts.an = {
+    _id: 'an',
+    kind: 'sos',
+    orderId: 'on',
+    areaId: 'n',
+    detail: '求助',
+    handled: false,
+    createdAt: 1,
+  }
+  tables.alerts.as = {
+    _id: 'as',
+    kind: 'sos',
+    orderId: 'os',
+    areaId: 's',
+    detail: '求助',
+    handled: false,
+    createdAt: 2,
+  }
+  tables.staffRoles.north = {
+    _id: 'north',
+    name: '北区运营',
+    permissions: [
+      'dashboard',
+      'dispatch',
+      'drivers',
+      'applications',
+      'orders',
+      'tickets',
+      'alerts',
+      'passengers',
+      'areas',
+      'export',
+    ],
+    scope: ['n'],
+  }
+}
+
+const outside = { status: 403, message: '该记录不在您的数据范围内' }
+
+test('area-limited roles cannot change drivers, orders, tickets or alerts outside their areas', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const auth = await account(tables, 'north', 'north')
+  const call = (input) => handleAdmin(db, auth, input)
+  const data = { name: '王师傅', plate: '吉H54321', vehicleModel: '捷达' }
+  await assert.rejects(call({ action: 'saveDriver', id: 'ds', data }), outside)
+  await call({ action: 'saveDriver', id: 'dn', data })
+  assert.equal(tables.drivers.dn.plate, '吉H54321')
+  await assert.rejects(call({ action: 'driverStatus', id: 'ds', enabled: false, reason: '停用' }), outside)
+  await assert.rejects(call({ action: 'banDriver', id: 'ds', reason: '投诉', confirmed: true }), outside)
+  await assert.rejects(call({ action: 'faceCheck', id: 'ds', passed: true }), outside)
+  // Records without an area are outside every limited scope, as in the lists.
+  await assert.rejects(call({ action: 'faceCheck', id: 'dx', passed: true }), outside)
+  await assert.rejects(
+    call({ action: 'reviewDriver', id: 'ap', approve: false, reason: '资料不全' }),
+    outside,
+  )
+  // A driver can move only between the role's own areas.
+  await assert.rejects(call({ action: 'driverRules', id: 'dn', dispatchEnabled: true, areaId: 's' }), outside)
+  await assert.rejects(call({ action: 'driverRules', id: 'dn', dispatchEnabled: true, areaId: '' }), outside)
+  await assert.rejects(call({ action: 'driverRules', id: 'ds', dispatchEnabled: true, areaId: 'n' }), outside)
+  await call({ action: 'driverRules', id: 'dn', dispatchEnabled: false, areaId: 'n' })
+  assert.equal(tables.drivers.dn.dispatchEnabled, false)
+  await assert.rejects(call({ action: 'judgeFault', id: 'os', fault: 'passenger', reason: '核实' }), outside)
+  await call({ action: 'judgeFault', id: 'on', fault: 'passenger', reason: '核实' })
+  await assert.rejects(
+    call({ action: 'resolveTicket', id: 'ts', fault: 'none', resolution: '已处理' }),
+    outside,
+  )
+  await assert.rejects(call({ action: 'closeTicket', id: 'ts', note: '关闭' }), outside)
+  await assert.rejects(call({ action: 'assignTicket', id: 'ts' }), outside)
+  await assert.rejects(call({ action: 'handleAlert', id: 'as', note: '已联系' }), outside)
+  await call({ action: 'handleAlert', id: 'an', note: '已联系' })
+  await assert.rejects(call({ action: 'saveTicket', kind: 'dispute', category: '车费', content: '多收' }), {
+    message: '请填写所属订单编号',
+  })
+  await assert.rejects(
+    call({ action: 'saveTicket', kind: 'dispute', category: '车费', content: '多收', orderId: 'os' }),
+    outside,
+  )
+  await call({ action: 'saveTicket', kind: 'dispute', category: '车费', content: '多收', orderId: 'on' })
+  assert.ok(Object.values(tables.tickets).some((r) => r.fromRole === 'staff' && r.areaId === 'n'))
+  // Resolving a stuck pickup checks the area as well.
+  tables.admins.north.canResolveOrders = true
+  Object.assign(tables.orders.os, { status: 'accepted', acceptedAt: 1 })
+  await assert.rejects(
+    call({ action: 'resolvePickup', id: 'os', expectedStatus: 'accepted', reason: '核实' }),
+    outside,
+  )
+  assert.equal(tables.drivers.ds.status, 'active')
+  assert.equal(tables.alerts.as.handled, false)
+})
+
+test('area-limited roles read only their areas in tickets, alerts, maps, dashboards and histories', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const auth = await account(tables, 'north', 'north')
+  const call = (input) => handleAdmin(db, auth, input)
+  assert.deepEqual(
+    (await call({ action: 'tickets' })).items.map((r) => r._id),
+    ['tn'],
+  )
+  assert.deepEqual(
+    (await call({ action: 'alerts' })).items.map((r) => r._id),
+    ['an'],
+  )
+  await assert.rejects(call({ action: 'ticketDetail', id: 'ts' }), outside)
+  assert.equal((await call({ action: 'ticketDetail', id: 'tn' }))._id, 'tn')
+  const history = (await call({ action: 'passengerDetail', id: 'p' })).history.map((o) => o._id)
+  assert.deepEqual(history, ['on'])
+  assert.deepEqual(
+    (await call({ action: 'passengerDetail', id: 'p' })).tickets.map((r) => r._id),
+    ['tn'],
+  )
+  assert.equal((await call({ action: 'hotSpots' })).orders, 1)
+  // Active calls on the map: the south call is hidden, and so is the south driver.
+  const now = Date.now()
+  Object.assign(tables.orders.on, { status: 'accepted' })
+  Object.assign(tables.orders.os, { status: 'accepted' })
+  for (const id of ['dn', 'ds'])
+    tables.driverPresence[id] = {
+      _id: id,
+      online: true,
+      status: 'active',
+      lastSeenAt: now,
+      plate: tables.drivers[id].plate,
+      location: { longitude: 129.5, latitude: 42.9 },
+      activeOrderId: '',
+    }
+  const map = await call({ action: 'dispatch' })
+  assert.deepEqual(map.points.map((p) => p.label).sort(), [tables.drivers.dn.plate, 'n 站'].sort())
+  Object.assign(tables.drivers.dn, { online: true })
+  tables.drivers.ap.areaId = 's'
+  const dashboard = await call({ action: 'dashboard' })
+  assert.equal(dashboard.calls, 1)
+  assert.equal(dashboard.openTickets, 1)
+  assert.equal(dashboard.openAlerts, 1)
+  assert.equal(dashboard.online, 1)
+  assert.equal(dashboard.pending, 0)
+  assert.equal((await call({ action: 'pendingCount' })).pending, 0)
+})
+
+test('ticket details never return openids', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const auth = await account(tables, 'a', 'owner')
+  const detail = await handleAdmin(db, auth, { action: 'ticketDetail', id: 'tn' })
+  for (const key of ['fromOpenid', 'passengerOpenid']) assert.ok(!(key in detail), key)
+  assert.ok(!JSON.stringify(detail).includes('"p"'))
+  assert.equal(detail.order._id, 'on')
+  assert.equal(detail.content, '司机绕路')
+})
+
+test('changing a cancellation away from the driver removes only that order from the driver record', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const auth = await account(tables, 'a', 'owner')
+  // This order's entry has already aged out of the kept list; unrelated entries stay.
+  tables.orders.on.fault = 'driver'
+  tables.drivers.dn.stats = { cancels: [1000, 2000] }
+  await handleAdmin(db, auth, { action: 'judgeFault', id: 'on', fault: 'passenger', reason: '乘客责任' })
+  assert.deepEqual(tables.drivers.dn.stats.cancels, [1000, 2000])
+  await handleAdmin(db, auth, { action: 'judgeFault', id: 'on', fault: 'driver', reason: '司机责任' })
+  assert.deepEqual(tables.drivers.dn.stats.cancels, [1000, 2000, 5000])
+  await handleAdmin(db, auth, { action: 'judgeFault', id: 'on', fault: 'none', reason: '无责' })
+  assert.deepEqual(tables.drivers.dn.stats.cancels, [1000, 2000])
+})
+
+test('staff accounts and roles respect the hierarchy and keep an active owner', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  tables.staffRoles.lead = {
+    _id: 'lead',
+    name: '组长',
+    permissions: ['dashboard', 'orders', 'staff'],
+    scope: [],
+  }
+  tables.staffRoles.local = { _id: 'local', name: '北区', permissions: ['dashboard', 'staff'], scope: ['n'] }
+  const owner = await account(tables, 'a', 'owner')
+  const lead = await account(tables, 'lead', 'lead')
+  await account(tables, 'b', 'owner')
+  await account(tables, 'v', 'viewer')
+  const denied = { status: 403 }
+  const create = (auth, username, staffRole) =>
+    handleAdmin(db, auth, { action: 'saveStaff', username, staffRole, password: 'abcdefgh123' })
+  await assert.rejects(create(lead, 'boss', 'owner'), denied)
+  // operations holds sections the lead does not.
+  await assert.rejects(create(lead, 'ops', 'operations'), denied)
+  await create(lead, 'watcher', 'viewer')
+  await assert.rejects(
+    handleAdmin(db, lead, {
+      action: 'saveRole',
+      id: 'spy',
+      name: '查看',
+      permissions: ['sensitive'],
+      scope: [],
+    }),
+    denied,
+  )
+  await assert.rejects(
+    handleAdmin(db, lead, {
+      action: 'saveRole',
+      id: 'admin2',
+      name: '账号',
+      permissions: ['staff'],
+      scope: [],
+    }),
+    denied,
+  )
+  await assert.rejects(
+    handleAdmin(db, lead, {
+      action: 'saveRole',
+      id: 'owner',
+      name: '管理员',
+      permissions: ['dashboard', 'staff'],
+      scope: [],
+    }),
+    denied,
+  )
+  await handleAdmin(db, lead, {
+    action: 'saveRole',
+    id: 'desk',
+    name: '前台',
+    permissions: ['orders'],
+    scope: [],
+  })
+  // Owner accounts are changed by owners only.
+  await assert.rejects(
+    handleAdmin(db, lead, { action: 'resetPassword', id: 'b', password: 'abcdefgh123', confirmed: true }),
+    denied,
+  )
+  await assert.rejects(
+    handleAdmin(db, lead, { action: 'saveStaff', id: 'b', staffRole: 'viewer', status: 'disabled' }),
+    denied,
+  )
+  await handleAdmin(db, lead, { action: 'saveStaff', id: 'v', staffRole: 'viewer', status: 'disabled' })
+  assert.equal(tables.admins.v.status, 'disabled')
+  // A role limited to some areas cannot grant every area or another area.
+  const local = await account(tables, 'loc', 'local')
+  await assert.rejects(
+    handleAdmin(db, local, {
+      action: 'saveRole',
+      id: 'wide',
+      name: '全部',
+      permissions: ['dashboard'],
+      scope: [],
+    }),
+    denied,
+  )
+  await assert.rejects(
+    handleAdmin(db, local, {
+      action: 'saveRole',
+      id: 'south',
+      name: '南',
+      permissions: ['dashboard'],
+      scope: ['s'],
+    }),
+    denied,
+  )
+  await handleAdmin(db, local, {
+    action: 'saveRole',
+    id: 'north2',
+    name: '北',
+    permissions: ['dashboard'],
+    scope: ['n'],
+  })
+  // Owners may change other owners while one active owner remains.
+  await handleAdmin(db, owner, { action: 'saveStaff', id: 'b', staffRole: 'owner', status: 'disabled' })
+  assert.equal(tables.admins.b.status, 'disabled')
+  tables.admins.b.status = 'active'
+  tables.admins.a.status = 'disabled'
+  const caller = { _id: 'x', staffRole: 'owner' }
+  const role = { permissions: ['staff'], scope: [] }
+  await assert.rejects(
+    db.runTransaction((tx) =>
+      staff.saveStaff(tx, { id: 'b', staffRole: 'viewer', status: 'active' }, caller, role),
+    ),
+    { message: '至少保留一个启用的管理员账号' },
+  )
+  assert.equal(tables.admins.b.staffRole, 'owner')
+})
+
+test('parallel wrong passwords cannot pass the lockout, and unknown names are not stored', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  await account(tables, 'a', 'owner')
+  const guesses = Array.from({ length: 8 }, (_, i) =>
+    handleAdmin(db, '', { action: 'login', username: 'a', password: 'wrong-guess-' + i }),
+  )
+  const results = await Promise.allSettled(guesses)
+  assert.ok(results.every((r) => r.status === 'rejected'))
+  // Five attempts reached the password check; the rest found the account locked.
+  const recorded = Object.values(tables.adminLogins)
+  assert.equal(recorded.length, 5)
+  assert.ok(tables.admins.a.lockedUntil > Date.now())
+  await assert.rejects(handleAdmin(db, '', { action: 'login', username: 'a', password }), /15 分钟/)
+
+  const compare = bcrypt.compare
+  let compared = 0
+  bcrypt.compare = async (...args) => {
+    compared++
+    return compare(...args)
+  }
+  t.after(() => (bcrypt.compare = compare))
+  await assert.rejects(handleAdmin(db, '', { action: 'login', username: 'MyPassw0rd!', password: 'x' }))
+  assert.equal(compared, 1)
+  const unknown = Object.values(tables.adminLogins).find((r) => !r.adminId)
+  assert.ok(unknown && !unknown.username.includes('MyPassw0rd'))
+  assert.ok(Object.values(tables.adminLogins).every((r) => !r.adminId || r.username === 'a'))
+})
+
+test('signing out ends the session on the server', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  const auth = await account(tables, 'v', 'viewer', { mustChangePassword: true })
+  await handleAdmin(db, auth, { action: 'logout' })
+  assert.equal(tables.admins.v.sessionVersion, 1)
+  await assert.rejects(handleAdmin(db, auth, { action: 'logout' }), { status: 401 })
+})
+
+test('every export page is audited with its filter and row count', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  const auth = await account(tables, 'a', 'owner')
+  for (let i = 0; i < 130; i++)
+    tables.orders['o' + (100 + i)] = { _id: 'o' + (100 + i), createdAt: 10, status: 'completed' }
+  const page = (extra) =>
+    handleAdmin(db, auth, { action: 'exportOrders', filter: { status: 'completed' }, ...extra })
+  const first = await page({})
+  // A crafted cursor or offset no longer skips the audit.
+  await page({ before: { id: 'o200', createdAt: 10 } })
+  await page({ offset: 100 })
+  const logs = Object.values(tables.adminLogs).filter((r) => r.action === 'exportOrders')
+  assert.equal(logs.length, 3)
+  assert.match(logs[0].detail, /"status":"completed"/)
+  assert.match(logs[0].detail, /100 条/)
+  assert.match(logs[1].detail, /"before":\{"id":"o200"/)
+  assert.match(logs[2].detail, /30 条/)
+  assert.ok('acceptedAt' in first.items[0])
+  // The order list itself carries no export-only columns.
+  const list = await handleAdmin(db, auth, { action: 'orders', filter: {} })
+  assert.ok(!('acceptedAt' in list.items[0]))
+})
+
+test('the applications section lists and opens applicants on its own', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  tables.staffRoles.review = { _id: 'review', name: '审核', permissions: ['applications'], scope: [] }
+  const auth = await account(tables, 'r', 'review')
+  const list = await handleAdmin(db, auth, { action: 'applications', filter: { status: 'active' } })
+  assert.deepEqual(
+    list.items.map((r) => r._id),
+    ['ap'],
+  )
+  assert.equal((await handleAdmin(db, auth, { action: 'applicantDetail', id: 'ap' }))._id, 'ap')
+  await assert.rejects(handleAdmin(db, auth, { action: 'applicantDetail', id: 'dn' }), /申请不存在/)
+  await assert.rejects(handleAdmin(db, auth, { action: 'driverDetail', id: 'ap' }), { status: 403 })
+  await assert.rejects(handleAdmin(db, auth, { action: 'drivers' }), { status: 403 })
+})
+
+test('the expiring papers view pages through every active driver', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  const auth = await account(tables, 'a', 'owner')
+  const papers = (insurance) => ({ license: nextYear, vehicleLicense: nextYear, permit: nextYear, insurance })
+  // 250 active drivers: the newest 220 have valid papers, the oldest 30 are due soon.
+  for (let i = 0; i < 250; i++) {
+    const id = 'd' + String(i).padStart(3, '0')
+    tables.drivers[id] = {
+      _id: id,
+      status: 'active',
+      createdAt: 1000 - i,
+      expiry: papers(i >= 220 ? soon : nextYear),
+    }
+  }
+  const first = await handleAdmin(db, auth, { action: 'drivers', filter: { status: 'expiring' } })
+  assert.equal(first.items.length, 20)
+  assert.equal(first.more, true)
+  const last = first.items.at(-1)
+  const second = await handleAdmin(db, auth, {
+    action: 'drivers',
+    filter: { status: 'expiring' },
+    before: { id: last._id, createdAt: last.createdAt },
+  })
+  assert.equal(second.items.length, 10)
+  assert.equal(second.more, false)
+  assert.equal(new Set([...first.items, ...second.items].map((r) => r._id)).size, 30)
+  assert.ok([...first.items, ...second.items].every((r) => r.papers))
+})

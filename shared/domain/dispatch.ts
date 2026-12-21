@@ -16,6 +16,8 @@ export interface Driver {
 }
 export type Status = 'pending' | 'accepted' | 'arrived' | 'riding' | 'completed' | 'cancelled' | 'expired'
 export type Role = 'passenger' | 'driver'
+// Grab: nearby drivers race for the call. Assign: the service offers it to one ranked driver at a time.
+export type DispatchMode = 'grab' | 'assign'
 export type EventName = 'accept' | 'arrive' | 'board' | 'complete' | 'cancel' | 'expire'
 export type Order = {
   id: string
@@ -63,6 +65,8 @@ export type ErrorCode =
   | 'PAPERS_EXPIRED'
   | 'OUT_OF_SERVICE'
   | 'NOT_ASSIGNED'
+  // Masked numbers are configured but the provider could not bind one. Try again shortly.
+  | 'CONTACT_UNAVAILABLE'
   | 'INTERNAL'
 export function fail(message: string, code: ErrorCode = 'FORBIDDEN'): never {
   throw Object.assign(Error(message), { code, business: true as const })

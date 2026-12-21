@@ -2,7 +2,7 @@
 const { acceptance, current } = require('./terms')
 const { active, dispatchRadius } = require('./dispatch')
 const { transact } = require('./repository')
-const { expire, decode } = require('./service')
+const { expire, decode } = require('./model')
 const { check } = require('./errors')
 const { dayStart } = require('./contracts')
 const { phoneKey, consumeCode, requireVerified, isTestPhone, validPhone } = require('./sms')

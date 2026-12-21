@@ -3,9 +3,11 @@ import { typeScale } from '../../services/display'
 import { PassengerController } from './controller'
 import { changes } from '../../services/task'
 import { emergency } from '../../services/device'
-import { complaintCategories, ratingTags } from '../../shared/domain/quality'
+import { complaintCategories, ratingTags, maxRatingTags } from '../../shared/domain/quality'
 import { toast } from '../../services/api'
 
+const shareTitle = '我正在乘坐金达莱出行，点击查看行程'
+const sharePath = (token: string) => (token ? '/pages/share/index?token=' + token : '/pages/entry/index')
 let ride: PassengerController
 Page({
   // Strings the first render binds into components, so they never receive null before the first paint.
@@ -123,7 +125,7 @@ Page({
     const picked = this.data.picked.includes(t)
       ? this.data.picked.filter((x) => x !== t)
       : [...this.data.picked, t]
-    this.setData({ picked: picked.slice(0, 3) })
+    this.setData({ picked: picked.slice(0, maxRatingTags) })
   },
   commentInput(e: WechatMiniprogram.Input) {
     this.setData({ comment: e.detail.value })
@@ -155,11 +157,17 @@ Page({
     }, ride.failed)
   },
   // 行程分享: a link family can open to follow the car until the trip ends.
-  async onShareAppMessage() {
-    const token = await ride.share().catch(() => '')
+  // WeChat needs the answer synchronously; a link still being made arrives through `promise`.
+  onShareAppMessage():
+    WechatMiniprogram.Page.ICustomShareContent | WechatMiniprogram.Page.IAsyncCustomShareContent {
+    if (ride.shareToken) return { title: shareTitle, path: sharePath(ride.shareToken) }
     return {
-      title: '我正在乘坐金达莱出行，点击查看行程',
-      path: token ? '/pages/share/index?token=' + token : '/pages/entry/index',
+      title: shareTitle,
+      path: sharePath(''),
+      promise: ride
+        .share()
+        .catch(() => '')
+        .then((token) => ({ title: shareTitle, path: sharePath(token) })),
     }
   },
   account() {

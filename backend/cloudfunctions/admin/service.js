@@ -1,4 +1,4 @@
-const { authorize, redact } = require('./operations')
+const { authorize, redact, inScope, scoped } = require('./operations')
 const {
   authenticate,
   requireSession,
@@ -23,11 +23,14 @@ const risk = require('./risk')
 const rules = require('./rules')
 const content = require('./content')
 
-// Read-only actions besides the generic lists in lists.js.
+// Read-only actions besides the generic lists in lists.js. Readers of area-bound records get
+// the role so a role limited to some areas sees only those.
 const readers = {
-  dispatch: (db, input) => dispatch(db, Date.now(), input.bounds),
-  pendingCount: async (db) => ({ pending: await db.count('drivers', { status: 'pending' }) }),
-  dashboard: (db) => dashboard(db, Date.now()),
+  dispatch: (db, input, role) => dispatch(db, Date.now(), input.bounds, role.scope),
+  pendingCount: async (db, input, role) => ({
+    pending: await db.count('drivers', scoped(db, role, { status: 'pending' })),
+  }),
+  dashboard: (db, input, role) => dashboard(db, Date.now(), role.scope),
   settings: async (db) => {
     const data = await db.read('settings', 'default')
     return data
@@ -37,12 +40,12 @@ const readers = {
   staff: (db, input) => staff.staffList(db, input),
   logins: (db, input) => staff.logins(db, input),
   roles: (db) => staff.roles(db),
-  tickets: (db, input) => tickets.tickets(db, input),
-  alerts: (db, input) => risk.alerts(db, input),
+  tickets: (db, input, role) => tickets.tickets(db, input, role),
+  alerts: (db, input, role) => risk.alerts(db, input, role),
   rules: (db) => rules.rules(db),
   areas: (db) => rules.areas(db),
   spots: (db) => rules.spots(db),
-  hotSpots: (db) => rules.hotSpots(db, Date.now()),
+  hotSpots: (db, input, role) => rules.hotSpots(db, Date.now(), role.scope),
   announcements: (db, input) => content.announcements(db, input),
   dictionary: (db) => content.dictionary(db),
   versions: (db, input) => content.versions(db, input),
@@ -50,15 +53,15 @@ const readers = {
   blacklist: (db, input) => content.blacklist(db, input),
 }
 
-function inScope(role, areaId) {
-  requireValue(!role.scope.length || role.scope.includes(areaId || ''), '该记录不在您的数据范围内')
-}
-
-async function driverDetail(db, admin, role, id) {
+// 司机审核 opens applicants with applicantDetail; 司机管理 opens any driver with driverDetail.
+async function driverDetail(db, admin, role, id, action = 'driverDetail') {
   const d = await db.read('drivers', value(id, 100))
-  requireValue(d && d.status !== 'deleted', '司机不存在')
+  requireValue(
+    d && (action === 'applicantDetail' ? d.status === 'pending' : d.status !== 'deleted'),
+    action === 'applicantDetail' ? '申请不存在或已处理' : '司机不存在',
+  )
   inScope(role, d.areaId)
-  await log(db, admin._id, 'driverDetail', id)
+  await log(db, admin._id, action, id)
   const s = stats(d.stats)
   const now = Date.now()
   const complaints = await db.count('tickets', { driverId: d._id, kind: 'complaint' })
@@ -98,7 +101,7 @@ async function driverDetail(db, admin, role, id) {
   }
 }
 
-async function passengerDetail(db, admin, id) {
+async function passengerDetail(db, admin, role, id) {
   const u = await db.read('users', value(id, 100))
   requireValue(u && u.role === 'passenger', '乘客不存在')
   await log(db, admin._id, 'passengerDetail', id)
@@ -106,8 +109,15 @@ async function passengerDetail(db, admin, id) {
     ['createdAt', 'desc'],
     ['_id', 'desc'],
   ]
-  const orders = await db.find('orders', { passengerOpenid: u._id }, { sort: newest, limit: 20 })
-  const about = await db.find('tickets', { passengerOpenid: u._id }, { sort: newest, limit: 20 })
+  // Passengers belong to no area, but a limited role sees only their trips and tickets there.
+  const orders = await db.find('orders', scoped(db, role, { passengerOpenid: u._id }), {
+    sort: newest,
+    limit: 20,
+  })
+  const about = await db.find('tickets', scoped(db, role, { passengerOpenid: u._id }), {
+    sort: newest,
+    limit: 20,
+  })
   const st = u.stats || {}
   return {
     _id: u._id,
@@ -173,17 +183,20 @@ async function handleAdmin(db, auth, input) {
   // An account given a new password must replace it before anything else.
   if (admin.mustChangePassword === true) requireValue(false, '请先修改初始密码')
   const role = await authorize(db, admin, action)
-  if (Object.hasOwn(readers, action)) return readers[action](db, input)
+  if (Object.hasOwn(readers, action)) return readers[action](db, input, role)
   switch (action) {
     case 'driverDetail':
-      return driverDetail(db, admin, role, id)
+    case 'applicantDetail':
+      return driverDetail(db, admin, role, id, action)
     case 'passengerDetail':
-      return passengerDetail(db, admin, id)
+      return passengerDetail(db, admin, role, id)
     case 'orderDetail':
       return orderDetail(db, admin, role, id)
-    case 'ticketDetail':
+    case 'ticketDetail': {
+      const detail = await tickets.ticketDetail(db, id, role)
       await log(db, admin._id, action, id)
-      return tickets.ticketDetail(db, id)
+      return detail
+    }
     default:
       return list(db, admin._id, input, Date.now(), role.scope)
   }

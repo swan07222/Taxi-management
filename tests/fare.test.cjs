@@ -6,6 +6,9 @@ const {
   defaultFareRule: rule,
   adjustmentInput,
   yuan,
+  maxExtra,
+  maxExtraTotal,
+  driverExtras,
 } = require('../backend/cloudfunctions/orders/fare')
 const at = (iso) => Date.parse(iso)
 const trip = (over = {}) => ({
@@ -68,4 +71,21 @@ test('adjustment input enforces role limits and formats yuan', () => {
   assert.equal(adjustmentInput({ amount: -300, reason: '补偿' }, 'admin', 1).amount, -300)
   assert.equal(adjustmentInput({ amount: 1.5, reason: '补偿' }, 'admin', 1), null)
   assert.equal(yuan(-5), '-0.05')
+})
+test('one driver extra never exceeds the per-trip cap and only driver extras count toward it', () => {
+  assert.equal(maxExtraTotal, 10000)
+  assert.ok(maxExtra <= maxExtraTotal)
+  assert.equal(adjustmentInput({ amount: maxExtraTotal + 1, reason: '过路费' }, 'driver', 1), null)
+  const list = [
+    { amount: 6000, reason: '过路费', by: 'driver', at: 1 },
+    { amount: 4000, reason: '停车费', by: 'driver', at: 1 },
+    { amount: -2000, reason: '补偿', by: 'admin', at: 1 },
+  ]
+  assert.equal(driverExtras(list), 10000)
+  const f = computeFare(rule, trip({ meters: 5000 }), list)
+  assert.deepEqual(
+    f.lines.filter((l) => l.kind === 'extra').map((l) => l.amount),
+    [6000, 4000],
+  )
+  assert.equal(sum(f), f.total)
 })

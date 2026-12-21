@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, can, loggedIn, logout } from './api'
+import { api, can, loggedIn, logout, revoke } from './api'
 import { router } from './router'
 
 // Serialize actions on the same route without dropping a new screen's initial load.
@@ -22,11 +22,18 @@ export async function refreshPending() {
 export function signOut() {
   badgeRevision++
   pending.value = 0
+  revoke()
   logout()
   void router.replace('/login')
 }
-export async function run(task: () => Promise<void>) {
-  if (busy.value) return
+// A list reload asked for while another task runs waits for it instead of being dropped;
+// only the latest such request is kept. Other actions are dropped so a double click acts once.
+let queued: { task: () => Promise<void>; route: typeof router.currentRoute.value } | undefined
+export async function run(task: () => Promise<void>, { queue = false } = {}) {
+  if (busy.value) {
+    if (queue) queued = { task, route: router.currentRoute.value }
+    return
+  }
   const route = router.currentRoute.value
   running.value = route
   try {
@@ -41,5 +48,10 @@ export async function run(task: () => Promise<void>) {
     void MessagePlugin.error(msg)
   } finally {
     if (running.value === route) running.value = undefined
+    if (queued?.route === route) {
+      const { task: next } = queued
+      queued = undefined
+      if (router.currentRoute.value === route) void run(next)
+    }
   }
 }

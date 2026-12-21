@@ -506,7 +506,8 @@ test('admin exports preserve filters and order across concurrent inserts', async
   const second = await page({ id: last._id, createdAt: last.createdAt })
   assert.equal(second.items.length, 20)
   assert.equal(new Set([...first.items, ...second.items].map((o) => o._id)).size, 120)
-  assert.equal(Object.keys(tables.adminLogs).length, 1)
+  // Each exported page is audited.
+  assert.equal(Object.keys(tables.adminLogs).length, 2)
   assert.ok(second.items.every((row) => row.passengerPhone !== passengerPhone))
 })
 
@@ -857,7 +858,10 @@ test('a metered trip ends with extras, then a rating and a complaint reach the d
   // A repeated rating (a retried tap) is accepted but counted once.
   await call('p', 'rate', { id, stars: 5, tags: [], comment: '' })
   assert.equal(Object.keys(tables.ratings).length, 1)
+  // The order has no service area, so the ticket takes the driver's (without the PostgreSQL trigger).
+  tables.drivers[driverId].areaId = 'area-1'
   const { ticketId } = await call('p', 'complain', { id, category: '绕路', content: '明显绕了一段路' })
+  assert.equal(tables.tickets[ticketId].areaId, 'area-1')
 
   const auth = await staffAuth(t, tables)
   const before = (await handleAdmin(db, auth, { action: 'driverDetail', id: driverId })).score
@@ -879,6 +883,7 @@ test('a metered trip ends with extras, then a rating and a complaint reach the d
     ticketId,
     content: '乘客要求走高速，有通话为证',
   })
+  assert.equal(tables.tickets[appealId].areaId, 'area-1')
   await handleAdmin(db, auth, {
     action: 'resolveTicket',
     id: appealId,
@@ -888,6 +893,35 @@ test('a metered trip ends with extras, then a rating and a complaint reach the d
   assert.equal((await handleAdmin(db, auth, { action: 'driverDetail', id: driverId })).score, before)
   const ratings = await call('d', 'ratings', {})
   assert.equal(ratings[0].stars, 4)
+  // 25 more ratings, three sharing one millisecond across the page boundary.
+  for (let i = 0; i < 25; i++)
+    tables.ratings['r' + String(i).padStart(2, '0')] = {
+      _id: 'r' + String(i).padStart(2, '0'),
+      driverId,
+      stars: 5,
+      tags: [],
+      comment: String(i),
+      createdAt: i < 17 ? 1000 - i : i < 20 ? 900 : 800 - i,
+    }
+  const first = await call('d', 'ratings', {})
+  assert.equal(first.length, 20)
+  assert.ok(
+    first.every((r) => !r.id.includes('r')),
+    'ids never carry the order or rating id',
+  )
+  const last = first.at(-1)
+  const next = await call('d', 'ratings', { before: { createdAt: last.createdAt, id: last.id } })
+  const ids = [...first, ...next].map((r) => r.id)
+  assert.equal(new Set(ids).size, 26)
+  assert.equal(first.length + next.length, 26)
+  // The repeated first page gives the same ids.
+  assert.deepEqual(
+    (await call('d', 'ratings', {})).map((r) => r.id),
+    first.map((r) => r.id),
+  )
+  // Installed clients still page with a bare createdAt.
+  assert.ok((await call('d', 'ratings', { before: 900 })).every((r) => r.createdAt < 900))
+  await assert.rejects(call('d', 'ratings', { before: { createdAt: 5, id: '6-0' } }), { code: 'INVALID' })
 })
 
 test('banning needs a second confirmation, blacklists the phone and plate, and roles limit what staff see', async (t) => {

@@ -1,5 +1,5 @@
 const { transact } = require('./repository')
-const { decode, expire } = require('./service')
+const { decode, expire } = require('./model')
 const { finishDeletion } = require('./deletion')
 
 // A bounded bulk sweep handles bursts without one transaction per passenger.
@@ -14,7 +14,19 @@ async function drain(db, cutoff) {
         checked += size
         if (size < limit || Date.now() - cutoff >= 8000) break
       }
-      const remaining = await db.count('orders', { status: 'pending', expiresAt: db.command.lte(cutoff) })
+      const due = { status: 'pending', expiresAt: db.command.lte(cutoff) }
+      let remaining = await db.count('orders', due)
+      // The batch only takes calls whose passenger still holds them. Expire the rest one statement
+      // at a time instead of leaving them pending forever, then name whatever is still stuck.
+      if (remaining && db.expireLeftovers) {
+        const repaired = await db.expireLeftovers(cutoff, 100)
+        if (repaired.length) {
+          checked += repaired.length
+          console.warn(JSON.stringify({ event: 'expiry.repaired', orders: repaired.slice(0, 20) }))
+          remaining = await db.count('orders', due)
+        }
+      }
+      if (remaining) await reportStuck(db, cutoff)
       return { checked, failed: 0, remaining }
     } catch (err) {
       if (err.code === 'POOL_BUSY' || err.code === '57014') throw err
@@ -24,10 +36,49 @@ async function drain(db, cutoff) {
   return drainIndividually(db, cutoff, checked)
 }
 
+async function reportStuck(db, cutoff) {
+  const rows = await db.find(
+    'orders',
+    { status: 'pending', expiresAt: db.command.lte(cutoff) },
+    { fields: ['_id'], sort: [['expiresAt', 'asc']], limit: 20 },
+  )
+  if (rows.length)
+    console.error(JSON.stringify({ event: 'expiry.stuck', orders: rows.map((row) => row._id) }))
+}
+// A call whose reservations disagree (the passenger or driver points elsewhere) still expires.
+// Release only the reservations that point at this call.
+async function expireLoose(repo, id, now) {
+  const row = await repo.read('orders', id)
+  if (row?.status !== 'pending' || row.expiresAt > now) return false
+  await repo.update('orders', id, { status: 'expired', expiredAt: now })
+  if (await repo.read('offers', id)) await repo.remove('offers', id)
+  const user = row.passengerOpenid ? await repo.read('users', row.passengerOpenid) : null
+  if (user?.activeOrderId === id) await repo.update('users', user._id, { activeOrderId: '' })
+  if (row.driverId) {
+    const driver = await repo.read('drivers', row.driverId)
+    if (driver?.activeOrderId === id) await repo.update('drivers', row.driverId, { activeOrderId: '' })
+    const live = await repo.read('driverPresence', row.driverId)
+    if (live?.activeOrderId === id) await repo.update('driverPresence', row.driverId, { activeOrderId: '' })
+  }
+  return true
+}
+async function expireOne(db, id) {
+  try {
+    await transact(db, async (repo, now) => {
+      const row = await repo.read('orders', id)
+      if (row?.status === 'pending') await expire(repo, decode(row), now)
+    })
+  } catch (error) {
+    if (!error?.business) throw error
+    await transact(db, (repo, now) => expireLoose(repo, id, now))
+    console.warn(JSON.stringify({ event: 'expiry.repaired', orders: [id] }))
+  }
+}
 // Drain multiple pages without an unbounded fan-out. Successful rows leave the query.
-// Skip failures for this invocation only, then let the next timer retry them.
+// Skip failures for this invocation only, log them, and let the next timer retry them.
 async function drainIndividually(db, cutoff, checked) {
   let failed = 0
+  const stuck = []
   for (let page = 0; page < 5; page++) {
     const due = await db.find(
       'orders',
@@ -35,19 +86,17 @@ async function drainIndividually(db, cutoff, checked) {
       { fields: ['_id'], sort: [['expiresAt', 'asc']], offset: failed, limit: 100 },
     )
     for (let i = 0; i < due.length; i += 10) {
-      const results = await Promise.allSettled(
-        due.slice(i, i + 10).map(({ _id }) =>
-          transact(db, async (repo, now) => {
-            const row = await repo.read('orders', _id)
-            if (row?.status === 'pending') await expire(repo, decode(row), now)
-          }),
-        ),
-      )
+      const ids = due.slice(i, i + 10).map(({ _id }) => _id)
+      const results = await Promise.allSettled(ids.map((id) => expireOne(db, id)))
       checked += results.length
+      results.forEach((r, k) => {
+        if (r.status === 'rejected') stuck.push(ids[k])
+      })
       failed += results.filter((r) => r.status === 'rejected').length
     }
     if (due.length < 100) break
   }
+  if (stuck.length) console.error(JSON.stringify({ event: 'expiry.stuck', orders: stuck.slice(0, 20) }))
   return { checked, failed }
 }
 async function sweep(db) {

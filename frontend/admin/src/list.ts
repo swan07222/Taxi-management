@@ -19,6 +19,7 @@ export function usePagedList(area: Area, filter: () => Record<string, string> = 
     more.value = list.more
     page.value = next
   }
-  const reload = (next = page.value) => run(() => load(next))
+  // Waits for a running action, so a filter changed mid-load is still applied.
+  const reload = (next = page.value) => run(() => load(next), { queue: true })
   return { items, more, page, load, reload }
 }

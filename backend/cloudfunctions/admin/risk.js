@@ -2,17 +2,20 @@
 // 异常订单 and safety alerts: detours, long stops, fatigue, frequent cancels, fare changes, SOS.
 // Also the staff decisions on an order: cancellation responsibility and closing a stuck trip.
 const { requireValue, value, mask } = require('./policy')
-const { redact } = require('./operations')
+const { redact, inScope, scoped } = require('./operations')
 const { bumpDriver } = require('./counters')
 const { computeFare, defaultFareRule, fareRuleInput } = require('./fare')
-const { trackMeters } = require('./areas')
+const { trackMeters, maxSpeed } = require('./areas')
 const { overdue } = require('./contracts')
 
 const kinds = ['detour', 'longStop', 'fatigue', 'frequentCancel', 'fareChange', 'sos']
 const page = 20
 
-/** @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input */
-async function alerts(db, { filter = {}, offset = 0 }) {
+/**
+ * @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input
+ * @param {{ scope: string[] } | null} [role]
+ */
+async function alerts(db, { filter = {}, offset = 0 }, role = null) {
   requireValue(filter && typeof filter === 'object' && Number.isSafeInteger(offset) && offset >= 0)
   /** @type {Record<string, any>} */
   const query = {}
@@ -22,7 +25,7 @@ async function alerts(db, { filter = {}, offset = 0 }) {
   }
   if (filter.handled === 'open') query.handled = false
   else if (filter.handled === 'done') query.handled = true
-  const rows = await db.find('alerts', query, {
+  const rows = await db.find('alerts', scoped(db, role, query), {
     sort: [
       ['createdAt', 'desc'],
       ['_id', 'desc'],
@@ -45,18 +48,20 @@ async function alerts(db, { filter = {}, offset = 0 }) {
   }
 }
 
-async function handleAlert(tx, input, admin) {
+async function handleAlert(tx, input, admin, role) {
   const row = await tx.read('alerts', value(input.id, 100))
   requireValue(row && !row.handled, '提醒不存在或已处理')
+  inScope(role, row.areaId)
   const note = value(input.note, 100)
   await tx.update('alerts', row._id, { handled: true, handledBy: admin._id, handledAt: Date.now(), note })
   return row.kind + '：' + note
 }
 
 /** Staff decide who was responsible for a cancellation. A driver fault counts in the service score. */
-async function judgeFault(tx, input, admin) {
+async function judgeFault(tx, input, admin, role) {
   const order = await tx.read('orders', value(input.id, 100))
   requireValue(order && order.status === 'cancelled', '只能判定已取消订单的责任')
+  inScope(role, order.areaId)
   requireValue(['driver', 'passenger', 'platform', 'none'].includes(input.fault), '请选择责任方')
   const reason = value(input.reason, 100)
   const before = order.fault || 'none'
@@ -67,9 +72,10 @@ async function judgeFault(tx, input, admin) {
         tx,
         order.driverId,
         (s) => {
-          const i = s.cancels.indexOf(at)
+          // Only this order's entry. It may have aged out of the last 100, and then nothing
+          // else is removed.
+          const i = s.cancels.lastIndexOf(at)
           if (i >= 0) s.cancels.splice(i, 1)
-          else s.cancels.pop()
         },
         Date.now(),
       )
@@ -80,24 +86,35 @@ async function judgeFault(tx, input, admin) {
   return before + ' → ' + input.fault + '：' + reason
 }
 
-/** End a trip left open for hours: the fare is metered up to now from the recorded route. */
-async function closeTrip(tx, input, admin) {
+/**
+ * End a trip left open for hours: the fare is metered up to the last recorded position, under the
+ * rule saved with the booking (today's rule for older orders) and the same distance and speed cap as
+ * a drop-off by the driver.
+ */
+async function closeTrip(tx, input, admin, role) {
   requireValue(admin.canResolveOrders === true, '没有处理异常订单的权限')
   const order = await tx.read('orders', value(input.id, 100))
   const now = Date.now()
   requireValue(order && order.status === 'riding' && overdue(order, now), '订单状态已变化，请刷新')
+  inScope(role, order.areaId)
   const reason = value(input.reason, 100)
-  const settings = await tx.read('settings', 'default')
-  const area = order.areaId ? await tx.read('areas', order.areaId) : null
-  const base = fareRuleInput(settings?.fare) || defaultFareRule
-  const rule = (area?.fare && fareRuleInput({ ...base, ...area.fare })) || base
+  let rule = fareRuleInput(order.fareRule)
+  if (!rule) {
+    const settings = await tx.read('settings', 'default')
+    const area = order.areaId ? await tx.read('areas', order.areaId) : null
+    const base = fareRuleInput(settings?.fare) || defaultFareRule
+    rule = (area?.fare && fareRuleInput({ ...base, ...area.fare })) || base
+  }
   const route = Array.isArray(order.route) ? order.route : []
   const last = route.length ? route[route.length - 1][2] : order.boardedAt
+  const seconds = Math.max(0, (last - order.boardedAt) / 1000)
+  const driven = Number.isFinite(order.tripMeters) ? order.tripMeters : trackMeters(route)
   const fare = computeFare(
     rule,
     {
-      meters: trackMeters(route),
-      seconds: Math.max(0, (last - order.boardedAt) / 1000),
+      // No car covers more than the riding time at the top plausible speed.
+      meters: Math.round(Math.min(driven, seconds * maxSpeed)),
+      seconds,
       waitSeconds: order.arrivedAt ? Math.max(0, (order.boardedAt - order.arrivedAt) / 1000) : 0,
       startedAt: order.boardedAt,
     },

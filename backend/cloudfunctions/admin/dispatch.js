@@ -58,15 +58,17 @@ function viewport(db, bounds) {
   )
   return db.command.within({ west, south, east, north })
 }
-async function dispatch(db, now, bounds) {
+/** @param {string[]} [scope] area ids of a limited staff role; empty means every area */
+async function dispatch(db, now, bounds, scope = []) {
   const c = db.command
   const area = viewport(db, bounds)
-  const active = c.or([
+  const calls = c.or([
     { status: 'pending', expiresAt: c.gt(now) },
     { status: 'accepted' },
     { status: 'arrived' },
     { status: 'riding' },
   ])
+  const active = scope.length ? c.and([calls, { areaId: c.in(scope) }]) : calls
   const [drivers, orders] = await Promise.all([
     db.find(
       'driverPresence',
@@ -77,7 +79,7 @@ async function dispatch(db, now, bounds) {
         ...(area ? { location: area } : {}),
       },
       {
-        fields: ['online', 'status', 'lastSeenAt', 'plate', 'location', 'activeOrderId'],
+        fields: ['_id', 'online', 'status', 'lastSeenAt', 'plate', 'location', 'activeOrderId'],
         sort: [['lastSeenAt', 'desc']],
         limit: limit + 1,
       },
@@ -88,6 +90,21 @@ async function dispatch(db, now, bounds) {
       limit: limit + 1,
     }),
   ])
-  return snapshot(drivers, orders, now)
+  if (!scope.length) return snapshot(drivers, orders, now)
+  // Presence rows carry no area: keep the drivers whose record is in one of the role's areas.
+  const ids = drivers.map((d) => d._id)
+  const mine = ids.length
+    ? await db.find(
+        'drivers',
+        { _id: c.in(ids), areaId: c.in(scope) },
+        { fields: ['_id'], limit: ids.length },
+      )
+    : []
+  const keep = new Set(mine.map((d) => d._id))
+  return snapshot(
+    drivers.filter((d) => keep.has(d._id)),
+    orders,
+    now,
+  )
 }
 module.exports = { dispatch, snapshot, viewport }

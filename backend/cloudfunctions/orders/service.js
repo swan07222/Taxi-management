@@ -1,4 +1,5 @@
 // @ts-check
+// Booking and the order lifecycle: create, the read view and the state transitions.
 // All repository calls in one invocation use the same transaction.
 // No data from the simulator, client identity, price or clock is trusted.
 const { leaseMs } = require('./contracts')
@@ -6,84 +7,21 @@ const { change, active, newOrder, validPlace, distance, cell } = require('./disp
 const { driverFor, requirePapers } = require('./drivers')
 const { requireTerms } = require('./terms')
 const { check } = require('./errors')
-const { estimate, roadFactor, adjustmentInput } = require('./fare')
+const { estimate, roadFactor, adjustmentInput, driverExtras, maxExtraTotal } = require('./fare')
 const { cancelFault, averageRating, stats } = require('./quality')
 const { risk } = require('./areas')
 const { dayStart } = require('./contracts')
 const { rulesAt, rulesFor, options } = require('./config')
-const { liveFare, settle } = require('./trips')
+const { liveFare, settle, ruleOf } = require('./trips')
 const { bumpDriver, bumpPassenger, raise } = require('./scores')
+const { assignNext, passOn, retryUnassigned, retryDue } = require('./assign')
+const { place, decode, driverView, result, recent, finish, expire, bookingSettings } = require('./model')
+const privacy = require('./privacy')
 
 // Abuse limits: one person must not be able to spam every nearby driver.
 const CALLS_PER_HOUR = 6
 const CANCEL_WINDOW = 30 * 60000
 const CANCELS_PER_WINDOW = 3
-
-function place(p, name) {
-  const [longitude, latitude] = p.coordinates || [p.longitude, p.latitude]
-  return { latitude, longitude, name }
-}
-function decode(row) {
-  check(row, '订单不存在或已结束', 'STATE_CHANGED')
-  const {
-    _id: id,
-    passengerOpenid: passenger,
-    pickup,
-    pickupAddress,
-    destination,
-    destinationAddress,
-    ...info
-  } = row
-  return {
-    ...info,
-    id,
-    passenger,
-    pickup: place(pickup, pickupAddress),
-    destination: destination ? place(destination, destinationAddress) : null,
-  }
-}
-function driverView(d, live) {
-  return {
-    id: d._id,
-    enabled: d.status === 'active' && d.dispatchEnabled !== false,
-    online: d.online === true && !d.paused,
-    place: live?.location ? place(live.location, '司机位置') : null,
-    activeId: d.activeOrderId || '',
-  }
-}
-function result(o) {
-  return { id: o.id, status: o.status, createdAt: o.createdAt, expiresAt: o.expiresAt }
-}
-const recent = (list, since) => (Array.isArray(list) ? list.filter((t) => t > since) : [])
-async function finish(repo, o) {
-  const passenger = await repo.read('users', o.passenger)
-  check(passenger?.activeOrderId === o.id, '乘客订单状态不一致', 'STATE_CHANGED')
-  await repo.update('users', o.passenger, { activeOrderId: '' })
-  if (o.driverId) {
-    const driver = await repo.read('drivers', o.driverId)
-    check(driver?.activeOrderId === o.id, '司机订单状态不一致', 'STATE_CHANGED')
-    const live = await repo.read('driverPresence', o.driverId)
-    await repo.update('drivers', o.driverId, { activeOrderId: '' })
-    if (live) await repo.update('driverPresence', o.driverId, { activeOrderId: '' })
-  }
-}
-async function expire(repo, order, now) {
-  if (order.status !== 'pending' || order.expiresAt > now) return order
-  const next = change(order, 'expire', '', null, now, 0)
-  await repo.update('orders', order.id, { status: next.status, expiredAt: now })
-  await repo.remove('offers', order.id)
-  await finish(repo, order)
-  return next
-}
-async function bookingSettings(repo) {
-  const settings = await repo.read('settings', 'default')
-  check(
-    Number.isFinite(settings?.radiusMeters) && settings.radiusMeters > 0,
-    '请检查叫车设置',
-    'NOT_CONFIGURED',
-  )
-  return settings
-}
 
 async function create(repo, uid, user, input, now) {
   const { requestId, pickup, destination = null } = input
@@ -136,6 +74,8 @@ async function create(repo, uid, user, input, now) {
   }
   if (note) row.note = note
   if (rules.area) row.areaId = rules.area._id
+  // The fare rule in force at booking prices the estimate, the meter and the final fare.
+  row.fareRule = rules.fare
   order.id = await repo.insert('orders', row)
   await repo.set('offers', order.id, { cell: cell(pickup), createdAt: now, expiresAt: order.expiresAt })
   const counters = { orders: 0, completed: 0, cancelled: 0, complaints: 0, ...(user.stats || {}) }
@@ -145,8 +85,7 @@ async function create(repo, uid, user, input, now) {
     calls: [...calls, now],
     stats: { ...counters, orders: counters.orders + 1 },
   })
-  if (rules.dispatch.mode === 'assign') {
-    const { assignNext } = require('./assign')
+  if (rules.dispatch.mode === 'assign')
     await assignNext(
       repo,
       { ...order, passenger: uid, areaId: row.areaId || '', assignTried: [] },
@@ -154,7 +93,6 @@ async function create(repo, uid, user, input, now) {
       rules.dispatch,
       now,
     )
-  }
   return result(order)
 }
 async function handle(repo, uid, input, clock = Date.now) {
@@ -171,8 +109,14 @@ async function handle(repo, uid, input, clock = Date.now) {
     '参数不正确',
     'INVALID',
   )
-  const row = await repo.read('orders', id)
-  const o = decode(row)
+  const o = decode(await repo.read('orders', id))
+  const party = await partyOf(repo, uid, user, o, action)
+  if (action === 'get') return view(repo, o, party, clock())
+  return transition(repo, uid, user, o, party, input, clock)
+}
+// Who is asking: the passenger who booked, or a driver (any driver may try to accept a call;
+// otherwise only the order's driver).
+async function partyOf(repo, uid, user, o, action) {
   const owner = o.passenger === uid
   let driver = null
   let presence = null
@@ -187,83 +131,115 @@ async function handle(repo, uid, input, clock = Date.now) {
       papers = record
     }
   }
-  if (action === 'get') {
-    const now = clock()
-    // A due call needs a fresh, locked check before we release either reservation.
-    if (repo.readOnly && o.status === 'pending' && o.expiresAt <= now) return null
-    // An assignment that ran out, or a call nobody holds in assignment mode, moves on in a write pass.
-    if (o.status === 'pending' && o.expiresAt > now) {
-      const { passOn, retryUnassigned } = require('./assign')
-      if (o.assignedTo && o.assignedUntil <= now) {
-        if (repo.readOnly) return null
-        await passOn(repo, o, now)
-      } else if (!o.assignedTo && owner) {
-        const settings = await repo.read('settings', 'default')
-        const { dispatch } = await rulesFor(repo, settings, o.areaId)
-        if (dispatch.mode === 'assign') {
-          if (repo.readOnly) return null
-          await retryUnassigned(repo, o, now)
-        }
-      }
-    }
-    const current = await expire(repo, o, now)
-    /** @type {import('../../../shared/contracts/orders').Detail} */
-    const view = {
-      ...result(current),
-      pickup: current.pickup,
-      destination: current.destination,
-      reason: current.reason || '',
-      cancelBy: current.cancelBy || '',
-      acceptedAt: current.acceptedAt,
-      arrivedAt: current.arrivedAt,
-      boardedAt: current.boardedAt,
-      completedAt: current.completedAt,
-    }
-    const settings = current.destination || current.boardedAt ? await repo.read('settings', 'default') : null
-    const { fare: rule } = settings ? await rulesFor(repo, settings, current.areaId) : { fare: null }
-    if (rule && current.estimateMeters > 0)
-      view.estimate = {
-        meters: current.estimateMeters,
-        fare: estimate(rule, current.estimateMeters / roadFactor, current.createdAt).total,
-      }
-    const inCar = owner || (driver && current.driverId === driver.id)
-    if (rule && inCar && current.boardedAt) {
-      const fare = liveFare(current, rule, now)
-      view.trip = {
-        meters: fare.meters,
-        seconds: fare.seconds,
-        waitSeconds: fare.waitSeconds,
-        fare,
-        route: Array.isArray(current.route) ? current.route : [],
-      }
-    }
-    if (owner && current.status === 'completed') view.rated = current.rated === true
-    if (current.driverId && active(current)) {
-      if (owner) {
-        const d = await repo.read('drivers', current.driverId)
-        check(d?.activeOrderId === id, '司机订单状态已变更', 'STATE_CHANGED')
-        const live = await repo.read('driverPresence', current.driverId)
-        const s = stats(d.stats)
-        view.driver = {
-          name: d.name,
-          phone: current.privacyNumber || d.phone,
-          plate: d.plate,
-          model: d.vehicleModel,
-          score: Number.isFinite(d.score) ? d.score : 100,
-          rating: s.ratingCount ? Math.round(averageRating(s) * 10) / 10 : 0,
-          location:
-            live?.location && live.lastSeenAt >= now - leaseMs ? place(live.location, '司机位置') : null,
-        }
-      } else {
-        check(driver?.activeId === id, '司机订单状态已变更', 'STATE_CHANGED')
-        view.phone = current.privacyNumber || current.passengerPhone
-        const passenger = await repo.read('users', current.passenger)
-        view.nickname = passenger?.nickname || ''
-        view.note = current.note || ''
-      }
-    }
-    return view
+  return { owner, driver, presence, papers }
+}
+
+// The read view. Returns null when a read-only pass finds work that needs a write pass.
+async function view(repo, o, { owner, driver }, now) {
+  // A due call needs a fresh, locked check before we release either reservation.
+  if (repo.readOnly && o.status === 'pending' && o.expiresAt <= now) return null
+  if (!(await advance(repo, o, owner, now))) return null
+  const current = await expire(repo, o, now)
+  /** @type {import('../../../shared/contracts/orders').Detail} */
+  const detail = {
+    ...result(current),
+    pickup: current.pickup,
+    destination: current.destination,
+    reason: current.reason || '',
+    cancelBy: current.cancelBy || '',
+    acceptedAt: current.acceptedAt,
+    arrivedAt: current.arrivedAt,
+    boardedAt: current.boardedAt,
+    completedAt: current.completedAt,
   }
+  const inCar = owner || (driver && current.driverId === driver.id)
+  await fareView(repo, current, detail, !!inCar, now)
+  if (owner && current.status === 'completed') detail.rated = current.rated === true
+  if (current.driverId && active(current)) await partiesView(repo, current, detail, owner, driver, now)
+  return detail
+}
+// An assignment that ran out, or a call nobody holds in assignment mode, moves on in a write pass.
+// False when that is due but this pass is read-only.
+async function advance(repo, o, owner, now) {
+  if (o.status !== 'pending' || o.expiresAt <= now) return true
+  if (o.assignedTo && o.assignedUntil <= now) {
+    if (repo.readOnly) return false
+    await passOn(repo, o, now)
+  } else if (!o.assignedTo && owner && retryDue(o, now)) {
+    const settings = await repo.read('settings', 'default')
+    const { dispatch } = await rulesFor(repo, settings, o.areaId)
+    if (dispatch.mode === 'assign') {
+      if (repo.readOnly) return false
+      await retryUnassigned(repo, o, now)
+    }
+  }
+  return true
+}
+// The booking estimate, and for the people in the car the running or final fare.
+async function fareView(repo, current, detail, inCar, now) {
+  // Orders booked before fare rules were saved with them are priced by today's rules.
+  const saved = ruleOf(current, null)
+  const settings =
+    !saved && (current.destination || current.boardedAt) ? await repo.read('settings', 'default') : null
+  const rule = saved || (settings ? (await rulesFor(repo, settings, current.areaId)).fare : null)
+  if (rule && current.estimateMeters > 0)
+    detail.estimate = {
+      meters: current.estimateMeters,
+      fare: estimate(rule, current.estimateMeters / roadFactor, current.createdAt).total,
+    }
+  if (rule && inCar && current.boardedAt) {
+    const fare = liveFare(current, rule, now)
+    detail.trip = {
+      meters: fare.meters,
+      seconds: fare.seconds,
+      waitSeconds: fare.waitSeconds,
+      fare,
+      route: Array.isArray(current.route) ? current.route : [],
+    }
+  }
+}
+// The other party of an open order. With masked numbers configured a real number is never shown;
+// until a masked number is bound the phone is empty and calls go through `contact`.
+async function partiesView(repo, current, detail, owner, driver, now) {
+  const reachable = (real) => current.privacyNumber || (privacy.configured() ? '' : real)
+  if (owner) {
+    const d = await repo.read('drivers', current.driverId)
+    check(d?.activeOrderId === current.id, '司机订单状态已变更', 'STATE_CHANGED')
+    const live = await repo.read('driverPresence', current.driverId)
+    const s = stats(d.stats)
+    detail.driver = {
+      name: d.name,
+      phone: reachable(d.phone),
+      plate: d.plate,
+      model: d.vehicleModel,
+      score: Number.isFinite(d.score) ? d.score : 100,
+      rating: s.ratingCount ? Math.round(averageRating(s) * 10) / 10 : 0,
+      location: live?.location && live.lastSeenAt >= now - leaseMs ? place(live.location, '司机位置') : null,
+    }
+  } else {
+    check(driver?.activeId === current.id, '司机订单状态已变更', 'STATE_CHANGED')
+    detail.phone = reachable(current.passengerPhone)
+    const passenger = await repo.read('users', current.passenger)
+    detail.nickname = passenger?.nickname || ''
+    detail.note = current.note || ''
+  }
+}
+
+const changedFields = [
+  'status',
+  'driverId',
+  'acceptedAt',
+  'arrivedAt',
+  'boardedAt',
+  'completedAt',
+  'cancelledAt',
+  'expiredAt',
+  'cancelBy',
+  'reason',
+]
+// accept, arrive, board, complete and cancel.
+async function transition(repo, uid, user, o, { owner, driver, presence, papers }, input, clock) {
+  const { action, id } = input
   check(!owner || action === 'cancel')
   const accepting = action === 'accept' && o.status === 'pending'
   if (accepting) requireTerms(user)
@@ -293,35 +269,13 @@ async function handle(repo, uid, input, clock = Date.now) {
   const next = change(o, action, uid, driver, now, radiusMeters, input.reason, cancelReasons)
   if (next === o) return result(next)
   const changes = {}
-  for (const field of [
-    'status',
-    'driverId',
-    'acceptedAt',
-    'arrivedAt',
-    'boardedAt',
-    'completedAt',
-    'cancelledAt',
-    'expiredAt',
-    'cancelBy',
-    'reason',
-  ]) {
-    if (next[field] !== o[field]) changes[field] = next[field]
-  }
+  for (const field of changedFields) if (next[field] !== o[field]) changes[field] = next[field]
   if (next.status === 'accepted' && o.status === 'pending') {
     changes.assignedTo = ''
     changes.assignedUntil = null
   }
-  if (next.status === 'completed') {
-    const { extraReasons } = await options(repo)
-    const extras = Array.isArray(input.extras) ? input.extras : []
-    const adjustments = extras.map((e) => adjustmentInput(e, 'driver', now, extraReasons))
-    check(adjustments.every(Boolean), '附加费填写不正确', 'INVALID')
-    const { fare: rule } = await rulesFor(repo, await repo.read('settings', 'default'), o.areaId)
-    const all = [...(Array.isArray(o.adjustments) ? o.adjustments : []), ...adjustments]
-    changes.adjustments = all
-    changes.fare = await settle(repo, next, rule, all, now)
-  }
-  if (next.status === 'cancelled') changes.fault = cancelFault(next)
+  if (next.status === 'completed') Object.assign(changes, await settlement(repo, o, next, input.extras, now))
+  if (next.status === 'cancelled') changes.fault = await faultOf(repo, next)
   // Commit the delivery request with the reservation, before any external calls.
   const notify =
     action === 'accept' && next.status === 'accepted' && o.subscribed && !!process.env.ACCEPT_TEMPLATE_ID
@@ -340,6 +294,31 @@ async function handle(repo, uid, input, clock = Date.now) {
   if (notify) return { ...result(next), notify: true }
   return result(next)
 }
+// At drop-off: the driver's extras within the per-trip cap, then the fare frozen under the rule
+// saved with the booking (today's rule for older orders).
+async function settlement(repo, o, next, extras, now) {
+  const { extraReasons } = await options(repo)
+  const added = (Array.isArray(extras) ? extras : []).map((e) =>
+    adjustmentInput(e, 'driver', now, extraReasons),
+  )
+  check(added.every(Boolean), '附加费填写不正确', 'INVALID')
+  const adjustments = [...(Array.isArray(o.adjustments) ? o.adjustments : []), ...added]
+  check(
+    driverExtras(adjustments) <= maxExtraTotal,
+    '附加费合计不能超过 ' + maxExtraTotal / 100 + ' 元',
+    'INVALID',
+  )
+  const rule =
+    ruleOf(o, null) || (await rulesFor(repo, await repo.read('settings', 'default'), o.areaId)).fare
+  return { adjustments, fare: await settle(repo, next, rule, adjustments, now) }
+}
+// 无法联系乘客 needs the free waiting time of the fare rule that priced the trip.
+async function faultOf(repo, order) {
+  if (order.cancelBy !== 'driver' || order.reason !== '无法联系乘客') return cancelFault(order)
+  const rule =
+    ruleOf(order, null) || (await rulesFor(repo, await repo.read('settings', 'default'), order.areaId)).fare
+  return cancelFault(order, rule?.freeWaitMinutes)
+}
 // Driver and passenger counters that feed the service score and the staff views.
 async function count(repo, before, next, changes, now) {
   if (next.status === 'accepted' && before.status === 'pending')
@@ -350,14 +329,17 @@ async function count(repo, before, next, changes, now) {
   }
   if (next.status !== 'cancelled' || before.status === 'cancelled') return
   await bumpPassenger(repo, next.passenger, (s) => s.cancelled++)
-  if (changes.fault !== 'driver' || !next.driverId) return
+  if (next.cancelBy !== 'driver' || !next.driverId) return
+  // Only cancellations the driver is responsible for lower the score, but every driver
+  // cancellation counts toward the daily frequent-cancel alert.
   let today = 0
   await bumpDriver(
     repo,
     next.driverId,
     (s) => {
-      s.cancels = [...s.cancels, now].slice(-100)
-      today = s.cancels.filter((t) => t >= dayStart(now)).length
+      if (changes.fault === 'driver') s.cancels = [...s.cancels, now].slice(-100)
+      s.driverCancels = [...s.driverCancels, now].slice(-100)
+      today = s.driverCancels.filter((t) => t >= dayStart(now)).length
     },
     now,
   )
@@ -366,8 +348,10 @@ async function count(repo, before, next, changes, now) {
       kind: 'frequentCancel',
       orderId: next.id,
       driverId: next.driverId,
+      areaId: next.areaId,
       detail: '司机今日已取消 ' + today + ' 单',
       createdAt: now,
     })
 }
+// place, decode and expire live in model.js; re-exported for existing callers.
 module.exports = { handle, place, decode, expire }

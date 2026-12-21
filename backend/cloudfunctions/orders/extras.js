@@ -7,7 +7,7 @@ const { transact } = require('./repository')
 const { member } = require('./account')
 const { active, validPlace, distance } = require('./dispatch')
 const { leaseMs } = require('./contracts')
-const { place } = require('./service')
+const { place } = require('./model')
 const { raise } = require('./scores')
 const privacy = require('./privacy')
 
@@ -20,14 +20,28 @@ async function parties(repo, uid, id) {
   check(passenger || driver?.boundOpenid === uid, '无权执行该操作')
   return { order, driver, passenger }
 }
+// One masked-number binding per order. The first caller claims the order (privacyBinding
+// "claim:<ms>") and binds outside any transaction; a simultaneous caller waits for that number.
+const claimMs = 10000
+const claimOf = (order) => Number(/^claim:(\d+)$/.exec(order.privacyBinding || '')?.[1] || 0)
 async function contact(db, uid, input) {
   await member(db, uid)
-  const first = await parties(db, uid, input.id)
+  const masked = privacy.configured()
+  let claim = 0
+  const first = await transact(db, async (repo, now) => {
+    const found = await parties(repo, uid, input.id)
+    if (masked && !found.order.privacyNumber && now - claimOf(found.order) > claimMs) {
+      claim = now
+      await repo.update('orders', found.order._id, { privacyBinding: 'claim:' + now })
+    }
+    return found
+  })
   let binding = null
-  if (!first.order.privacyNumber && privacy.configured())
-    binding = await privacy.bind(first.order._id, first.order.passengerPhone, first.driver.phone)
-  return transact(db, async (repo, now) => {
+  if (claim) binding = await privacy.bind(first.order._id, first.order.passengerPhone, first.driver.phone)
+  else if (masked && !first.order.privacyNumber) await settled(db, input.id)
+  const outcome = await transact(db, async (repo, now) => {
     const { order, driver, passenger } = await parties(repo, uid, input.id)
+    // Record the attempt even when no number can be given: it is evidence for cancellation fault.
     const patch = {
       contacts: [
         ...(Array.isArray(order.contacts) ? order.contacts : []),
@@ -35,13 +49,28 @@ async function contact(db, uid, input) {
       ].slice(-50),
     }
     let number = order.privacyNumber
-    if (!number && binding) {
+    const mine = claim && !number && claimOf(order) === claim
+    if (mine && binding) {
       number = binding.number
       Object.assign(patch, { privacyNumber: binding.number, privacyBinding: binding.bindingId })
-    }
+    } else if (mine) patch.privacyBinding = null
+    else if (claim && binding)
+      console.warn(JSON.stringify({ event: 'privacy.orphan', order: order._id, binding: binding.bindingId }))
     await repo.update('orders', order._id, patch)
+    if (!number && masked) return null
     return { phone: number || (passenger ? driver.phone : order.passengerPhone), masked: !!number }
   })
+  // With masked numbers configured, never fall back to a real number.
+  check(outcome, '暂时无法接通，请稍后重试', 'CONTACT_UNAVAILABLE')
+  return outcome
+}
+// Wait briefly for another caller's binding on the same order.
+async function settled(db, id) {
+  for (let i = 0; i < 20; i++) {
+    const order = await db.read('orders', id)
+    if (!order || order.privacyNumber || !claimOf(order)) return
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
 }
 const shareMs = 12 * 3600000
 async function share(db, uid, input) {
@@ -75,24 +104,36 @@ async function shared(db, uid, input) {
     updatedAt: live?.lastSeenAt || order.completedAt || order.cancelledAt || order.createdAt,
   }
 }
+// Request: { action: 'sos', id?: orderId, location?: Place }. Either party of the order may raise
+// it: the passenger of their own order, or the driver assigned to an open order. Without a usable
+// order the alert still records who raised it and where.
 async function sos(db, uid, input) {
+  const id = typeof input.orderId === 'string' && !input.id ? input.orderId : input.id
+  check(
+    id === undefined || (typeof id === 'string' && id.length > 0 && id.length <= 100),
+    '参数不正确',
+    'INVALID',
+  )
   return transact(db, async (repo, now) => {
     const user = await member(repo, uid)
-    let order = null
-    if (input.id) {
-      order = await repo.read('orders', input.id)
-      const mine =
-        order && (order.passengerOpenid === uid || (user.driverId && order.driverId === user.driverId))
-      if (!mine) order = null
-    }
+    const driver = user.driverId ? await repo.read('drivers', user.driverId) : null
+    const driverId = driver?.boundOpenid === uid ? driver._id : ''
+    let order = id ? await repo.read('orders', id) : null
+    let reporter = ''
+    if (order?.passengerOpenid === uid) reporter = 'passenger'
+    else if (order && driverId && order.driverId === driverId && active(order)) reporter = 'driver'
+    else order = null
+    if (!reporter) reporter = driverId && user.role === 'driver' ? 'driver' : 'passenger'
     const where = input.location && validPlace(input.location) ? input.location : null
     await raise(repo, {
       kind: 'sos',
       orderId: order?._id || '',
-      driverId: order?.driverId || (user.role === 'driver' ? user.driverId : '') || '',
-      passengerOpenid: order?.passengerOpenid || '',
+      driverId: order?.driverId || (reporter === 'driver' ? driverId : ''),
+      passengerOpenid: order?.passengerOpenid || (reporter === 'passenger' ? uid : ''),
+      // Without an order area, raise() uses the driver's.
+      areaId: order?.areaId || '',
       detail:
-        (user.role === 'driver' && order?.driverId === user.driverId ? '司机' : '乘客') +
+        (reporter === 'driver' ? '司机' : '乘客') +
         '发起紧急求助' +
         (where
           ? '，位置 ' +
@@ -105,7 +146,7 @@ async function sos(db, uid, input) {
           : ''),
       createdAt: now,
     })
-    return {}
+    return { reporter }
   })
 }
 async function nickname(db, uid, input) {

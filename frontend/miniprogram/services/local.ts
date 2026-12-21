@@ -260,11 +260,20 @@ function execute(input: Command): unknown {
       }))
     case 'appeal':
       throw Error('演示模式没有客服处理，暂不能申诉')
-    case 'ratings':
-      return (s.ratings || [])
-        .filter((r) => !input.before || r.createdAt < input.before)
-        .slice(0, 20)
+    case 'ratings': {
+      // Newest first; a compound cursor continues after its row, a bare number pages strictly older.
+      const all = s.ratings || []
+      const before = input.before
+      const from =
+        before === undefined
+          ? 0
+          : typeof before === 'number'
+            ? all.findIndex((r) => r.createdAt < before)
+            : all.findIndex((r) => r.id === before.id) + 1
+      return all
+        .slice(from < 0 ? all.length : from, (from < 0 ? all.length : from) + 20)
         .map(({ id, stars, tags, comment, createdAt }) => ({ id, stars, tags, comment, createdAt }))
+    }
     case 'driverStats': {
       const mine = s.orders.filter((o) => o.driverId === d.id)
       const completed = mine.filter((o) => o.status === 'completed').length

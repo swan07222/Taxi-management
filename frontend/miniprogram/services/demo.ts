@@ -9,6 +9,7 @@ import {
   newOrder,
   eligible,
   distance,
+  dispatchRadius,
 } from '../shared/domain/dispatch'
 import { photoKinds, type PhotoKind, type Expiry } from '../shared/domain/documents'
 import type { Profile } from '../shared/contracts/orders'
@@ -19,7 +20,8 @@ export const places: Place[] = [
   { name: '滨河公园 · 北门', latitude: 42.895, longitude: 129.496 },
   { name: '火车站 · 出站口', latitude: 42.892, longitude: 129.513 },
 ]
-export const radius = 2500
+// The demo city dispatches as far as the shared cap allows.
+export const radius = dispatchRadius(Number.MAX_SAFE_INTEGER)
 // v3: the demo driver starts off duty, so a fresh login lands on the passenger page.
 const key = 'jdl-demo-v3'
 const passenger = 'demo-rider'

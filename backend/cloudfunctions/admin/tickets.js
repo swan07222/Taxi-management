@@ -1,7 +1,7 @@
 // @ts-check
 // Tickets (工单): complaints, appeals, disputes and fare objections, from creation to closing.
 const { requireValue, value, mask } = require('./policy')
-const { redact } = require('./operations')
+const { redact, inScope, scoped, limited } = require('./operations')
 const { bumpDriver, bumpPassenger } = require('./counters')
 
 const kinds = ['complaint', 'appeal', 'dispute', 'fare', 'feedback']
@@ -10,8 +10,11 @@ const faults = ['driver', 'passenger', 'platform', 'none']
 const page = 20
 const step = (adminId, action, note = '') => ({ at: Date.now(), by: adminId, action, note })
 
-/** @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input */
-async function tickets(db, { filter = {}, offset = 0 }) {
+/**
+ * @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input
+ * @param {{ scope: string[] } | null} [role]
+ */
+async function tickets(db, { filter = {}, offset = 0 }, role = null) {
   requireValue(filter && typeof filter === 'object' && Number.isSafeInteger(offset) && offset >= 0)
   /** @type {Record<string, any>} */
   const query = {}
@@ -25,7 +28,7 @@ async function tickets(db, { filter = {}, offset = 0 }) {
   }
   if (filter.driverId) query.driverId = value(filter.driverId, 100)
   if (filter.passengerId) query.passengerOpenid = value(filter.passengerId, 100)
-  const rows = await db.find('tickets', query, {
+  const rows = await db.find('tickets', scoped(db, role, query), {
     sort: [
       ['createdAt', 'desc'],
       ['_id', 'desc'],
@@ -51,16 +54,34 @@ async function tickets(db, { filter = {}, offset = 0 }) {
   }
 }
 
-async function ticketDetail(db, id) {
+/** @param {any} db @param {string} id @param {{ scope: string[] } | null} [role] */
+async function ticketDetail(db, id, role = null) {
   const row = await db.read('tickets', value(id, 100))
   requireValue(row, '工单不存在')
+  inScope(role, row.areaId)
   const order = row.orderId ? await db.read('orders', row.orderId) : null
   const driver = row.driverId ? await db.read('drivers', row.driverId) : null
   const parent = row.parentId ? await db.read('tickets', row.parentId) : null
   const appeals =
     row.kind === 'complaint' ? await db.find('tickets', { parentId: row._id }, { limit: 1 }) : []
+  // Listed fields only: the row also holds the passenger's and reporter's WeChat openids.
   return {
-    ...row,
+    _id: row._id,
+    kind: row.kind,
+    fromRole: row.fromRole,
+    category: row.category,
+    status: row.status,
+    orderId: row.orderId || '',
+    driverId: row.driverId || '',
+    parentId: row.parentId || '',
+    areaId: row.areaId || '',
+    assignee: row.assignee || '',
+    fault: row.fault || '',
+    compensation: row.compensation || 0,
+    deduction: row.deduction || 0,
+    resolution: redact(row.resolution) || '',
+    createdAt: row.createdAt,
+    resolvedAt: row.resolvedAt || 0,
     content: redact(row.content),
     history: (row.history || []).map((h) => ({ ...h, note: redact(h.note) })),
     order: order
@@ -90,7 +111,7 @@ async function ticketDetail(db, id) {
 }
 
 /** Staff open a ticket, for example from a phone call, optionally tied to an order. */
-async function saveTicket(tx, input, admin) {
+async function saveTicket(tx, input, admin, role) {
   requireValue(['complaint', 'dispute', 'fare', 'feedback'].includes(input.kind), '工单类型无效')
   const category = value(input.category, 20)
   const content = value(input.content, 500)
@@ -99,6 +120,10 @@ async function saveTicket(tx, input, admin) {
     order = await tx.read('orders', value(input.orderId, 100))
     requireValue(order, '订单不存在')
   }
+  // A ticket takes its order's area. Without an order it has none, which a limited role could
+  // not see afterwards, so such a role must name an order of its own areas.
+  if (role && limited(role)) requireValue(order, '请填写所属订单编号')
+  if (order) inScope(role, order.areaId)
   const now = Date.now()
   await tx.insert('tickets', {
     kind: input.kind,
@@ -107,6 +132,7 @@ async function saveTicket(tx, input, admin) {
     fromOpenid: '',
     driverId: order?.driverId || '',
     passengerOpenid: order?.passengerOpenid || '',
+    areaId: order?.areaId || '',
     category,
     content,
     status: 'assigned',
@@ -119,14 +145,15 @@ async function saveTicket(tx, input, admin) {
   return '新建工单：' + category
 }
 
-async function open(tx, id) {
+async function open(tx, id, role) {
   const row = await tx.read('tickets', value(id, 100))
   requireValue(row && ['open', 'assigned'].includes(row.status), '工单不存在或已处理')
+  inScope(role, row.areaId)
   return row
 }
 
-async function assignTicket(tx, input, admin) {
-  const row = await open(tx, input.id)
+async function assignTicket(tx, input, admin, role) {
+  const row = await open(tx, input.id, role)
   const assignee = input.assignee ? value(input.assignee, 100) : admin._id
   const target = await tx.read('admins', assignee)
   requireValue(target && (target.status ?? 'active') === 'active', '处理人不存在或已停用')
@@ -143,8 +170,8 @@ async function assignTicket(tx, input, admin) {
  * against a passenger they count towards the flag. An appeal either stands (nothing changes) or
  * overturns the original complaint, which returns the points.
  */
-async function resolveTicket(tx, input, admin) {
-  const row = await open(tx, input.id)
+async function resolveTicket(tx, input, admin, role) {
+  const row = await open(tx, input.id, role)
   const resolution = value(input.resolution, 200)
   const now = Date.now()
   const history = [...(row.history || []), step(admin._id, '处理完成', resolution)]
@@ -202,9 +229,10 @@ async function resolveTicket(tx, input, admin) {
   return `${input.fault} / 补偿${compensation}分 / 扣${deduction}分：${resolution}`
 }
 
-async function closeTicket(tx, input, admin) {
+async function closeTicket(tx, input, admin, role) {
   const row = await tx.read('tickets', value(input.id, 100))
   requireValue(row && row.status !== 'closed', '工单不存在或已关闭')
+  inScope(role, row.areaId)
   const note = value(input.note, 100)
   await tx.update('tickets', row._id, {
     status: 'closed',

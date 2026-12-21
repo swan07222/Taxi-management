@@ -119,12 +119,14 @@ async function removeSpot(tx, input) {
 
 const cell = 0.005
 /** Pickups of the last seven days counted on a grid of about 500 m. The busiest cells first. */
-async function hotSpots(db, now) {
-  const rows = await db.find(
-    'orders',
-    { createdAt: db.command.gte(now - 7 * 86400000) },
-    { fields: ['pickup', 'pickupAddress'], sort: [['createdAt', 'desc']], limit: 5000 },
-  )
+/** @param {string[]} [scope] area ids of a limited staff role; empty means every area */
+async function hotSpots(db, now, scope = []) {
+  const recent = { createdAt: db.command.gte(now - 7 * 86400000) }
+  const rows = await db.find('orders', scope.length ? { ...recent, areaId: db.command.in(scope) } : recent, {
+    fields: ['pickup', 'pickupAddress'],
+    sort: [['createdAt', 'desc']],
+    limit: 5000,
+  })
   const cells = new Map()
   for (const { pickup, pickupAddress } of rows) {
     if (!validPoint(pickup)) continue

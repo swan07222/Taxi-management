@@ -8,6 +8,7 @@ const sectionOf = {
   dispatch: 'dispatch',
   pendingCount: 'applications',
   applications: 'applications',
+  applicantDetail: 'applications',
   reviewDriver: 'applications',
   drivers: 'drivers',
   driverDetail: 'drivers',
@@ -131,4 +132,22 @@ async function authorize(db, admin, action) {
   return role
 }
 const redact = (s) => s?.replace(/1\d{10}/g, mask)
-module.exports = { authorize, roleOf, actionsFor, sections, builtin, redact }
+
+// Data scope. A role limited to some areas sees and changes only records of those areas.
+// Records without an area (new applicants, staff tickets without an order) are outside every
+// limited scope, the same as the list queries: `areaId IN scope` never matches an empty area.
+/** @param {{ scope: string[] }} role */
+const limited = (role) => role.scope.length > 0
+/** @param {{ scope: string[] } | null | undefined} role @param {string | undefined} areaId */
+function inScope(role, areaId) {
+  if (role && limited(role) && !(areaId && role.scope.includes(areaId)))
+    throw Object.assign(Error('该记录不在您的数据范围内'), { safe: true, status: 403 })
+}
+/** Adds the role's area condition to a query. @param {any} db @param {{ scope: string[] }} role */
+function scoped(db, role, query = {}) {
+  if (!role || !limited(role)) return query
+  const c = db.command
+  const area = { areaId: c.in(role.scope) }
+  return typeof query === 'function' || Object.keys(query).length ? c.and([query, area]) : area
+}
+module.exports = { authorize, roleOf, actionsFor, sections, builtin, redact, inScope, scoped, limited, deny }

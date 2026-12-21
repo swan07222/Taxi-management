@@ -1,7 +1,7 @@
 -- Read-only restore and cutover check. Every count should be zero in a consistent snapshot.
 WITH active AS MATERIALIZED (
   SELECT _id, "passengerOpenid", "driverId", status
-  FROM jdl.orders WHERE status IN ('pending','accepted','arrived')
+  FROM jdl.orders WHERE status IN ('pending','accepted','arrived','riding')
 )
 SELECT
   (SELECT count(*)::int FROM active a
@@ -14,7 +14,7 @@ SELECT
   (SELECT count(*)::int FROM active a
     LEFT JOIN jdl.drivers d ON d._id=a."driverId"
     WHERE (a.status='pending' AND a."driverId" IS NOT NULL)
-       OR (a.status IN ('accepted','arrived') AND d."activeOrderId" IS DISTINCT FROM a._id)) AS missing_driver,
+       OR (a.status IN ('accepted','arrived','riding') AND d."activeOrderId" IS DISTINCT FROM a._id)) AS missing_driver,
   (SELECT count(*)::int FROM jdl.drivers d
     LEFT JOIN active a ON a._id=d."activeOrderId"
     WHERE d."activeOrderId" IS NOT NULL

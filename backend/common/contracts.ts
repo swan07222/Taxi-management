@@ -59,7 +59,10 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
   complain: (v) => hasId(v) && text(v.category, 20) && text(v.content, 500),
   tickets: () => true,
   appeal: (v) => text(v.ticketId, 100) && (v.ticketId as string).length > 0 && text(v.content, 500),
-  ratings: (v) => v.before === undefined || Number.isSafeInteger(v.before),
+  ratings: (v) =>
+    v.before === undefined ||
+    Number.isSafeInteger(v.before) ||
+    (!!v.before && typeof v.before === 'object' && Number.isSafeInteger((v.before as Command).createdAt)),
   driverStats: () => true,
   share: hasId,
   shared: (v) => typeof v.token === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(v.token),

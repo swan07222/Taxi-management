@@ -57,6 +57,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   requireValue(Number.isSafeInteger(offset) && offset >= 0)
   const table = {
     drivers: 'drivers',
+    applications: 'drivers',
     passengers: 'users',
     orders: 'orders',
     exportOrders: 'orders',
@@ -64,9 +65,13 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
     logs: 'adminLogs',
   }[action]
   requireValue(typeof table === 'string')
-  // Papers expiring soon are found among active drivers, so that view reads a larger page.
+  const exporting = action === 'exportOrders'
+  // 司机审核 lists applicants only, whatever the filter says.
+  if (action === 'applications') filter = { ...filter, status: 'pending' }
+  // Papers expiring soon are found by reading active drivers in batches until a page is full.
   const expiring = table === 'drivers' && filter.status === 'expiring'
-  const limit = action === 'exportOrders' ? 100 : expiring ? 200 : 20
+  if (expiring) requireValue(offset === 0)
+  const limit = exporting ? 100 : 20
   /** @type {Record<string, any>} */
   let query = {}
   if (table === 'orders') {
@@ -97,24 +102,57 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   }
   if (before !== undefined) {
     requireValue(offset === 0 && Number.isSafeInteger(before?.createdAt))
-    const id = value(before.id, 100)
-    const c = db.command
-    const boundary = c.or([
-      { createdAt: c.lt(before.createdAt) },
-      { createdAt: before.createdAt, _id: c.lt(id) },
-    ])
-    query = typeof query === 'function' || Object.keys(query).length ? c.and([query, boundary]) : boundary
+    before = { id: value(before.id, 100), createdAt: before.createdAt }
   }
-  if (action === 'exportOrders' && offset === 0 && !before) await log(db, adminId, action, table, '筛选导出')
-  const data = await db.find(table, query, {
-    fields: fields[table],
-    sort: [
-      ['createdAt', 'desc'],
-      ['_id', 'desc'],
-    ],
-    limit,
-    offset,
-  })
+  const c = db.command
+  // Rows older than the cursor, newest first.
+  const read = (cursor, size, skip = 0) => {
+    let q = query
+    if (cursor) {
+      const boundary = c.or([
+        { createdAt: c.lt(cursor.createdAt) },
+        { createdAt: cursor.createdAt, _id: c.lt(cursor.id) },
+      ])
+      q = typeof q === 'function' || Object.keys(q).length ? c.and([q, boundary]) : boundary
+    }
+    return db.find(table, q, {
+      fields: fields[table],
+      sort: [
+        ['createdAt', 'desc'],
+        ['_id', 'desc'],
+      ],
+      limit: size,
+      offset: skip,
+    })
+  }
+  let data
+  if (expiring) {
+    // Keep reading older active drivers until the page is full or none are left. The next page
+    // continues after the last row returned, so skipped rows are never lost.
+    const batch = 200
+    data = []
+    let cursor = before
+    for (;;) {
+      const rows = await read(cursor, batch)
+      for (const row of rows) {
+        if (expiryNote(row.expiry, now)) data.push(row)
+        if (data.length === limit) break
+      }
+      if (data.length === limit || rows.length < batch) break
+      const last = rows[rows.length - 1]
+      cursor = { id: last._id, createdAt: last.createdAt }
+    }
+  } else data = await read(before, limit, offset)
+  // Every exported page is audited with its filter and size, so a run cannot skip the record by
+  // starting from a crafted cursor or offset.
+  if (exporting)
+    await log(
+      db,
+      adminId,
+      action,
+      table,
+      JSON.stringify({ filter, before: before ?? null, offset }) + ' / ' + data.length + ' 条',
+    )
   const onlineIds = new Set()
   if (table === 'drivers' && data.length) {
     const live = await db.find(
@@ -126,7 +164,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   }
   // The orders table shows who drove, not an internal id.
   const drivers = new Map()
-  if (table === 'orders' && action !== 'exportOrders') {
+  if (table === 'orders' && !exporting) {
     const ids = [...new Set(data.map((row) => row.driverId).filter(Boolean))]
     if (ids.length) {
       const found = await db.find(
@@ -137,8 +175,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
       for (const d of found) drivers.set(d._id, [d.name, d.plate].filter(Boolean).join(' · '))
     }
   }
-  const rows = expiring ? data.filter((row) => expiryNote(row.expiry, now)) : data
-  const items = rows.map((row) => {
+  const items = data.map((row) => {
     const { _id, createdAt, phone, name, plate, vehicleModel, status, content, handled, reason } = row
     switch (table) {
       case 'users': {
@@ -174,7 +211,8 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
           areaId: row.areaId || '',
         }
       case 'orders':
-        return action === 'exportOrders'
+        // Export-only columns: exportOrders alone needs the export permission.
+        return exporting
           ? {
               ...orderView(row),
               acceptedAt: row.acceptedAt || '',
@@ -188,7 +226,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
         return { ...row, detail: redact(row.detail) }
     }
   })
-  return { items, more: !expiring && data.length === limit }
+  return { items, more: data.length === limit }
 }
 
 module.exports = { list }

@@ -43,6 +43,10 @@ type Detail = {
   }
 }
 const emit = defineEmits<{ changed: [] }>()
+// 司机审核 opens applicants with its own permission; 司机管理 opens any driver.
+const props = withDefaults(defineProps<{ action?: 'driverDetail' | 'applicantDetail' }>(), {
+  action: 'driverDetail',
+})
 const photoLabels: Papers = {
   idCard: '身份证',
   license: '驾驶证',
@@ -65,7 +69,7 @@ function state(kind: string) {
 }
 async function open(id: string) {
   await run(async () => {
-    detail.value = await api<Detail>('driverDetail', { id })
+    detail.value = await api<Detail>(props.action, { id })
     reason.value = ''
     dialog.value?.showModal()
   })
@@ -88,7 +92,7 @@ function faceCheck(passed: boolean) {
   if (!passed && !note) return
   void run(async () => {
     await api('faceCheck', { id: d._id, passed, note })
-    detail.value = await api<Detail>('driverDetail', { id: d._id })
+    detail.value = await api<Detail>(props.action, { id: d._id })
     emit('changed')
   })
 }

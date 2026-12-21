@@ -98,7 +98,7 @@
     <view class="t-xl">{{title}}</view>
     <block wx:if="{{trip}}">
      <view class="muted t-s">{{trip.distance}} · {{trip.minutes}}</view>
-     <view wx:for="{{trip.lines}}" wx:key="label" class="row between fare-line"><text>{{item.label}}</text><text class="num">{{item.amount}} 元</text></view>
+     <view wx:for="{{trip.lines}}" wx:key="index" class="row between fare-line"><text>{{item.label}}</text><text class="num">{{item.amount}} 元</text></view>
      <view class="row between t-l fare-line"><text>合计</text><text class="num">{{trip.fare}} 元</text></view>
      <view class="muted t-s">请按合计金额向司机付款。对车费有疑问可以投诉。</view>
     </block>

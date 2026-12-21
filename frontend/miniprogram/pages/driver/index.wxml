@@ -96,7 +96,7 @@
       <view class="t-xxl job-address">{{destination||'乘客未填写，请按乘客指引行驶'}}</view>
      </view>
      <view wx:if="{{fatigue}}" class="recovery card">{{fatigue}}</view>
-     <map wx:if="{{tripMap&&!finishing}}" id="trip-map" class="pickup-map" latitude="{{tripMap.latitude}}" longitude="{{tripMap.longitude}}" markers="{{tripMap.markers}}" polyline="{{tripMap.polyline}}" include-points="{{tripMap.points}}" scale="15" aria-label="行程路线"/>
+     <map wx:if="{{tripMap&&!finishing}}" id="trip-map" class="pickup-map" latitude="{{tripMap.latitude}}" longitude="{{tripMap.longitude}}" markers="{{tripMap.markers}}" polyline="{{tripRoute}}" include-points="{{tripMap.points}}" scale="15" aria-label="行程路线"/>
      <view class="contact row between">
       <view class="grow"><view class="muted t-s">乘客</view><view class="t-l wrap-text">{{nickname||'乘客'}}</view><view wx:if="{{passengerNote}}" class="muted t-s wrap-text">备注：{{passengerNote}}</view></view>
       <button class="btn btn-outline" bindtap="callPassenger"><app-icon dark="{{theme==='dark'}}" name="call" size="19px" color="var(--ink)"/>联系乘客</button>
@@ -140,7 +140,7 @@
    <view wx:if="{{finishing}}" class="finish-panel">
     <view class="t-xl">结束行程</view>
     <view wx:if="{{trip}}" class="lines">
-     <view wx:for="{{trip.lines}}" wx:key="label" class="row between"><text>{{item.label}}</text><text class="num">{{item.amount}} 元</text></view>
+     <view wx:for="{{trip.lines}}" wx:key="index" class="row between"><text>{{item.label}}</text><text class="num">{{item.amount}} 元</text></view>
      <view class="row between t-l"><text>当前合计</text><text class="num">{{trip.fare}} 元</text></view>
     </view>
     <view class="muted t-s">如有过路费、停车费等，请填写实际金额（元），没有请留空。</view>

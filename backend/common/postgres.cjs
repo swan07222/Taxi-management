@@ -69,6 +69,7 @@ const json = new Set([
   'items',
   'history',
   'faq',
+  'fareRule',
 ])
 function column(name) {
   if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name)) throw Error('Invalid column')
@@ -192,6 +193,24 @@ function repository(client, locked = false, postgis = false) {
     await run(sql, values)
     return id
   }
+  // Index-assisted prefilter around point($1,$2) within $3 metres. The exact inclusive
+  // jdl.metres predicate still decides eligibility.
+  function near(key, point, args) {
+    if (postgis)
+      return (
+        ' AND public.ST_DWithin(jdl.search_point(' +
+        key +
+        '),jdl.search_point(point($1,$2)),$3::double precision + 2,false)'
+      )
+    const radius = args[2]
+    const delta = ((radius / 6371000) * 180) / Math.PI
+    const lon = delta / Math.cos(((Math.abs(point.latitude) + delta) * Math.PI) / 180)
+    if (!(lon > 0 && Math.abs(point.longitude) + lon < 180 && Math.abs(point.latitude) + delta < 90))
+      return ''
+    const lo = '$' + args.push('(' + (point.longitude - lon) + ',' + (point.latitude - delta) + ')')
+    const hi = '$' + args.push('(' + (point.longitude + lon) + ',' + (point.latitude + delta) + ')')
+    return ' AND ' + key + ' <@ box(' + lo + '::point,' + hi + '::point)'
+  }
   return {
     command,
     find,
@@ -262,6 +281,34 @@ function repository(client, locked = false, postgis = false) {
       )
       return result.rows[0].total
     },
+    // Due calls the batch cannot take because their reservations disagree: the passenger points
+    // elsewhere, or a pending call names a driver. Release only reservations that point at the call.
+    async expireLeftovers(cutoff, limit) {
+      const result = await run(
+        `WITH due AS MATERIALIZED (
+        SELECT o._id, o."passengerOpenid" AS passenger, o."driverId" AS driver FROM jdl.orders o
+        WHERE o.status='pending' AND o."expiresAt" <= $1 AND (o."driverId" IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM jdl.users u WHERE u._id=o."passengerOpenid" AND u."activeOrderId"=o._id))
+        ORDER BY o."expiresAt", o._id LIMIT $2 FOR UPDATE OF o SKIP LOCKED
+      ), expired AS (
+        UPDATE jdl.orders o SET status='expired', "expiredAt"=$1
+        FROM due WHERE o._id=due._id RETURNING o._id
+      ), released AS (
+        UPDATE jdl.users u SET "activeOrderId"=NULL FROM due
+        WHERE u._id=due.passenger AND u."activeOrderId"=due._id
+      ), freed AS (
+        UPDATE jdl.drivers d SET "activeOrderId"=NULL FROM due
+        WHERE d._id=due.driver AND d."activeOrderId"=due._id
+      ), idle AS (
+        UPDATE jdl."driverPresence" p SET "activeOrderId"=NULL FROM due
+        WHERE p._id=due.driver AND p."activeOrderId"=due._id
+      ), withdrawn AS (
+        DELETE FROM jdl.offers f USING due WHERE f._id=due._id
+      ) SELECT _id FROM expired ORDER BY _id`,
+        [cutoff, limit],
+      )
+      return result.rows.map((row) => row._id)
+    },
     async dailyCalls(midnight, now, counts = {}) {
       // Scalar subqueries retain independent index scans and share one statement snapshot.
       const params = [midnight, now]
@@ -309,7 +356,9 @@ function repository(client, locked = false, postgis = false) {
     },
     // Drivers who could take an assigned call: on duty, free, fresh location, inside the radius,
     // not the passenger and not already tried. Ranked by the caller.
-    async candidates(point, radius, cutoff, exclude, uid) {
+    // A driver holding a live offer on another call is busy until it is answered or lapses.
+    async candidates(point, radius, cutoff, exclude, uid, now = Date.now()) {
+      const args = [point.longitude, point.latitude, radius, cutoff, exclude, uid, now]
       const result = await run(
         `SELECT d._id, d.score, d."areaId", coalesce(d."lastTripAt", d."onlineSince", 0) AS since,
           jdl.metres(p.location, point($1,$2)) AS meters
@@ -317,9 +366,12 @@ function repository(client, locked = false, postgis = false) {
         WHERE p.online AND d.online AND NOT d.paused AND d.status = 'active' AND d."dispatchEnabled"
           AND d."activeOrderId" IS NULL AND p."lastSeenAt" >= $4 AND d."boundOpenid" <> $6
           AND NOT (d._id = ANY($5::text[]))
-          AND jdl.metres(p.location, point($1,$2)) <= $3::double precision + 1e-7
+          AND NOT EXISTS (SELECT 1 FROM jdl.orders o WHERE o.status = 'pending'
+            AND o."assignedTo" = d._id AND o."assignedUntil" > $7)` +
+          near('p.location', point, args) +
+          ` AND jdl.metres(p.location, point($1,$2)) <= $3::double precision + 1e-7
         ORDER BY meters, d._id LIMIT 50`,
-        [point.longitude, point.latitude, radius, cutoff, exclude, uid],
+        args,
       )
       return result.rows
     },
@@ -342,7 +394,7 @@ function repository(client, locked = false, postgis = false) {
       const metres = 'jdl.metres(' + key + ',point($1,$2))'
       let sql = availability
         ? `SELECT count(*)::int AS available FROM jdl."driverPresence" WHERE status='active' AND online AND "activeOrderId" IS NULL AND "lastSeenAt">=$4`
-        : `SELECT _id,pickup,"pickupAddress","destinationAddress","createdAt","expiresAt",note,"estimateMeters",
+        : `SELECT _id,pickup,"pickupAddress","destinationAddress","createdAt","expiresAt",note,"estimateMeters","fareRule",
           "assignedTo","assignedUntil","areaId",${metres} AS meters FROM jdl.orders o WHERE status='pending' AND "expiresAt">$4
           AND "passengerOpenid"<>$5 AND ${assignedOnly ? '"assignedTo" = $6 AND "assignedUntil" > $4' : '("assignedTo" IS NULL OR "assignedTo" = $6)'}
           AND NOT EXISTS (SELECT 1 FROM jdl.declines x WHERE x."orderId" = o._id AND x."driverId" = $6)`

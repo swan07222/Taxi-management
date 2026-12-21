@@ -9,15 +9,17 @@ const { transact } = require('./repository')
 const { driverFor } = require('./drivers')
 const { requireTerms } = require('./terms')
 const { bumpDriver } = require('./scores')
+const { decode } = require('./model')
 const { options, rulesFor } = require('./config')
 
-/** Choose the next driver for a pending call. Returns the driver id or ''. */
-async function assignNext(repo, order, settings, rules, now) {
-  if (rules.mode !== 'assign' || order.status !== 'pending' || order.expiresAt <= now) return ''
-  const tried = Array.isArray(order.assignTried) ? order.assignTried : []
+// An unassigned call is looked at again at most this often, however fast the passenger polls.
+const retryMs = 10000
+
+async function best(repo, order, settings, rules, now, exclude) {
   const radius = dispatchRadius(settings?.radiusMeters)
+  // Candidates are free, fresh and not holding another live assignment.
   const rows = repo.candidates
-    ? await repo.candidates(order.pickup, radius, now - leaseMs, tried, order.passenger)
+    ? await repo.candidates(order.pickup, radius, now - leaseMs, exclude, order.passenger, now)
     : []
   const list = rows
     .filter((row) => !row.areaId || !order.areaId || row.areaId === order.areaId)
@@ -27,37 +29,76 @@ async function assignNext(repo, order, settings, rules, now) {
       score: Number.isFinite(row.score) ? row.score : 100,
       idleMinutes: row.since ? (now - row.since) / 60000 : 60,
     }))
-  const best = rank(list, rules, radius)[0]
-  if (!best) {
-    if (order.assignedTo) await repo.update('orders', order.id, { assignedTo: '', assignedUntil: null })
+  return rank(list, rules, radius)[0]
+}
+// Drivers who declined this call with a reason are never offered it again.
+async function decliners(repo, orderId) {
+  if (!repo.find) return []
+  const rows = await repo.find('declines', { orderId }, { fields: ['driverId'], limit: 200 })
+  return rows.map((row) => row.driverId).filter(Boolean)
+}
+/**
+ * Choose the next driver for a pending call. Returns the driver id or ''.
+ * `skip` is the driver who just let the offer lapse: they cool down until the next pass.
+ */
+async function assignNext(repo, order, settings, rules, now, skip = '') {
+  if (rules.mode !== 'assign' || order.status !== 'pending' || order.expiresAt <= now) return ''
+  let tried = Array.isArray(order.assignTried) ? order.assignTried : []
+  let chosen = await best(repo, order, settings, rules, now, tried)
+  if (!chosen && tried.length) {
+    // Everyone untried is busy or away. Start another round with drivers who missed the offer
+    // or were busy earlier and are free now, never with drivers who declined it.
+    tried = await decliners(repo, order.id)
+    chosen = await best(repo, order, settings, rules, now, skip ? [...tried, skip] : tried)
+  }
+  if (!chosen) {
+    // Remember the attempt so passenger polling does not search again before retryMs.
+    await repo.update('orders', order.id, {
+      ...(order.assignedTo || order.assignedUntil ? { assignedTo: '', assignedUntil: null } : {}),
+      assignTried: tried,
+      assignCheckedAt: now,
+    })
+    order.assignedTo = ''
+    order.assignedUntil = null
+    order.assignTried = tried
+    order.assignCheckedAt = now
     return ''
   }
   const assignedUntil = Math.min(order.expiresAt, now + rules.assignSeconds * 1000)
   await repo.update('orders', order.id, {
-    assignedTo: best.id,
+    assignedTo: chosen.id,
     assignedUntil,
-    assignTried: [...tried, best.id],
+    assignTried: [...tried, chosen.id],
+    assignCheckedAt: now,
   })
-  order.assignedTo = best.id
+  order.assignedTo = chosen.id
   order.assignedUntil = assignedUntil
-  order.assignTried = [...tried, best.id]
-  await bumpDriver(repo, best.id, (s) => s.assigned++, now)
-  return best.id
+  order.assignTried = [...tried, chosen.id]
+  order.assignCheckedAt = now
+  await bumpDriver(repo, chosen.id, (s) => s.assigned++, now)
+  return chosen.id
 }
 // An assigned driver ran out of time: count the miss and offer the call to the next driver.
+// A driver who took another trip meanwhile (a hall call) was busy, not unresponsive.
 async function passOn(repo, order, now) {
   if (order.status !== 'pending' || !order.assignedTo || order.assignedUntil > now) return false
   const missed = order.assignedTo
-  await bumpDriver(repo, missed, (s) => s.missed++, now)
+  const driver = await repo.read('drivers', missed)
+  const busy = !!driver?.activeOrderId && driver.activeOrderId !== order.id
+  if (!busy) await bumpDriver(repo, missed, (s) => s.missed++, now)
   order.assignedTo = ''
   const settings = await repo.read('settings', 'default')
   const { dispatch } = await rulesFor(repo, settings, order.areaId)
-  await assignNext(repo, order, settings, dispatch, now)
+  await assignNext(repo, order, settings, dispatch, now, missed)
   return true
 }
-// Unassigned calls in assignment mode get another try whenever someone looks at them.
+/** Whether an unassigned call is due another search. */
+function retryDue(order, now) {
+  return !(Number.isFinite(order.assignCheckedAt) && now - order.assignCheckedAt < retryMs)
+}
+// Unassigned calls in assignment mode get another try when someone looks at them, at most every retryMs.
 async function retryUnassigned(repo, order, now) {
-  if (order.status !== 'pending' || order.assignedTo) return false
+  if (order.status !== 'pending' || order.assignedTo || !retryDue(order, now)) return false
   const settings = await repo.read('settings', 'default')
   const { dispatch } = await rulesFor(repo, settings, order.areaId)
   if (dispatch.mode !== 'assign') return false
@@ -71,7 +112,6 @@ async function decline(db, uid, input) {
     requireTerms(user)
     const { declineReasons } = await options(repo)
     check(declineReasons.includes(input.reason), '请选择拒单原因', 'INVALID')
-    const { decode } = require('./service')
     const order = decode(await repo.read('orders', input.id))
     check(order.passenger !== uid, '参数不正确', 'INVALID')
     const key = order.id + ':' + d._id
@@ -97,20 +137,21 @@ async function decline(db, uid, input) {
 }
 // Timer: pass on calls whose assigned driver did not answer, then try calls nobody holds.
 async function sweepAssignments(db) {
-  if (!db.staleAssignments) return { passed: 0 }
+  if (!db.staleAssignments) return { passed: 0, assignFailures: 0 }
   const ids = await db.staleAssignments(Date.now(), 200)
   let passed = 0
+  let assignFailures = 0
   for (const id of ids) {
     try {
       await transact(db, async (repo, now) => {
-        const { decode } = require('./service')
         const row = await repo.read('orders', id)
         if (row?.status === 'pending' && (await passOn(repo, decode(row), now))) passed++
       })
     } catch (error) {
-      console.error(JSON.stringify({ event: 'assign.failed', code: error.code || error.name }))
+      assignFailures++
+      console.error(JSON.stringify({ event: 'assign.failed', order: id, code: error.code || error.name }))
     }
   }
-  return { passed }
+  return { passed, assignFailures }
 }
-module.exports = { assignNext, passOn, retryUnassigned, decline, sweepAssignments }
+module.exports = { assignNext, passOn, retryUnassigned, retryDue, retryMs, decline, sweepAssignments }

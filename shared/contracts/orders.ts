@@ -1,7 +1,6 @@
-import type { Status, Place, Role } from '../domain/dispatch'
+import type { Status, Place, Role, DispatchMode } from '../domain/dispatch'
 import type { Photos, Expiry, PhotoKind, DatedKind } from '../domain/documents'
 import type { Fare } from '../domain/fare'
-import type { DispatchMode } from '../domain/areas'
 import type { Fault, TicketKind, TicketStatus } from '../domain/quality'
 export interface Options {
   cancelReasons: string[]
@@ -124,6 +123,7 @@ export interface TicketView {
   mine: boolean
 }
 export interface RatingView {
+  // "createdAt-rank": stable and anonymous; pass it back with createdAt as the paging cursor.
   id: string
   stars: number
   tags: string[]
@@ -230,7 +230,8 @@ export interface Operations {
   complain: [{ id: string; category: string; content: string }, { ticketId: string }]
   tickets: [Record<string, never>, TicketView[]]
   appeal: [{ ticketId: string; content: string }, { ticketId: string }]
-  ratings: [{ before?: number }, RatingView[]]
+  // `before` as a bare number (strictly older than that createdAt) is still accepted from old clients.
+  ratings: [{ before?: number | { createdAt: number; id: string } }, RatingView[]]
   driverStats: [Record<string, never>, DriverCenter]
   share: [{ id: string }, { token: string }]
   shared: [{ token: string }, SharedTrip]

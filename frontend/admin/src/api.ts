@@ -13,8 +13,7 @@ function configuredEndpoint(value: string | undefined) {
 const endpoint = configuredEndpoint(import.meta.env.VITE_ADMIN_ENDPOINT)
 const token = ref('')
 const allowed = ref<string[]>([])
-export const can = (action: string) =>
-  allowed.value.includes(action === 'applications' ? 'reviewDriver' : action)
+export const can = (action: string) => allowed.value.includes(action)
 export const loggedIn = () => !!token.value
 // Set after a password reset: the account must choose its own password before anything else.
 export const mustChangePassword = ref(false)
@@ -24,9 +23,15 @@ export const logout = () => {
   token.value = ''
   mustChangePassword.value = false
 }
+// Ends the session on the server too, so a copied token stops working. Failures are ignored:
+// the local token is cleared either way and expires on its own.
+export function revoke() {
+  if (token.value) void api('logout').catch(() => undefined)
+}
 // Paged lists the service returns as { items, more }.
 export type Area =
   | 'dashboard'
+  | 'applications'
   | 'drivers'
   | 'passengers'
   | 'orders'

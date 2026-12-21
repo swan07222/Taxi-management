@@ -1,14 +1,14 @@
 // @ts-check
 const { leaseMs } = require('./contracts')
 const { validPlace, distance, dispatchRadius } = require('./dispatch')
-const { place } = require('./service')
+const { place, decode } = require('./model')
 const { requireTerms } = require('./terms')
 const { check } = require('./errors')
 const { driverFor, requirePapers } = require('./drivers')
 const { transact } = require('./repository')
 const { estimate, roadFactor } = require('./fare')
 const { rulesFor } = require('./config')
-const { record, fatigue } = require('./trips')
+const { record, fatigue, ruleOf } = require('./trips')
 
 function presenceUpdate(driver, point, now, toPoint, force = false) {
   const changes = {}
@@ -70,7 +70,6 @@ async function report(db, uid, location) {
     else if (Object.keys(patch).length) await repo.update('driverPresence', d._id, patch)
     // A running trip records its route from the same reports.
     if (d.activeOrderId) {
-      const { decode } = require('./service')
       const row = await repo.read('orders', d.activeOrderId)
       if (row?.driverId === d._id) await record(repo, decode(row), location, now)
     }
@@ -107,14 +106,30 @@ async function nearby(db, uid, { action, location }) {
   // On a break, or with offers stopped by staff, the driver keeps reporting location but gets no calls.
   if (d.paused || d.dispatchEnabled === false) return []
   const settings = await repo.read('settings', 'default')
-  const { dispatch } = await rulesFor(repo, settings, '')
-  const list = await db.nearby(false, location, radiusMeters, now, uid, d._id, dispatch.mode === 'assign')
+  // Each call follows the dispatch mode of its own area, as create and accept do: in 指派 mode
+  // a driver sees only the call offered to them, in 抢单 mode every call nobody else holds.
   const rules = new Map()
+  const rulesOf = async (key) => {
+    if (!rules.has(key)) rules.set(key, await rulesFor(repo, settings, key))
+    return rules.get(key)
+  }
+  const visible = async (row) => {
+    const mine = row.assignedTo === d._id && row.assignedUntil > now
+    if ((await rulesOf(row.areaId || '')).dispatch.mode === 'assign') return mine
+    return !row.assignedTo || row.assignedTo === d._id
+  }
+  let list = await db.nearby(false, location, radiusMeters, now, uid, d._id, false)
+  // A full page of open calls could push out the one assigned to this driver. Fetch it separately.
+  if (list.length >= 50) {
+    const assigned = await db.nearby(false, location, radiusMeters, now, uid, d._id, true)
+    const seen = new Set(list.map((row) => row._id))
+    list = [...assigned.filter((row) => !seen.has(row._id)), ...list]
+  }
   const offers = []
   for (const row of list) {
     if (d.areaId && row.areaId && row.areaId !== d.areaId) continue
+    if (!(await visible(row))) continue
     const key = row.areaId || ''
-    if (!rules.has(key)) rules.set(key, (await rulesFor(repo, settings, key)).fare)
     /** @type {import('../../../shared/contracts/orders').Offer} */
     const offer = {
       id: row._id,
@@ -128,7 +143,8 @@ async function nearby(db, uid, { action, location }) {
     if (row.estimateMeters > 0)
       offer.estimate = {
         meters: row.estimateMeters,
-        fare: estimate(rules.get(key), row.estimateMeters / roadFactor, row.createdAt).total,
+        fare: estimate(ruleOf(row, (await rulesOf(key)).fare), row.estimateMeters / roadFactor, row.createdAt)
+          .total,
       }
     if (row.note) offer.note = row.note
     if (row.assignedTo === d._id && row.assignedUntil > now) offer.assignedUntil = row.assignedUntil

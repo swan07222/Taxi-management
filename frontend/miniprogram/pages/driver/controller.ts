@@ -21,9 +21,9 @@ export interface View {
 
 const dutyKey = 'driver-duty-since'
 const pauseKey = 'driver-paused-at'
-function dutyHours() {
+function storedDuty() {
   const since = wx.getStorageSync(dutyKey)
-  return typeof since === 'number' && since > 0 ? (Date.now() - since) / 3600000 : 0
+  return typeof since === 'number' && since > 0 ? since : 0
 }
 export class DriverController {
   session: Session | null = null
@@ -41,6 +41,10 @@ export class DriverController {
   private positionRevision = 0
   private presenceLost = false
   private route: { latitude: number; longitude: number }[] = []
+  // Bumped whenever the route is asked for or dropped, so an older reply cannot draw over it.
+  private routeRevision = 0
+  // When this shift started, kept in memory so the once-a-second repaint does not read storage.
+  private dutySince = storedDuty()
   private network = new NetworkRecovery(
     () => void this.show(),
     () => {
@@ -115,7 +119,7 @@ export class DriverController {
         polling: !this.feed.active && !!this.updatedAt,
         now: now(),
         route: this.route,
-        dutyHours: dutyHours(),
+        dutyHours: this.dutySince ? (Date.now() - this.dutySince) / 3600000 : 0,
       }),
     )
     this.alerts.screen(this.online)
@@ -136,9 +140,10 @@ export class DriverController {
       this.session = s
       if (!s.driver.online || s.driverOrder) this.alertUntil = 0
       this.order = restored
-      if (!restored || restored.status !== 'riding') this.route = []
-      if (s.driver.online && !wx.getStorageSync(dutyKey)) wx.setStorageSync(dutyKey, Date.now())
-      if (!s.driver.online) wx.setStorageSync(dutyKey, 0)
+      if (!restored || restored.status !== 'riding') this.dropRoute()
+      this.dutySince = storedDuty()
+      if (s.driver.online && !this.dutySince) this.startDuty(Date.now())
+      if (!s.driver.online) this.startDuty(0)
       this.network.ready()
       this.connection = ''
       this.current = null
@@ -357,8 +362,7 @@ export class DriverController {
       }
     } else this.locationOff = false
     await request('duty', online ? { online, location } : { online })
-    if (online) wx.setStorageSync(dutyKey, Date.now())
-    else wx.setStorageSync(dutyKey, 0)
+    this.startDuty(online ? Date.now() : 0)
     if (!online) {
       this.alertUntil = 0
       this.closeFeed()
@@ -373,8 +377,7 @@ export class DriverController {
     await request('pause', { paused })
     // A break of 20 minutes or more restarts the fatigue reminder.
     if (paused) wx.setStorageSync(pauseKey, Date.now())
-    else if (Date.now() - (wx.getStorageSync(pauseKey) || 0) >= 20 * 60000)
-      wx.setStorageSync(dutyKey, Date.now())
+    else if (Date.now() - (wx.getStorageSync(pauseKey) || 0) >= 20 * 60000) this.startDuty(Date.now())
     this.clearOffers()
     if (paused) this.closeFeed()
     if (this.visible) await this.show()
@@ -409,9 +412,13 @@ export class DriverController {
     if (ticket.status === 'completed') {
       toast('行程已结束，继续听单')
       this.order = null
-      this.route = []
+      this.dropRoute()
     }
-    if (ticket.status === 'riding') void this.reroute(true)
+    if (ticket.status === 'riding' && this.order) {
+      // Plan to the destination now, not to the pickup the stale order still points at.
+      this.order = { ...this.order, status: 'riding' }
+      void this.reroute(true)
+    }
     if (this.visible) await this.show()
   }
   // 拒单: counts against the acceptance rate only when the call was assigned to this driver.
@@ -432,17 +439,39 @@ export class DriverController {
   }
   // Draws the road route to the destination; asked again when the driver leaves it.
   async reroute(quiet = false) {
-    const to = this.order?.status === 'riding' ? this.order.destination : this.order?.pickup
+    const order = this.order
+    const riding = order?.status === 'riding'
+    const to = riding ? order.destination : order?.pickup
     const from = this.tracker.get() || this.current
-    if (!to || !from) return void (quiet || toast('暂无法获取当前位置或目的地'))
+    if (!order || !to || !from) return void (quiet || toast('暂无法获取当前位置或目的地'))
+    const revision = ++this.routeRevision
     try {
       const r = await request('route', { from, to })
+      // A newer plan was asked for, or the trip moved on (another order, or boarded since).
+      if (revision !== this.routeRevision) return
+      if (this.order?.id !== order.id || (this.order.status === 'riding') !== riding) return
       this.route = r.points
       if (!quiet) toast('已重新规划路线，约 ' + (r.meters / 1000).toFixed(1) + ' 公里')
       this.paint()
     } catch (e) {
-      if (!quiet) toast(message(e))
+      if (!quiet && revision === this.routeRevision) toast(message(e))
     }
+  }
+  private dropRoute() {
+    this.routeRevision++
+    this.route = []
+  }
+  private startDuty(since: number) {
+    this.dutySince = since
+    wx.setStorageSync(dutyKey, since)
+  }
+  // Tells staff before the phone dials 110, with the trip and the last position, like the passenger's alert.
+  async sos() {
+    const location = this.tracker.get() || this.current || (await position(true).catch(() => undefined))
+    await request('sos', {
+      id: this.order && active(this.order) ? this.order.id : undefined,
+      location: location || undefined,
+    }).catch(() => undefined)
   }
   async cancel(reason: string) {
     if (!this.order) return

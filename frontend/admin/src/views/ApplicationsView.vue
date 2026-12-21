@@ -9,7 +9,7 @@ import RecordTable from './RecordTable.vue'
 import DriverPapers from './DriverPapers.vue'
 
 // Drivers apply from the mini program after binding a phone; operators only approve or reject.
-const { items, more, page, reload, load } = usePagedList('drivers', () => ({ status: 'pending' }))
+const { items, more, page, reload, load } = usePagedList('applications')
 const header = columns.applications!
 const dialog = ref<HTMLDialogElement>()
 const target = ref<Row>()
@@ -63,7 +63,7 @@ function reject() {
       </template>
     </RecordTable>
   </section>
-  <DriverPapers ref="papers" />
+  <DriverPapers ref="papers" action="applicantDetail" />
   <dialog ref="dialog">
     <header>
       <h2>驳回申请</h2>

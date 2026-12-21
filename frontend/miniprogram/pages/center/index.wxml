@@ -33,6 +33,6 @@
    <view wx:if="{{item.comment}}" class="muted t-s wrap-text">{{item.comment}}</view>
   </view>
   <view wx:if="{{!ratings.length}}" class="menu muted">暂无评价</view>
-  <button wx:if="{{more}}" class="btn-text" bindtap="more">加载更多</button>
+  <button wx:if="{{more}}" class="btn-text" disabled="{{loadingMore}}" bindtap="more">{{loadingMore?'正在加载…':'加载更多'}}</button>
  </view>
 </view>

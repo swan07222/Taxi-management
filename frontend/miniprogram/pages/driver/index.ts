@@ -201,6 +201,7 @@ Page({
     wx.navigateTo({ url: '/pages/account/index?page=guide' })
   },
   sos() {
+    void duty.sos()
     void emergency()
   },
   profile() {

@@ -1,4 +1,5 @@
 const { requireValue, value } = require('./policy')
+const { inScope } = require('./operations')
 const { overdue, reviewAfter, tripReviewAfter } = require('./contracts')
 function overdueQuery(c, now) {
   const cutoff = now - reviewAfter
@@ -10,7 +11,7 @@ function overdueQuery(c, now) {
 }
 
 // Called inside the same transaction as the administrator session check and audit insert.
-async function resolvePickup(tx, admin, input, now) {
+async function resolvePickup(tx, admin, input, now, role = null) {
   requireValue(admin.canResolveOrders === true, '没有处理异常订单的权限')
   const reason = value(input.reason, 100)
   const id = value(input.id, 100)
@@ -24,6 +25,7 @@ async function resolvePickup(tx, admin, input, now) {
       order.passengerOpenid,
     '订单状态已变化，请刷新',
   )
+  inScope(role, order.areaId)
   const p = await tx.read('users', order.passengerOpenid)
   const d = await tx.read('drivers', order.driverId)
   const live = await tx.read('driverPresence', order.driverId)

@@ -18,6 +18,8 @@ Page({
     open: -1,
     hotline: '',
     tickets: [] as Record<string, unknown>[],
+    // The FAQ still helps when only the complaint list fails, so that failure stays inside its section.
+    ticketsError: '',
     appealing: '',
     appeal: '',
   },
@@ -29,13 +31,17 @@ Page({
     try {
       const [help, tickets] = await Promise.all([
         request('help', {}),
-        request('tickets', {}).catch(() => [] as TicketView[]),
+        request('tickets', {}).then(
+          (rows) => ({ rows, error: '' }),
+          (e: unknown) => ({ rows: null as TicketView[] | null, error: message(e) }),
+        ),
       ])
       this.setData({
         ready: true,
+        ticketsError: tickets.error,
         faq: help.faq,
         hotline: help.hotline,
-        tickets: tickets.map((t) => ({
+        tickets: (tickets.rows || []).map((t) => ({
           id: t.id,
           title: (t.mine ? '' : '关于我的') + ticketKinds[t.kind] + (t.category ? ' · ' + t.category : ''),
           status: ticketStatuses[t.status],
@@ -72,6 +78,7 @@ Page({
     this.setData({ appealing: '' })
   },
   async sendAppeal() {
+    if (this.data.busy) return
     const content = this.data.appeal.trim()
     if (content.length < 5) return toast('请说明申诉理由（至少 5 个字）')
     this.setData({ busy: true })

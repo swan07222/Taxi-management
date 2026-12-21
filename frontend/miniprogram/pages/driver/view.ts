@@ -146,10 +146,12 @@ export function present(input: {
                 ? [{ id: 3, ...order.destination, iconPath: '/assets/pickup.png', width: 28, height: 35 }]
                 : []),
             ],
-            polyline: input.route?.length ? [{ points: input.route, color: '#1f6feb', width: 6 }] : [],
             points: order?.destination ? cameraBounds(order.destination, current) : [],
           }
         : null,
+    // Its own key: the route changes on a replan, the markers on every position report.
+    tripRoute:
+      phase === 'riding' && input.route?.length ? [{ points: input.route, color: '#1f6feb', width: 6 }] : [],
     fatigue:
       (input.dutyHours || 0) >= 4
         ? '已连续出车 ' + Math.floor(input.dutyHours || 0) + ' 小时，请找安全地点停车休息 20 分钟'

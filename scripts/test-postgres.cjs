@@ -5,7 +5,7 @@ const { randomBytes } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
 const { createServer } = require('node:net')
 const { connect } = require('../backend/cloudfunctions/orders/postgres.cjs')
-const { route, sweep } = require('../backend/cloudfunctions/orders')
+const { route, sweep, businessError } = require('../backend/cloudfunctions/orders')
 const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
 const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
 const assert = require('node:assert/strict')
@@ -225,6 +225,7 @@ async function inspect(db, url, folder) {
     assert.equal(orders.pool.waitingCount, 0)
     console.log('PASS bounded pool rejects excess work and drains queued reads')
     await workflows(orders, staff, relay)
+    await reviewFixes(orders, db)
     await burst(orders, staff, folder ? (total) => restoreDrill(db, url, folder, total) : null)
   } finally {
     await Promise.all(clients.map((client) => client.close()))
@@ -385,7 +386,7 @@ async function workflows(db, staff, relay) {
     assert.equal((await call('u0', 'get', { id })).driver.location.latitude, pickup.latitude)
     await assertConsistent(db)
     const driver = await open(ticket({ action: 'get' }, await call(winner, 'get', { id }), secret))
-    for (const action of ['arrive', 'complete']) {
+    for (const action of ['arrive', 'board', 'complete']) {
       const signals = [passenger, driver].map((ws) =>
         once(ws, 'message', { signal: AbortSignal.timeout(8000) }),
       )
@@ -487,6 +488,117 @@ async function workflows(db, staff, relay) {
     live.close()
     if (ci) cache.destroy()
   }
+}
+// Dispatch, privacy and operations review fixes against the real schema and grants.
+async function reviewFixes(db, owner) {
+  const now = Date.now()
+  const q = (sql, params) => owner.pool.query(sql, params)
+  const here = { longitude: 100.5, latitude: 30 }
+  await q(`INSERT INTO jdl.users (_id,status,role,phone,"createdAt") VALUES
+    ('rf_p','active','passenger','13700000001',1),('rf_p2','active','passenger','13700000002',1),
+    ('rf_d1','active','driver','13700000011',1),('rf_d2','active','driver','13700000012',1)`)
+  await q(`INSERT INTO jdl.drivers (_id,"boundOpenid",phone,name,plate,"vehicleModel",status,online,"createdAt",
+      photos,changes,"faceCheck",expiry,seats,avatar,tags,stats,"areaId") VALUES
+    ('rf1','rf_d1','13700000011','甲','吉RF0001','捷达','active',true,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL),
+    ('rf2','rf_d2','13700000012','乙','吉RF0002','捷达','active',true,1,
+      '{"idCard":"cloud://env/p/id.jpg"}','{"photos":{"face":"cloud://env/p/face.jpg"}}','{"passed":true}',
+      '{"license":"2099-01-01"}',5,'cloud://env/a.jpg','["x"]','{"completed":2}','rf_area')`)
+  await q("UPDATE jdl.users SET \"driverId\"='rf1' WHERE _id='rf_d1'")
+  await q("UPDATE jdl.users SET \"driverId\"='rf2' WHERE _id='rf_d2'")
+  await q(
+    `INSERT INTO jdl."driverPresence" (_id,status,online,plate,location,"lastSeenAt","locationUpdatedAt") VALUES
+    ('rf1','active',true,'x',point(100.5,30),$1,$1),('rf2','active',true,'x',point(100.501,30),$1,$1)`,
+    [now],
+  )
+  const ids = async (point = here) =>
+    (await db.candidates(point, 2500, now - 60000, [], 'rf_p', now)).map((row) => row._id).sort()
+  assert.deepEqual(await ids(), ['rf1', 'rf2'])
+  assert.deepEqual(await ids({ longitude: 100.5, latitude: 30.5 }), [])
+  // A driver holding a live offer is busy; once it lapses they are a candidate again.
+  await q(
+    `INSERT INTO jdl.orders (_id,"passengerOpenid",status,pickup,"pickupAddress","createdAt","expiresAt",
+    "assignedTo","assignedUntil") VALUES ('rf_held','rf_p2','pending',point(100.5,30),'x',$1,$2,'rf1',$3)`,
+    [now, now + 300000, now + 20000],
+  )
+  assert.deepEqual(await ids(), ['rf2'])
+  await q('UPDATE jdl.orders SET "assignedUntil"=$1 WHERE _id=\'rf_held\'', [now - 1])
+  assert.deepEqual(await ids(), ['rf1', 'rf2'])
+  await q("UPDATE jdl.orders SET status='expired', \"expiredAt\"=$1 WHERE _id='rf_held'", [now])
+  await db.update('orders', 'rf_held', { assignCheckedAt: now })
+  console.log('PASS assignment candidates skip drivers holding a live offer, with a spatial prefilter')
+  // A due call whose passenger points elsewhere is expired by the leftover pass, not left pending.
+  await q(`INSERT INTO jdl.orders (_id,"passengerOpenid",status,pickup,"pickupAddress","createdAt","expiresAt") VALUES
+    ('rf_o1','rf_p','pending',point(100.5,30),'x',1,2),('rf_o2','rf_p2','pending',point(100.5,30),'x',1,2)`)
+  await q("UPDATE jdl.users SET \"activeOrderId\"='rf_o2' WHERE _id='rf_p2'")
+  await q("INSERT INTO jdl.offers VALUES ('rf_o1','x',1,2),('rf_o2','x',1,2)")
+  assert.deepEqual(await db.expireLeftovers(now, 100), ['rf_o1'])
+  assert.equal((await db.read('orders', 'rf_o2')).status, 'pending')
+  await q(`INSERT INTO jdl.orders (_id,"passengerOpenid",status,pickup,"pickupAddress","createdAt","expiresAt") VALUES
+    ('rf_o3','rf_p','pending',point(100.5,30),'x',1,2)`)
+  const swept = await sweep(db)
+  assert.equal(swept.remaining, 0)
+  for (const id of ['rf_o1', 'rf_o2', 'rf_o3']) assert.equal((await db.read('orders', id)).status, 'expired')
+  assert.equal(await db.read('offers', 'rf_o1'), null)
+  assert.equal((await db.read('users', 'rf_p2')).activeOrderId, '')
+  console.log('PASS expiry drains calls with inconsistent reservations')
+  // A concurrent duplicate complaint maps to a business error.
+  const complaint = {
+    kind: 'complaint',
+    orderId: 'rf_o1',
+    fromRole: 'passenger',
+    fromOpenid: 'rf_p',
+    category: '其他',
+    content: 'x',
+    status: 'open',
+    createdAt: now,
+  }
+  await db.insert('tickets', complaint)
+  const duplicate = await db.insert('tickets', complaint).catch((error) => error)
+  assert.equal(duplicate.code, '23505')
+  assert.equal(businessError(duplicate).code, 'STATE_CHANGED')
+  // The diagnostic treats riding trips as active.
+  await q(`INSERT INTO jdl.orders (_id,"passengerOpenid","driverId",status,pickup,"pickupAddress","createdAt","expiresAt",
+    "acceptedAt","boardedAt") VALUES ('rf_ride','rf_p','rf1','riding',point(100.5,30),'x',1,2,1,1)`)
+  await q("UPDATE jdl.users SET \"activeOrderId\"='rf_ride' WHERE _id='rf_p'")
+  assert.equal((await q(diagnostic)).rows[0].missing_driver, 1)
+  await q("UPDATE jdl.drivers SET \"activeOrderId\"='rf_ride' WHERE _id='rf1'")
+  await q('UPDATE jdl."driverPresence" SET "activeOrderId"=\'rf_ride\' WHERE _id=\'rf1\'')
+  await assertConsistent(owner)
+  await q("UPDATE jdl.orders SET status='completed', \"completedAt\"=1 WHERE _id='rf_ride'")
+  await q('UPDATE jdl.users SET "activeOrderId"=NULL WHERE _id=\'rf_p\'')
+  await q('UPDATE jdl.drivers SET "activeOrderId"=NULL WHERE _id=\'rf1\'')
+  await q('UPDATE jdl."driverPresence" SET "activeOrderId"=NULL WHERE _id=\'rf1\'')
+  await assertConsistent(owner)
+  console.log('PASS unique violations map to STATE_CHANGED; riding trips are checked for consistency')
+  // Driver deletion through the upsert clears every personal column and hands the files to storage.
+  await q("DELETE FROM jdl.\"driverPresence\" WHERE _id IN ('rf1','rf2')")
+  await q("UPDATE jdl.drivers SET online=false WHERE _id IN ('rf1','rf2')")
+  await q("UPDATE jdl.users SET nickname='老乙', stats='{\"orders\":1}' WHERE _id='rf_d2'")
+  const removed = []
+  const storage = {
+    deleteFile: async ({ fileList }) => {
+      removed.push(...fileList)
+      return { fileList: fileList.map((fileID) => ({ fileID, status: 0 })) }
+    },
+  }
+  await route(db, 'rf_d2', { action: 'deleteAccount' }, storage)
+  const gone = await db.read('drivers', 'rf2')
+  for (const key of ['photos', 'changes', 'faceCheck', 'expiry', 'seats', 'avatar', 'tags', 'stats'])
+    assert.equal(gone[key], undefined, key)
+  assert.equal(gone.areaId, '')
+  assert.equal(gone.status, 'deleted')
+  assert.deepEqual(removed.sort(), ['cloud://env/a.jpg', 'cloud://env/p/face.jpg', 'cloud://env/p/id.jpg'])
+  assert.equal(await db.read('users', 'rf_d2'), null)
+  await q(
+    "UPDATE jdl.users SET status='blocked', nickname='某人', stats='{}', flagged=true WHERE _id='rf_p2'",
+  )
+  await route(db, 'rf_p2', { action: 'deleteAccount' })
+  const blocked = await db.read('users', 'rf_p2')
+  assert.equal(blocked.status, 'blocked')
+  assert.equal(blocked.flagged, true)
+  assert.equal(blocked.nickname, undefined)
+  assert.equal(blocked.stats, undefined)
+  console.log('PASS account deletion erases driver papers, profile and passenger profile under upsert')
 }
 async function main() {
   if (ci) {

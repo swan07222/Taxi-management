@@ -1,4 +1,4 @@
-const { authorize } = require('./operations')
+const { authorize, inScope } = require('./operations')
 const { log } = require('./audit')
 const { requireSession, requireValue, value, driverInput, settingsInput } = require('./policy')
 const { resolvePickup } = require('./recovery')
@@ -8,20 +8,21 @@ const risk = require('./risk')
 const rules = require('./rules')
 const content = require('./content')
 
-async function saveDriver(tx, { id, data }) {
+async function saveDriver(tx, { id, data }, admin, role) {
   const fields = driverInput(data)
   const record = await tx.read('drivers', id)
   requireValue(
     record && ['active', 'disabled'].includes(record.status) && !record.activeOrderId,
     '司机不存在或正在接单中',
   )
+  inScope(role, record.areaId)
   if (await tx.read('driverPresence', id)) await tx.update('driverPresence', id, { plate: fields.plate })
   await tx.update('drivers', id, fields)
   return '更新车辆及司机资料'
 }
 
 // Apply or refuse the plate, model, seats and papers a driver submitted from the Mini Program.
-async function reviewChange(tx, input) {
+async function reviewChange(tx, input, admin, role) {
   const { id } = input
   requireValue(typeof input.approve === 'boolean')
   const record = await tx.read('drivers', id)
@@ -29,6 +30,7 @@ async function reviewChange(tx, input) {
     record && record.changes && ['active', 'disabled'].includes(record.status),
     '变更不存在或已处理',
   )
+  inScope(role, record.areaId)
   if (!input.approve) {
     const reason = value(input.reason, 60)
     await tx.update('drivers', id, { changes: null, changedAt: null, changeReason: reason })
@@ -54,11 +56,12 @@ async function reviewChange(tx, input) {
   return '通过资料变更：' + Object.keys(c).join(',')
 }
 
-async function reviewDriver(tx, input) {
+async function reviewDriver(tx, input, admin, role) {
   const { id } = input
   requireValue(typeof input.approve === 'boolean')
   const record = await tx.read('drivers', id)
   requireValue(record && record.status === 'pending', '申请不存在或已处理')
+  inScope(role, record.areaId)
   const reviewedAt = Date.now()
   if (input.approve) {
     const user = await tx.read('users', record.boundOpenid)
@@ -79,7 +82,7 @@ async function reviewDriver(tx, input) {
   return '驳回：' + reason
 }
 
-async function changeStatus(tx, { id, action, enabled, reason: note }) {
+async function changeStatus(tx, { id, action, enabled, reason: note }, admin, role) {
   requireValue(typeof enabled === 'boolean')
   const driver = action === 'driverStatus'
   const table = driver ? 'drivers' : 'users'
@@ -91,6 +94,8 @@ async function changeStatus(tx, { id, action, enabled, reason: note }) {
       !record.activeOrderId,
     '账号类型不符或已有进行中的订单',
   )
+  // Passengers belong to no area; drivers are limited to the role's areas.
+  if (driver) inScope(role, record.areaId)
   if (driver)
     requireValue(
       ['active', 'disabled'].includes(record.status) || (enabled && record.status === 'banned'),
@@ -104,11 +109,14 @@ async function changeStatus(tx, { id, action, enabled, reason: note }) {
 }
 
 // Per-driver dispatch eligibility and service area.
-async function driverRules(tx, { id, dispatchEnabled, areaId }) {
+async function driverRules(tx, { id, dispatchEnabled, areaId }, admin, role) {
   requireValue(typeof dispatchEnabled === 'boolean')
   const record = await tx.read('drivers', id)
   requireValue(record && ['active', 'disabled'].includes(record.status), '司机不存在')
+  inScope(role, record.areaId)
   const area = areaId ? value(areaId, 100) : ''
+  // A limited role can move a driver only between its own areas, never to 不限区域.
+  inScope(role, area)
   if (area) requireValue(await tx.read('areas', area), '区域不存在')
   await tx.update('drivers', id, { dispatchEnabled, areaId: area })
   return (dispatchEnabled ? '允许接单' : '暂停派单') + (area ? ' / 区域 ' + area : ' / 不限区域')
@@ -116,10 +124,11 @@ async function driverRules(tx, { id, dispatchEnabled, areaId }) {
 
 // 封禁 is stronger than 停用: the account stops at once and its phone and plate are blacklisted,
 // so the person cannot apply again with them.
-async function banDriver(tx, { id, reason: note }, admin) {
+async function banDriver(tx, { id, reason: note }, admin, role) {
   const reason = value(note, 100)
   const record = await tx.read('drivers', id)
   requireValue(record && ['active', 'disabled'].includes(record.status), '司机不存在')
+  inScope(role, record.areaId)
   requireValue(!record.activeOrderId, '司机有进行中的订单，请先处理')
   if (await tx.read('driverPresence', id)) await tx.remove('driverPresence', id)
   await tx.update('drivers', id, {
@@ -135,10 +144,11 @@ async function banDriver(tx, { id, reason: note }, admin) {
 }
 
 // The result of comparing the face photo with the ID card, by staff or a verification provider.
-async function faceCheck(tx, { id, passed, note }, admin) {
+async function faceCheck(tx, { id, passed, note }, admin, role) {
   requireValue(typeof passed === 'boolean')
   const record = await tx.read('drivers', id)
   requireValue(record && record.status !== 'deleted', '司机不存在')
+  inScope(role, record.areaId)
   const result = { passed, note: value(note ?? '', 60, true), by: admin._id, at: Date.now(), source: 'staff' }
   await tx.update('drivers', id, { faceCheck: result })
   return (passed ? '人脸核验通过' : '人脸核验未通过') + (result.note ? '：' + result.note : '')
@@ -166,8 +176,14 @@ async function saveSettings(tx, { data }) {
   return next.serviceCity + ' / ' + next.radiusMeters + '米 / ' + next.orderTimeoutSeconds + '秒'
 }
 
+// Ends the caller's current sessions, including the one sending this request.
+async function logout(tx, input, admin) {
+  await tx.update('admins', admin._id, { sessionVersion: (admin.sessionVersion ?? 0) + 1 })
+  return '退出登录'
+}
+
 const handlers = {
-  resolvePickup: (tx, input, admin) => resolvePickup(tx, admin, input, Date.now()),
+  resolvePickup: (tx, input, admin, role) => resolvePickup(tx, admin, input, Date.now(), role),
   saveDriver,
   reviewDriver,
   reviewChange,
@@ -202,6 +218,7 @@ const handlers = {
   saveRole: staff.saveRole,
   removeRole: staff.removeRole,
   changePassword: staff.changePassword,
+  logout,
 }
 const isMutation = (action) => Object.hasOwn(handlers, action)
 // These act on one existing record named by id.
@@ -240,6 +257,9 @@ const confirmed = new Set([
   'closeTrip',
 ])
 
+// Any signed-in account may change its own password or sign out, whatever its role.
+const personal = new Set(['changePassword', 'logout'])
+
 // Role and revision checks, changes and the audit insert must commit together.
 async function mutate(db, session, input) {
   const { action, id } = input
@@ -249,11 +269,12 @@ async function mutate(db, session, input) {
   return db.runTransaction(async (tx) => {
     const admin = await tx.read('admins', session.id)
     requireSession(admin, session)
-    if (action !== 'changePassword') {
+    let role = null
+    if (!personal.has(action)) {
       requireValue(admin.mustChangePassword !== true, '请先修改初始密码')
-      await authorize(tx, admin, action)
+      role = await authorize(tx, admin, action)
     }
-    const detail = await handlers[action](tx, input, admin)
+    const detail = await handlers[action](tx, input, admin, role)
     const target =
       action === 'saveSettings' || action === 'saveRules' ? 'default' : id || input.username || ''
     await log(tx, session.id, action, target, detail)

@@ -37,6 +37,7 @@ function reverse(location) {
   })
 }
 // The caller has reserved a delivery attempt and loaded the current trip.
+// Never put the driver's own number in a message: only the order's masked number, if it has one.
 async function notify(cloud, order, d) {
   const templateId = process.env.ACCEPT_TEMPLATE_ID
   check(templateId, '通知模板未配置', 'NOT_CONFIGURED')
@@ -45,12 +46,13 @@ async function notify(cloud, order, d) {
     plate: d.plate,
     pickup: order.pickupAddress.slice(0, 20),
     status: '司机已接单',
-    phone: d.phone,
+    phone: order.privacyNumber || '',
   }
   const fields = JSON.parse(process.env.ACCEPT_TEMPLATE_FIELDS || '{}')
   const data = {}
   for (const [key, field] of Object.entries(fields)) {
     check(Object.hasOwn(values, field))
+    if (field === 'phone' && !values.phone) continue
     data[key] = { value: values[field] }
   }
   check(Object.keys(data).length > 0)

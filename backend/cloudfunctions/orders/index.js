@@ -32,7 +32,26 @@ function log(level, entry) {
 }
 const actor = (uid) => (uid ? crypto.createHash('sha256').update(uid).digest('hex').slice(0, 12) : '')
 
+// Unique indexes that back a business rule. Two simultaneous requests can both pass the check in
+// code; the loser gets the same business error as a sequential retry would.
+const uniqueRules = {
+  one_complaint: '该订单已投诉，请勿重复提交',
+  one_appeal: '已提交申诉，请勿重复提交',
+  one_passenger_booking: '已有进行中的叫车，请刷新',
+  decline_once: '已拒单',
+}
+function businessError(error) {
+  if (error?.code !== '23505' || !Object.hasOwn(uniqueRules, error.constraint)) return error
+  return Object.assign(Error(uniqueRules[error.constraint]), { business: true, code: 'STATE_CHANGED' })
+}
 async function route(db, uid, input, wechat = cloud, sms = undefined) {
+  try {
+    return await perform(db, uid, input, wechat, sms)
+  } catch (error) {
+    throw businessError(error)
+  }
+}
+async function perform(db, uid, input, wechat, sms) {
   check(validCommand(input), '请求参数无效', 'INVALID')
   switch (input.action) {
     case 'login':
@@ -53,7 +72,7 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
     case 'requestChange':
       return requestChange(db, uid, input)
     case 'deleteAccount':
-      return deleteAccount(db, uid)
+      return deleteAccount(db, uid, wechat)
     case 'duty':
       return duty(db, uid, input)
     case 'pause':
@@ -124,6 +143,7 @@ async function route(db, uid, input, wechat = cloud, sms = undefined) {
   }
 }
 exports.route = route
+exports.businessError = businessError
 exports.sweep = sweep
 exports.main = async (event, context) => {
   const { OPENID } = cloud.getWXContext()
@@ -140,7 +160,8 @@ exports.main = async (event, context) => {
       ...(notifications.status === 'fulfilled' ? notifications.value : { notificationFailures: 1 }),
       ...(assignments.status === 'fulfilled' ? assignments.value : { assignFailures: 1 }),
     }
-    const failed = result.failed || result.cleanupFailed || result.notificationFailures
+    const failed =
+      result.failed || result.cleanupFailed || result.notificationFailures || result.assignFailures
     log(failed ? 'error' : 'remaining' in result && result.remaining ? 'warn' : 'info', {
       requestId,
       event: 'sweep',

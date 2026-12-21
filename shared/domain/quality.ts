@@ -8,11 +8,14 @@ export interface DriverStats {
   completed: number
   // Cancellations the driver was responsible for, as China-day timestamps for the rolling window.
   cancels: number[]
+  // Every cancellation by the driver, whoever was at fault. Feeds the daily frequent-cancel alert.
+  driverCancels: number[]
   ratingSum: number
   ratingCount: number
   // Points removed by upheld complaints, net of successful appeals.
   deductions: number
 }
+const times = (x: unknown) => (Array.isArray(x) ? x.filter((t) => Number.isFinite(t)).slice(-100) : [])
 export function stats(value: unknown): DriverStats {
   const v = value && typeof value === 'object' ? (value as Partial<DriverStats>) : {}
   const n = (x: unknown) => (Number.isFinite(x) && (x as number) >= 0 ? (x as number) : 0)
@@ -22,7 +25,8 @@ export function stats(value: unknown): DriverStats {
     declined: n(v.declined),
     missed: n(v.missed),
     completed: n(v.completed),
-    cancels: Array.isArray(v.cancels) ? v.cancels.filter((t) => Number.isFinite(t)).slice(-100) : [],
+    cancels: times(v.cancels),
+    driverCancels: times(v.driverCancels),
     ratingSum: n(v.ratingSum),
     ratingCount: n(v.ratingCount),
     deductions: n(v.deductions),
@@ -82,11 +86,17 @@ export const complaintCategories = [
   '其他',
 ]
 export const declineReasons = ['距离太远', '方向不顺', '即将收车', '车况不便', '其他']
+// A rating carries at most this many tags; the rating form stops adding more at this count.
+export const maxRatingTags = 4
 export function ratingInput(input: unknown) {
   if (!input || typeof input !== 'object') return null
   const { stars, tags = [], comment = '' } = input as Record<string, unknown>
   if (!Number.isInteger(stars) || (stars as number) < 1 || (stars as number) > 5) return null
-  if (!Array.isArray(tags) || tags.length > 4 || !tags.every((t) => ratingTags.includes(t as string)))
+  if (
+    !Array.isArray(tags) ||
+    tags.length > maxRatingTags ||
+    !tags.every((t) => ratingTags.includes(t as string))
+  )
     return null
   if (typeof comment !== 'string' || comment.length > 200) return null
   return { stars: stars as number, tags: [...new Set(tags as string[])], comment: comment.trim() }
@@ -98,14 +108,26 @@ export const faultLabels: Record<Fault, string> = {
   platform: '平台责任',
   none: '无责',
 }
+export interface Contact {
+  by?: string
+  at?: number
+}
 // Default responsibility for a cancellation. Staff can change it.
-export function cancelFault(order: {
-  cancelBy?: string
-  reason?: string
-  acceptedAt?: number
-  arrivedAt?: number
-  cancelledAt?: number
-}): Fault {
+// A driver's word alone never blames the passenger. 无法联系乘客 is the passenger's fault only after
+// the driver arrived, waited the free waiting time and tried to call through the app; otherwise it
+// is the driver's. 乘客要求取消 cannot be verified, so it blames nobody (it still counts toward the
+// driver's daily cancellation alert).
+export function cancelFault(
+  order: {
+    cancelBy?: string
+    reason?: string
+    acceptedAt?: number
+    arrivedAt?: number
+    cancelledAt?: number
+    contacts?: unknown
+  },
+  freeWaitMinutes = 3,
+): Fault {
   if (order.cancelBy === 'admin') return 'platform'
   if (order.cancelBy === 'passenger') {
     if (!order.acceptedAt) return 'none'
@@ -114,11 +136,22 @@ export function cancelFault(order: {
     return 'passenger'
   }
   if (order.cancelBy === 'driver') {
-    if (order.reason === '无法联系乘客' || order.reason === '乘客要求取消') return 'passenger'
-    if (order.reason === '道路无法通行') return 'none'
+    if (order.reason === '无法联系乘客') return unreachable(order, freeWaitMinutes) ? 'passenger' : 'driver'
+    if (order.reason === '乘客要求取消' || order.reason === '道路无法通行') return 'none'
     return 'driver'
   }
   return 'none'
+}
+function unreachable(
+  order: { arrivedAt?: number; cancelledAt?: number; contacts?: unknown },
+  freeWaitMinutes: number,
+) {
+  const arrived = order.arrivedAt
+  if (!arrived || !Number.isFinite(arrived)) return false
+  const wait = Math.max(0, Number.isFinite(freeWaitMinutes) ? freeWaitMinutes : 3) * 60000
+  if ((order.cancelledAt || 0) - arrived < wait) return false
+  const contacts = Array.isArray(order.contacts) ? (order.contacts as Contact[]) : []
+  return contacts.some((c) => c && c.by === 'driver' && Number.isFinite(c.at) && (c.at as number) >= arrived)
 }
 export type TicketKind = 'complaint' | 'appeal' | 'dispute' | 'fare' | 'feedback'
 export type TicketStatus = 'open' | 'assigned' | 'resolved' | 'closed'

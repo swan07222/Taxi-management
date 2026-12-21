@@ -28,6 +28,7 @@
     <view class="row between"><button class="btn-text" bindtap="cancelAppeal">取消</button><button class="btn btn-primary" disabled="{{busy}}" bindtap="sendAppeal">提交申诉</button></view>
    </view>
   </view>
-  <view wx:if="{{!tickets.length}}" class="menu muted">暂无记录。行程结束后可在订单页投诉。</view>
+  <view wx:if="{{ticketsError}}" class="menu row"><text class="grow problem">{{ticketsError}}</text><button class="btn-text" bindtap="load">重试</button></view>
+  <view wx:elif="{{!tickets.length}}" class="menu muted">暂无记录。行程结束后可在订单页投诉。</view>
  </view>
 </view>

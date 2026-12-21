@@ -1,5 +1,7 @@
 // Service areas and recorded routes. Coordinates are GCJ-02 degrees, as everywhere else.
 // Self-contained so the staff service can use it without the order rules.
+import type { DispatchMode } from './dispatch'
+export type { DispatchMode }
 type Point = { latitude: number; longitude: number }
 // Same 6371 km sphere as dispatch.ts.
 function distance(a: Point, b: Point) {
@@ -22,7 +24,6 @@ export interface Area {
   dispatch?: Partial<DispatchRules> | null
   fare?: Record<string, number> | null
 }
-export type DispatchMode = 'grab' | 'assign'
 export interface DispatchRules {
   mode: DispatchMode
   // How long an assigned driver has to answer before the call passes to the next driver.
@@ -117,24 +118,36 @@ export function rank(list: Candidate[], rules: DispatchRules, radius: number) {
     wi * Math.min(1, Math.max(0, c.idleMinutes) / 60)
   return [...list].sort((a, b) => value(b) - value(a) || a.meters - b.meters || (a.id < b.id ? -1 : 1))
 }
-// A recorded route: [longitude, latitude, unix ms]. Bounded to keep one order row small.
+// A recorded route: [longitude, latitude, unix ms]. Bounded to keep one order row small, so long
+// trips are thinned: bill from the order's running distance, not from trackMeters of the route.
 export type Track = [number, number, number][]
 export const trackLimit = 2000
+// Unrounded metres between two route points, for a running total that must not drift.
+export function legMeters(a: Track[number], b: Track[number]) {
+  return distance({ longitude: a[0], latitude: a[1] }, { longitude: b[0], latitude: b[1] })
+}
 export function trackMeters(track: Track) {
   let total = 0
-  for (let i = 1; i < track.length; i++) {
-    const [ax, ay] = track[i - 1]
-    const [bx, by] = track[i]
-    total += distance({ longitude: ax, latitude: ay }, { longitude: bx, latitude: by })
-  }
+  for (let i = 1; i < track.length; i++) total += legMeters(track[i - 1], track[i])
   return Math.round(total)
 }
+// Fastest plausible taxi speed, in metres per second (150 km/h). Location reports are driver
+// input: a point that implies more than this from the previous one is GPS noise or spoofing.
+export const maxSpeed = 150 / 3.6
+// GPS jitter allowed on top of maxSpeed, so two quick reports a few metres apart still count.
+export const jumpSlackMeters = 100
+export function plausible(from: [number, number, number], p: Point, at: number) {
+  const moved = distance({ longitude: from[0], latitude: from[1] }, p)
+  return moved <= (Math.max(0, at - from[2]) / 1000) * maxSpeed + jumpSlackMeters
+}
 // Add a point when the car has moved enough to matter; thin the middle when the route is full.
+// An implausible jump is dropped: the route, and the running distance built from it, stay put.
 export function extend(track: Track, p: Point, at: number, minMeters = 25): Track {
   const last = track[track.length - 1]
   if (last) {
     const moved = distance({ longitude: last[0], latitude: last[1] }, p)
     if (moved < minMeters) return track
+    if (!plausible(last, p, at)) return track
   }
   let next: Track = [...track, [p.longitude, p.latitude, at]]
   if (next.length > trackLimit) next = next.filter((_, i) => i === 0 || i === next.length - 1 || i % 2 === 1)

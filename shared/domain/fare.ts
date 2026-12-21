@@ -55,7 +55,12 @@ export const defaultFareRule: FareRule = {
 }
 // 附加费 a driver may add at the end of a trip, with a reason. Staff can add any reason.
 export const extraReasons = ['过路费', '停车费', '过桥费', '行李费']
-export const maxExtra = 20000
+// The passenger has not confirmed driver extras, so one trip's extras together stay small.
+export const maxExtraTotal = 10000
+export const maxExtra = maxExtraTotal
+export function driverExtras(adjustments: Adjustment[]) {
+  return adjustments.reduce((sum, a) => sum + (a.by === 'driver' ? a.amount : 0), 0)
+}
 export const fareLabels: Record<FareKind, string> = {
   base: '起步价',
   distance: '里程费',

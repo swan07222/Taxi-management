@@ -22,9 +22,18 @@ psql -X -v ON_ERROR_STOP=1 -f backend/database/006_operations.sql
 psql -X -v ON_ERROR_STOP=1 -f backend/database/007_driver_documents.sql
 psql -X -v ON_ERROR_STOP=1 -f backend/database/008_driver_breaks.sql
 psql -X -v ON_ERROR_STOP=1 -f backend/database/009_trips_and_service.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/010_trip_metering.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/011_dispatch_fixes.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/012_staff_scope.sql
 ~~~
 
 Version 009 adds the 行程中 (riding) order status, metered trips and fares, ratings, tickets (complaints, appeals, fare disputes), risk alerts, areas and common pickup points, announcements targeting, the data dictionary, app versions, the blacklist, call recordings, maintenance jobs, staff roles and the staff login history. It is additive. Apply it, then deploy both functions and the console together: older clients cannot board a passenger, and the new driver app needs `board` before `complete`. Roles now live in `jdl."staffRoles"`. The migration seeds the four built-in roles with their old scope plus the new screens. Owners edit roles in 账号与角色. A role made of console sections can also be limited to areas, which limits the orders and drivers that role sees.
+
+Versions 010 to 012 are additive and run as the schema owner after 009, in order. Apply them before deploying the matching functions and console; the previous functions ignore the new columns.
+
+- 010 adds `orders."fareRule"` (the fare rule in force at booking) and `orders."tripMeters"` (the running distance). New trips are priced by the saved rule; older orders keep NULL and are priced by today's rules and their recorded route, as before. Staff closing an overdue trip use the same rule, distance and speed cap.
+- 011 adds `orders."assignCheckedAt"` and a partial index on the assigned driver, for assignment dispatch.
+- 012 adds `"areaId"` to tickets and alerts, backfills it from the order (else the driver) and indexes it, so area-limited roles see only their own. The orders function now writes the area itself; the insert trigger in 012 is a backstop for rows written without it. The backfill updates every ticket and alert once: run it outside peak hours on a large table.
 
 The first file creates the jdl schema and default 2,500 metre, 300 second settings. The second adds the production spatial indexes. Both preserve GCJ-02 coordinates in longitude, latitude order. PostGIS filters candidates and the server uses the same spherical distance as the acceptance check. In staging set PG_POSTGIS=true. APP_ENV=prod always enables PostGIS. A local base-only test uses the native PostgreSQL point index.
 

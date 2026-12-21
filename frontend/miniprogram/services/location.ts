@@ -50,11 +50,15 @@ export class DutyTracker {
   private reportedAt = 0
   private latestAt = 0
   private generation = 0
+  // The generation of the latest start() call. WeChat has one location stream per Mini
+  // Program, so a superseded start may only stop it if no newer start has asked for it since.
+  private requested = 0
   private timer?: number
   private moving?: (p: WechatMiniprogram.OnLocationChangeListenerResult) => void
   async start(failed: (e: unknown) => void, reported: (point: Place) => void) {
     if (simulator || this.timer !== undefined) return
     const generation = ++this.generation
+    this.requested = generation
     let background = false
     if (config.background) {
       try {
@@ -66,7 +70,7 @@ export class DutyTracker {
       }
     } else await wx.startLocationUpdate({ type: 'gcj02' })
     if (generation !== this.generation) {
-      if (this.timer === undefined) wx.stopLocationUpdate({})
+      if (this.timer === undefined && this.requested === generation) wx.stopLocationUpdate({})
       return
     }
     this.background = background

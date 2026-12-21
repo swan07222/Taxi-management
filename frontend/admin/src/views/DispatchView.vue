@@ -4,6 +4,8 @@ import { api, loggedIn } from '../api'
 import { beijingTime as time } from '../columns'
 import { signOut } from '../session'
 import { cluster, colors, labels, frame, streetMap, loadMap, type Snapshot, type Kind } from '../dispatch'
+import DispatchList from '../components/DispatchList.vue'
+import DispatchSketch from '../components/DispatchSketch.vue'
 
 const key = import.meta.env.VITE_TENCENT_MAP_KEY
 const data = ref<Snapshot>(),
@@ -144,46 +146,15 @@ onUnmounted(() => {
         <p class="caption">
           位置示意图 · 北向上 · {{ mapError ? '底图加载失败' : key ? '正在加载底图' : '未配置街道底图' }}
         </p>
-        <svg viewBox="0 0 900 600" aria-label="车辆与上车点相对位置">
-          <g
-            v-for="(pos, i) in plotted"
-            :key="i"
-            :transform="'translate(' + pos.x + ' ' + pos.y + ')'"
-            role="button"
-            tabindex="0"
-            :aria-label="i + 1 + ' · ' + points[i].label"
-            :aria-pressed="selected === i"
-            @keydown.enter.prevent="choose(i)"
-            @keydown.space.prevent="choose(i)"
-            @click="choose(i)"
-          >
-            <circle
-              :r="selected === i ? 23 : 17"
-              :fill="colors[points[i].kind]"
-              stroke="white"
-              stroke-width="3"
-            />
-            <text dy=".35em" text-anchor="middle" fill="white">{{ i + 1 }}</text>
-          </g>
-        </svg>
+        <DispatchSketch :points="points" :plotted="plotted" :selected="selected" @choose="choose" />
       </template>
     </div>
-    <aside class="rows" aria-label="位置列表">
-      <button
-        v-for="(point, i) in points"
-        :key="i"
-        :id="'point-' + i"
-        :aria-pressed="selected === i"
-        @click="choose(i)"
-      >
-        <span class="point-id" :style="{ background: colors[point.kind] }">{{ i + 1 }}</span>{{
-          labels[point.kind]
-        }}
-        <time>{{ time(point.time) }}</time><b>{{ point.label }}</b>
-      </button>
-      <p v-if="data?.disconnected.length">近 10 分钟失联车辆</p>
-      <p v-for="d in data?.disconnected" :key="d.plate">{{ d.plate }} · {{ time(d.lastSeenAt) }} 最后在线</p>
-    </aside>
+    <DispatchList
+      :points="points"
+      :selected="selected"
+      :disconnected="data?.disconnected ?? []"
+      @choose="choose"
+    />
   </section>
 </template>
 <style scoped>
@@ -192,7 +163,6 @@ onUnmounted(() => {
   gap: 8px;
 }
 .legend button,
-.rows button,
 .reset,
 .area-filter {
   background: white;
@@ -227,25 +197,11 @@ i {
   display: grid;
   place-items: center;
 }
-.street,
-svg {
+.street {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-}
-svg {
-  background-image:
-    linear-gradient(#e3e3dd 1px, transparent 1px), linear-gradient(90deg, #e3e3dd 1px, transparent 1px);
-  background-size: 36px 36px;
-}
-g {
-  cursor: pointer;
-  font: 700 18px sans-serif;
-}
-g:focus-visible circle,
-g[aria-pressed='true'] circle {
-  stroke: var(--ink);
 }
 .caption,
 .reset {
@@ -261,60 +217,6 @@ g[aria-pressed='true'] circle {
 .caption {
   pointer-events: none;
 }
-.viewport > svg {
-  top: 48px;
-  height: calc(100% - 48px);
-}
-.rows {
-  padding: 6px 12px;
-  overflow: auto;
-  height: calc(100vh - 280px);
-  min-height: 420px;
-  border-left: 1px solid var(--line);
-}
-.rows button {
-  width: 100%;
-  text-align: left;
-  padding: 12px 8px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-.rows button[aria-pressed='true'] {
-  background: var(--tint);
-}
-.point-id {
-  display: inline-block;
-  min-width: 24px;
-  padding: 0 4px;
-  line-height: 24px;
-  margin-right: 8px;
-  color: white;
-  text-align: center;
-  border-radius: 14px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.rows p {
-  padding: 6px 8px;
-  font-size: 13px;
-}
-.rows button + p {
-  margin-top: 12px;
-  color: var(--danger);
-  font-weight: 650;
-}
-time {
-  float: right;
-  color: var(--muted);
-  font-size: 13px;
-}
-b {
-  display: block;
-  margin: 4px 0 0 32px;
-  overflow-wrap: anywhere;
-  font-size: 16px;
-}
 @media (max-width: 980px) {
   .board.card {
     grid-template-columns: minmax(0, 1fr);
@@ -322,12 +224,6 @@ b {
   }
   .viewport {
     min-height: clamp(250px, 50vw, 400px);
-  }
-  .rows {
-    min-height: 0;
-    height: auto;
-    max-height: 350px;
-    border-left: 0;
   }
   .legend button {
     flex: auto;
@@ -350,16 +246,6 @@ b {
   }
   .legend button {
     padding: 6px 0;
-  }
-  g {
-    font-size: 34px;
-  }
-  circle {
-    r: 34px;
-    stroke-width: 4;
-  }
-  g[aria-pressed='true'] circle {
-    r: 40px;
   }
 }
 </style>

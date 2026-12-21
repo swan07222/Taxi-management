@@ -50,8 +50,11 @@ export class PassengerController {
   // Recommended pickup points near the chosen spot, from staff's list of common pickup points.
   spots: Spot[] = []
   private spotsFor = ''
-  // Share link token for the current trip.
+  // Share link token for the current trip, fetched ahead so the share sheet can use it at once.
   shareToken = ''
+  private shareFor = ''
+  private sharing?: Promise<string>
+  private shareFailed = false
   readonly actions: Actions
   private epoch = new Epoch()
   private poller = new Poller(
@@ -90,8 +93,25 @@ export class PassengerController {
   private get lastKey() {
     return 'last-order-' + (this.session?.uid || '')
   }
+  // A new booking (or none) must not inherit the previous trip's share link or rating form.
+  private track() {
+    const id = this.order?.id || ''
+    if (id === this.shareFor) return
+    this.shareFor = id
+    this.shareToken = ''
+    this.sharing = undefined
+    this.shareFailed = false
+    this.view.render({ stars: 5, picked: [], comment: '', complaining: false })
+  }
   private paint() {
     if (!this.session) return
+    this.track()
+    const phase = this.phase
+    if (this.visible && (phase === 'matched' || phase === 'arrived' || phase === 'riding'))
+      if (!this.shareToken && !this.sharing && !this.shareFailed)
+        this.share().catch(() => {
+          if (this.shareFor === this.order?.id) this.shareFailed = true
+        })
     this.view.render(
       present({
         session: this.session,
@@ -209,8 +229,10 @@ export class PassengerController {
         this.available = available
         const key = selected.latitude.toFixed(3) + ',' + selected.longitude.toFixed(3)
         if (key !== this.spotsFor) {
-          this.spotsFor = key
-          const rows = await request('spots', { location: selected }).catch(() => [])
+          const rows = await request('spots', { location: selected }).catch(() => null)
+          if (this.epoch.stale(token) || selected !== this.pickup || this.resolving) return 1000
+          // Only a successful reply marks this spot as done; a failure is asked again next time.
+          if (rows) this.spotsFor = key
           this.spots = Array.isArray(rows) ? rows.filter((p) => p.name !== selected.name) : []
         }
         this.view.render({ connection: '' })
@@ -398,10 +420,24 @@ export class PassengerController {
     if (masked) toast('已为你分配隐私号，通话可能被录音')
     call(phone)
   }
-  async share() {
-    if (!this.order) return ''
-    if (!this.shareToken) this.shareToken = (await request('share', { id: this.order.id })).token
-    return this.shareToken
+  share(): Promise<string> {
+    if (!this.order) return Promise.resolve('')
+    this.track()
+    if (this.shareToken) return Promise.resolve(this.shareToken)
+    if (this.sharing) return this.sharing
+    const id = this.order.id
+    const pending = request('share', { id }).then(({ token }) => {
+      // The booking changed while the link was being made: it belongs to the old trip.
+      if (this.shareFor !== id) return token || ''
+      if (this.sharing === pending) this.sharing = undefined
+      this.shareToken = token || ''
+      return this.shareToken
+    })
+    this.sharing = pending
+    pending.catch(() => {
+      if (this.sharing === pending) this.sharing = undefined
+    })
+    return pending
   }
   // Tells staff before the phone dials 110: the alert carries the trip and the last position.
   async sos() {
@@ -427,7 +463,6 @@ export class PassengerController {
   }
   home() {
     this.stopWatch()
-    this.shareToken = ''
     this.note = ''
     wx.removeStorageSync(this.lastKey)
     this.order = null

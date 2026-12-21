@@ -14,7 +14,7 @@ const {
   recentCancels,
   scoreRules,
 } = require('./quality')
-const { bumpDriver } = require('./scores')
+const { bumpDriver, areaOf } = require('./scores')
 const { options } = require('./config')
 
 const rateWithin = 7 * 86400000
@@ -70,8 +70,10 @@ async function complain(db, uid, input) {
       ? await repo.find('tickets', { orderId: order._id, fromOpenid: uid, kind: 'complaint' }, { limit: 1 })
       : []
     if (existing[0]) return { ticketId: existing[0]._id }
+    const areaId = await areaOf(repo, order.areaId, order.driverId)
     const ticketId = await repo.insert('tickets', {
       kind: 'complaint',
+      ...(areaId ? { areaId } : {}),
       orderId: order._id,
       fromRole: passenger ? 'passenger' : 'driver',
       fromOpenid: uid,
@@ -143,8 +145,10 @@ async function appeal(db, uid, input) {
     check(parent.status === 'resolved' && parent.fault === 'driver', '该投诉无需申诉', 'STATE_CHANGED')
     const existing = repo.find ? await repo.find('tickets', { parentId: parent._id }, { limit: 1 }) : []
     if (existing[0]) return { ticketId: existing[0]._id }
+    const areaId = parent.areaId || d.areaId
     const ticketId = await repo.insert('tickets', {
       kind: 'appeal',
+      ...(areaId ? { areaId } : {}),
       orderId: parent.orderId || '',
       fromRole: 'driver',
       fromOpenid: uid,
@@ -162,29 +166,48 @@ async function appeal(db, uid, input) {
     return { ticketId }
   })
 }
+// Ratings are anonymous: the driver never learns which order or passenger left them, so a row's id
+// is its creation time plus its rank among this driver's ratings from the same millisecond
+// ("createdAt-rank", in createdAt desc, _id desc order). New ratings are always later, so the id is
+// stable and works as a paging cursor without revealing the order id.
+function ratingCursor(before) {
+  if (before === undefined) return { at: undefined, skip: 0, strict: false }
+  // Installed clients send the createdAt of their last row and page strictly older.
+  if (typeof before === 'number') return { at: before, skip: 0, strict: true }
+  const match = /^(\d{1,16})-(\d{1,6})$/.exec(String(before?.id ?? ''))
+  check(match && Number(match[1]) === before.createdAt, '分页参数无效', 'INVALID')
+  return { at: before.createdAt, skip: Number(match[2]) + 1, strict: false }
+}
 async function ratings(db, uid, input) {
   const user = await member(db, uid)
   const d = await driverFor(db, uid, user)
+  const { at, skip, strict } = ratingCursor(input.before)
   const query =
-    input.before === undefined
+    at === undefined
       ? { driverId: d._id }
-      : db.command.and([{ driverId: d._id }, { createdAt: db.command.lt(input.before) }])
+      : db.command.and([{ driverId: d._id }, { createdAt: (strict ? db.command.lt : db.command.lte)(at) }])
+  // With a compound cursor the rows from the cursor's millisecond come first; skip those already shown.
   const rows = await db.find('ratings', query, {
     fields: ['_id', 'stars', 'tags', 'comment', 'createdAt'],
     sort: [
       ['createdAt', 'desc'],
       ['_id', 'desc'],
     ],
+    offset: skip,
     limit: 20,
   })
-  // Ratings are anonymous: the driver never learns which order or passenger left them.
-  return rows.map((row, i) => ({
-    id: String(row.createdAt) + '-' + i,
-    stars: row.stars,
-    tags: row.tags || [],
-    comment: row.comment || '',
-    createdAt: row.createdAt,
-  }))
+  let rank = 0
+  return rows.map((row, i) => {
+    if (i === 0 || row.createdAt !== rows[i - 1].createdAt) rank = row.createdAt === at && !strict ? skip : 0
+    else rank++
+    return {
+      id: row.createdAt + '-' + rank,
+      stars: row.stars,
+      tags: row.tags || [],
+      comment: row.comment || '',
+      createdAt: row.createdAt,
+    }
+  })
 }
 async function driverStats(db, uid) {
   const user = await member(db, uid)

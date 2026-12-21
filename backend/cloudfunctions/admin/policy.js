@@ -142,14 +142,16 @@ function requireSession(admin, session) {
   if (!enabled(admin) || (admin.sessionVersion ?? 0) !== session.version)
     throw Object.assign(Error('请重新登录'), { safe: true, status: 401 })
 }
+// Compared against when the account is unknown or disabled, so a wrong username costs as long
+// as a wrong password. Nothing hashes to it: it was made from discarded random bytes.
+const absentHash = '$2b$10$uHc0ehxDUrfrig9WZ/YHwOHhO2uPdNf6ghNh8x5nsK15rxPWXFBpi'
 async function issue(admin, password) {
-  const valid =
-    enabled(admin) &&
-    typeof admin.passwordHash === 'string' &&
+  const usable = enabled(admin) && typeof admin.passwordHash === 'string'
+  const matched =
     typeof password === 'string' &&
     Buffer.byteLength(password) <= 72 &&
-    (await bcrypt.compare(password, admin.passwordHash))
-  requireValue(valid, '账号或密码错误')
+    (await bcrypt.compare(password, usable ? admin.passwordHash : absentHash))
+  requireValue(usable && matched, '账号或密码错误')
   return jwt.sign({ sub: admin._id, version: admin.sessionVersion ?? 0 }, secret(), {
     algorithm: 'HS256',
     expiresIn: '2h',
