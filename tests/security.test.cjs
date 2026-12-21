@@ -1,8 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { driverFor, applicationInput } = require('../cloudfunctions/orders/drivers')
-const { dayStart } = require('../cloudfunctions/orders/sms')
-const { presenceUpdate } = require('../cloudfunctions/orders/fleet')
+const { driverFor, applicationInput } = require('../backend/cloudfunctions/orders/drivers')
+const { dayStart } = require('../backend/cloudfunctions/orders/contracts')
+const { presenceUpdate } = require('../backend/cloudfunctions/orders/fleet')
 const {
   mask,
   orderView,
@@ -11,10 +11,10 @@ const {
   settingsInput,
   authenticate,
   issue,
-} = require('../cloudfunctions/admin/policy')
-const { handleAdmin } = require('../cloudfunctions/admin/service')
-const bcrypt = require('../cloudfunctions/admin/node_modules/bcryptjs')
-const jwt = require('../cloudfunctions/admin/node_modules/jsonwebtoken')
+} = require('../backend/cloudfunctions/admin/policy')
+const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
+const jwt = require('../backend/cloudfunctions/admin/node_modules/jsonwebtoken')
 const phone = '13800000000'
 function repo() {
   const store = { users: {}, drivers: { d: { _id: 'd', phone, status: 'active', boundOpenid: '' } } }
@@ -44,13 +44,42 @@ test('driver rights need an approved record bound to the same verified phone', a
   await assert.rejects(driverFor(db, 'a', { ...user, status: 'blocked' }))
 })
 test('driver applications are validated server side', () => {
-  assert.deepEqual(applicationInput({ name: ' 王师傅 ', plate: '吉h 12345', model: '大众捷达' }), {
+  const year = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10)
+  const photos = Object.fromEntries(
+    ['idCard', 'license', 'vehicleLicense', 'vehiclePhoto', 'face'].map((k) => [
+      k,
+      'cloud://e/p/' + k + '.jpg',
+    ]),
+  )
+  const expiry = { license: year, vehicleLicense: year, permit: year, insurance: year }
+  const papers = { seats: 5, photos, expiry }
+  assert.deepEqual(applicationInput({ name: ' 王师傅 ', plate: '吉h 12345', model: '大众捷达', ...papers }), {
     name: '王师傅',
     plate: '吉H12345',
     vehicleModel: '大众捷达',
+    seats: 5,
+    photos,
+    expiry,
   })
-  assert.throws(() => applicationInput({ name: '王', plate: '吉H12345', model: '捷达' }))
-  assert.throws(() => applicationInput({ name: '王师傅', plate: '12345', model: '捷达' }))
+  assert.throws(() => applicationInput({ name: '王', plate: '吉H12345', model: '捷达', ...papers }))
+  assert.throws(() => applicationInput({ name: '王师傅', plate: '12345', model: '捷达', ...papers }))
+  // Papers are required, must be cloud files and must still be valid.
+  const valid = { name: '王师傅', plate: '吉H12345', model: '捷达' }
+  assert.throws(
+    () => applicationInput({ ...valid, ...papers, photos: { ...photos, face: '' } }),
+    /本人正面照/,
+  )
+  assert.throws(() =>
+    applicationInput({ ...valid, ...papers, photos: { ...photos, idCard: 'http://x/a.jpg' } }),
+  )
+  assert.throws(() => applicationInput({ ...valid, ...papers, seats: 12 }), /核载/)
+  assert.throws(
+    () => applicationInput({ ...valid, ...papers, expiry: { ...expiry, permit: '2020-01-01' } }),
+    /已过期/,
+  )
+  assert.throws(() =>
+    applicationInput({ ...valid, ...papers, expiry: { ...expiry, insurance: '2030-02-30' } }),
+  )
 })
 test('driver location throttling preserves stationary presence', () => {
   const d = { location: { longitude: 129, latitude: 42 }, lastSeenAt: 100, locationUpdatedAt: 100 }
@@ -188,7 +217,7 @@ test('staff validation rejects impossible dates and values outside the database 
 })
 
 test('admin preflight denies opaque origins and insecure production origins', async (t) => {
-  const { main } = require('../cloudfunctions/admin')
+  const { main } = require('../backend/cloudfunctions/admin')
   const previous = { ...process.env }
   t.after(() => {
     for (const name of ['ADMIN_ORIGIN', 'APP_ENV']) {

@@ -1,0 +1,10 @@
+.share-map {
+  width: 100%;
+  height: 55vh;
+}
+.share .section {
+  margin: 12px;
+}
+.vehicle {
+  margin: 12px 0;
+}

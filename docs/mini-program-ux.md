@@ -19,7 +19,7 @@ The five registered pages are entry, passenger, driver, application and account.
 
 [Approved passenger screen](ui-review/styles/02-expressive.png) · [Concept comparison](ui-review/styles/passenger-comparison.png)
 
-The shared rules live in `miniprogram/app.wxss`. Native Chinese system fonts stay readable offline. Respect WeChat text preferences up to 125%, allow the pickup to wrap, and make room for the address before the illustration.
+The shared rules live in `frontend/miniprogram/app.wxss`. Native Chinese system fonts stay readable offline. Respect WeChat text preferences up to 125%, allow the pickup to wrap, and make room for the address before the illustration.
 
 | Element | Specification |
 | --- | --- |

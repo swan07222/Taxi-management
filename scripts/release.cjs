@@ -2,6 +2,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
+const { clientRoot, standaloneProject } = require('./wechat-project.cjs')
 function publicConfig(input) {
   const {
     appId,
@@ -56,7 +57,8 @@ function publicConfig(input) {
 function stage(input, out) {
   const config = publicConfig(input)
   if (fs.existsSync(out)) throw Error('Select an unused version directory')
-  const client = path.join(out, 'miniprogram')
+  const project = standaloneProject()
+  const client = path.join(out, project.miniprogramRoot)
   const put = (name, value) =>
     fs.writeFileSync(path.join(out, name), typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   const excluded = new Set([
@@ -70,7 +72,7 @@ function stage(input, out) {
   ])
   // Never follow a local link or put editor files, dotfiles or credentials in the upload.
   const extensions = new Set(['.js', '.ts', '.json', '.wxss', '.wxml', '.wxs', '.svg', '.png', '.wav'])
-  fs.cpSync('miniprogram', client, {
+  fs.cpSync(clientRoot, client, {
     recursive: true,
     filter(file) {
       const name = path.basename(file)
@@ -82,22 +84,20 @@ function stage(input, out) {
   })
   if (!fs.existsSync(path.join(client, 'miniprogram_npm/tdesign-miniprogram/button/button.js')))
     throw Error('Run npm run components first')
-  const app = require('../miniprogram/app.json')
-  const manifest = structuredClone(app)
+  const manifest = JSON.parse(fs.readFileSync(path.join(client, 'app.json'), 'utf8'))
   if (config.background) {
     manifest.requiredPrivateInfos.push('startLocationUpdateBackground')
     manifest.requiredBackgroundModes = ['location']
   }
   // Spoken call alerts. Add 微信同声传译 under 设置 → 第三方设置 → 插件管理 before enabling.
   if (config.voice) manifest.plugins = { WechatSI: { version: '0.3.5', provider: 'wx069ba97219f66d99' } }
-  put('miniprogram/app.json', manifest)
-  put('miniprogram/config.ts', 'export const config = ' + JSON.stringify(config) + '\n')
+  put(project.miniprogramRoot + 'app.json', manifest)
+  put(project.miniprogramRoot + 'config.ts', 'export const config = ' + JSON.stringify(config) + '\n')
   put(
-    'miniprogram/services/runtime.ts',
-    "import type {Simulator} from './contract'\nexport const simulator:Simulator|null=null\n",
+    project.miniprogramRoot + 'services/runtime.ts',
+    "import type {Simulator} from './simulator'\nexport const simulator:Simulator|null=null\n",
   )
-  const { cloudfunctionRoot, cloudfunctionTemplateRoot, ...project } = require('../project.config.json')
-  put('project.config.json', { ...project, appid: config.appId })
+  put('project.config.json', project)
   const files = ts.sys.readDirectory(client, ['.ts'], ['node_modules', 'miniprogram_npm'])
   const program = ts.createProgram(files, {
     strict: true,

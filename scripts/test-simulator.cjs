@@ -66,9 +66,9 @@ Object.assign(global.wx, {
 const rootPath = fs.mkdtempSync(path.resolve('.test-build/simulator/run-'))
 // Remove only this run's newly allocated copy, even when a check fails.
 process.once('exit', () => fs.rmSync(rootPath, { recursive: true, force: true, maxRetries: 3 }))
-fs.cpSync('miniprogram/miniprogram_npm', rootPath + '/miniprogram_npm', { recursive: true })
-for (const n of ['pages', 'services', 'components']) {
-  fs.cpSync('miniprogram/' + n, rootPath + '/' + n, { recursive: true })
+fs.cpSync('frontend/miniprogram/miniprogram_npm', rootPath + '/miniprogram_npm', { recursive: true })
+for (const n of ['pages', 'services', 'components', 'shared']) {
+  fs.cpSync('frontend/miniprogram/' + n, rootPath + '/' + n, { recursive: true })
   fs.cpSync('.test-build/' + n, rootPath + '/' + n, {
     recursive: true,
     filter: (p) => !p.split(path.sep).join('/').endsWith('pages/index'),

@@ -24,6 +24,7 @@ test.beforeEach(() => {
   network = gps = undefined
   global.wx = {
     getStorageSync: () => false,
+    setStorageSync: noop,
     requirePrivacyAuthorize: async () => {},
     getLocation: async () => location,
     startLocationUpdate: async () => {},
@@ -223,6 +224,44 @@ test('a silent GPS stream uses fewer fixes while maintaining fresh stationary re
   tick()
   await flush()
   assert.equal(fixes, 4)
+})
+test('mid-booking reporting survives a hidden page and network errors, then ends with the order', async (t) => {
+  let time = 100000,
+    tick,
+    reports = 0,
+    reply = {}
+  t.mock.method(Date, 'now', () => time)
+  t.mock.method(global, 'setInterval', (callback) => {
+    tick = callback
+    return 4321
+  })
+  wx.getLocation = async () => location
+  t.mock.method(api, 'request', async (action) => {
+    assert.equal(action, 'report')
+    reports++
+    if (reply instanceof Error) throw reply
+    return reply
+  })
+  const tracker = new DutyTracker()
+  t.after(() => tracker.stop())
+  await tracker.start(assert.fail, noop)
+  tracker.keepForOrder()
+  const step = async () => {
+    time += 40000
+    tick()
+    await flush()
+  }
+  reply = Error('网络错误')
+  await step()
+  assert.equal(reports, 2)
+  reply = { activeOrder: true }
+  await step()
+  assert.equal(reports, 3)
+  reply = { activeOrder: false }
+  await step()
+  assert.equal(reports, 4)
+  await step()
+  assert.equal(reports, 4)
 })
 test('an old pending refresh cannot stall or unlock the new foreground poller', async (t) => {
   let tick

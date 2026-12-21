@@ -36,7 +36,7 @@ async function main() {
         const data = {
           login: {
             token: 'fixture',
-            permissions: require('../cloudfunctions/admin/operations').permissions({
+            permissions: require('../backend/cloudfunctions/admin/operations').permissions({
               staffRole: input.username === 'viewer' ? 'viewer' : 'owner',
             }),
           },
@@ -106,6 +106,9 @@ async function main() {
     })
     await page.goto('https://fixture.test/')
     await page.getByPlaceholder('请输入账号').waitFor()
+    const images = page.locator('img')
+    assert.ok((await images.count()) >= 3)
+    await images.evaluateAll((items) => Promise.all(items.map((image) => image.decode())))
     const button = await page.locator('button[type=submit]').boundingBox()
     const arrow = await page.locator('button[type=submit] .t-icon-arrow-right').boundingBox()
     assert.ok(arrow && button && arrow.x > button.x + button.width * 0.7, 'login arrow clears the label')

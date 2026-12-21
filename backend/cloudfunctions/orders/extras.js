@@ -1,0 +1,201 @@
+// @ts-check
+// Contact, trip sharing, emergency reports, nickname, pickup points, help and driving routes.
+const https = require('node:https')
+const { randomBytes } = require('node:crypto')
+const { check } = require('./errors')
+const { transact } = require('./repository')
+const { member } = require('./account')
+const { active, validPlace, distance } = require('./dispatch')
+const { leaseMs } = require('./contracts')
+const { place } = require('./service')
+const { raise } = require('./scores')
+const privacy = require('./privacy')
+
+// Who may reach whom on this order: the passenger and the assigned driver, while it is open.
+async function parties(repo, uid, id) {
+  const order = await repo.read('orders', id)
+  check(order && active(order) && order.driverId, '订单已结束', 'STATE_CHANGED')
+  const driver = await repo.read('drivers', order.driverId)
+  const passenger = order.passengerOpenid === uid
+  check(passenger || driver?.boundOpenid === uid, '无权执行该操作')
+  return { order, driver, passenger }
+}
+async function contact(db, uid, input) {
+  await member(db, uid)
+  const first = await parties(db, uid, input.id)
+  let binding = null
+  if (!first.order.privacyNumber && privacy.configured())
+    binding = await privacy.bind(first.order._id, first.order.passengerPhone, first.driver.phone)
+  return transact(db, async (repo, now) => {
+    const { order, driver, passenger } = await parties(repo, uid, input.id)
+    const patch = {
+      contacts: [
+        ...(Array.isArray(order.contacts) ? order.contacts : []),
+        { by: passenger ? 'passenger' : 'driver', at: now },
+      ].slice(-50),
+    }
+    let number = order.privacyNumber
+    if (!number && binding) {
+      number = binding.number
+      Object.assign(patch, { privacyNumber: binding.number, privacyBinding: binding.bindingId })
+    }
+    await repo.update('orders', order._id, patch)
+    return { phone: number || (passenger ? driver.phone : order.passengerPhone), masked: !!number }
+  })
+}
+const shareMs = 12 * 3600000
+async function share(db, uid, input) {
+  return transact(db, async (repo, now) => {
+    await member(repo, uid)
+    const order = await repo.read('orders', input.id)
+    check(order?.passengerOpenid === uid, '订单不存在', 'INVALID')
+    check(['accepted', 'arrived', 'riding'].includes(order.status), '司机接单后才能分享行程', 'STATE_CHANGED')
+    if (order.shareToken && order.shareUntil > now) return { token: order.shareToken }
+    const token = randomBytes(18).toString('base64url')
+    await repo.update('orders', order._id, { shareToken: token, shareUntil: now + shareMs })
+    return { token }
+  })
+}
+// What a contact the passenger shared with may see: no phone numbers, no route history.
+async function shared(db, uid, input) {
+  await member(db, uid)
+  const now = Date.now()
+  const [order] = await db.find('orders', { shareToken: input.token }, { limit: 1 })
+  check(order && order.shareUntil > now, '分享已失效', 'STATE_CHANGED')
+  const driver = order.driverId ? await db.read('drivers', order.driverId) : null
+  const live = order.driverId && active(order) ? await db.read('driverPresence', order.driverId) : null
+  return {
+    status: order.status,
+    pickup: order.pickupAddress,
+    destination: order.destinationAddress || '',
+    plate: driver?.plate || '',
+    model: driver?.vehicleModel || '',
+    driver: driver ? driver.name.slice(0, 1) + '师傅' : '',
+    location: live?.location && live.lastSeenAt >= now - leaseMs ? place(live.location, '车辆位置') : null,
+    updatedAt: live?.lastSeenAt || order.completedAt || order.cancelledAt || order.createdAt,
+  }
+}
+async function sos(db, uid, input) {
+  return transact(db, async (repo, now) => {
+    const user = await member(repo, uid)
+    let order = null
+    if (input.id) {
+      order = await repo.read('orders', input.id)
+      const mine =
+        order && (order.passengerOpenid === uid || (user.driverId && order.driverId === user.driverId))
+      if (!mine) order = null
+    }
+    const where = input.location && validPlace(input.location) ? input.location : null
+    await raise(repo, {
+      kind: 'sos',
+      orderId: order?._id || '',
+      driverId: order?.driverId || (user.role === 'driver' ? user.driverId : '') || '',
+      passengerOpenid: order?.passengerOpenid || '',
+      detail:
+        (user.role === 'driver' && order?.driverId === user.driverId ? '司机' : '乘客') +
+        '发起紧急求助' +
+        (where
+          ? '，位置 ' +
+            where.name +
+            '（' +
+            where.longitude.toFixed(5) +
+            ',' +
+            where.latitude.toFixed(5) +
+            '）'
+          : ''),
+      createdAt: now,
+    })
+    return {}
+  })
+}
+async function nickname(db, uid, input) {
+  const value = String(input.nickname || '').trim()
+  check(value.length <= 20 && !/\d{5,}/.test(value), '昵称最多 20 个字，不能包含手机号', 'INVALID')
+  return transact(db, async (repo) => {
+    await member(repo, uid)
+    await repo.update('users', uid, { nickname: value })
+    return {}
+  })
+}
+async function spots(db, uid, input) {
+  await member(db, uid)
+  check(validPlace(input.location), '参数不正确', 'INVALID')
+  const rows = await db.find('spots', { enabled: true, kind: 'pickup' }, { limit: 300 })
+  return rows
+    .map((row) => ({ row, meters: distance(input.location, place(row.location, row.name)) }))
+    .filter((x) => x.meters <= 1500)
+    .sort((a, b) => a.meters - b.meters)
+    .slice(0, 8)
+    .map(({ row }) => ({ id: row._id, name: row.name, ...place(row.location, row.name) }))
+}
+const defaultFaq = [
+  { q: '怎样提高服务分？', a: '按时到达、礼貌服务、减少本人原因取消。评分和投诉处理结果都会影响服务分。' },
+  {
+    q: '收到指派订单不方便接怎么办？',
+    a: '在倒计时内点「拒单」并选择原因，订单会转给其他司机。不回应会计为未应答。',
+  },
+  { q: '乘客对费用有异议怎么办？', a: '费用明细会展示给乘客。乘客可在行程记录中投诉，客服核实后处理。' },
+  {
+    q: '证照快到期了怎么办？',
+    a: '在「司机资料」上传新证照并填写有效期，审核通过后生效。证照过期后不能接单。',
+  },
+  { q: '遇到紧急情况怎么办？', a: '点「紧急求助」可拨打 110，平台会同时收到您的位置。' },
+]
+async function help(db, uid) {
+  await member(db, uid)
+  const settings = await db.read('settings', 'default')
+  const faq = Array.isArray(settings?.faq) && settings.faq.length ? settings.faq : defaultFaq
+  return { faq, hotline: settings?.hotline || '' }
+}
+// Driving route from the Tencent WebService when TENCENT_MAP_KEY is set, else the straight line.
+function decodePolyline(coors) {
+  const c = [...coors]
+  for (let i = 2; i < c.length; i++) c[i] = c[i - 2] + c[i] / 1000000
+  const points = []
+  for (let i = 0; i + 1 < c.length; i += 2) points.push({ latitude: c[i], longitude: c[i + 1] })
+  return points
+}
+function directions(from, to, key) {
+  const url = new URL('https://apis.map.qq.com/ws/direction/v1/driving/')
+  url.searchParams.set('key', key)
+  url.searchParams.set('from', from.latitude + ',' + from.longitude)
+  url.searchParams.set('to', to.latitude + ',' + to.longitude)
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { signal: AbortSignal.timeout(4000) }, (res) => {
+      let buffer = ''
+      res.setEncoding('utf8')
+      res.on('data', (part) => {
+        buffer += part
+        if (buffer.length > 1048576) req.destroy(Error('response too large'))
+      })
+      res.on('end', () => {
+        try {
+          const json = JSON.parse(buffer)
+          const route = json.result?.routes?.[0]
+          if (json.status !== 0 || !Array.isArray(route?.polyline)) return reject(Error('route'))
+          resolve({ points: decodePolyline(route.polyline), meters: Math.round(route.distance || 0) })
+        } catch (error) {
+          reject(error)
+        }
+      })
+      res.on('error', reject)
+    })
+    req.on('error', reject)
+  })
+}
+async function route(db, uid, input) {
+  await member(db, uid)
+  check(validPlace(input.from) && validPlace(input.to), '参数不正确', 'INVALID')
+  const straight = {
+    points: [input.from, input.to].map(({ latitude, longitude }) => ({ latitude, longitude })),
+    meters: Math.round(distance(input.from, input.to)),
+  }
+  const key = process.env.TENCENT_MAP_KEY
+  if (!key) return straight
+  try {
+    return await directions(input.from, input.to, key)
+  } catch {
+    return straight
+  }
+}
+module.exports = { contact, share, shared, sos, nickname, spots, help, route, decodePolyline }

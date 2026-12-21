@@ -4,7 +4,15 @@ A native WeChat Mini Program for calling a taxi. One AppID serves passengers and
 
 ## Run locally
 
-Open this directory in WeChat Developer Tools. The checked-in configuration uses local sample data in the development environment. No cloud account, location permission or phone call is required for this walkthrough.
+For a fresh checkout, run these commands from the repository root with Node.js 24.
+
+```sh
+npm ci
+npm ci --prefix frontend/miniprogram
+npm run build:wechat
+```
+
+Open the repository root in WeChat Developer Tools. [project.config.json](project.config.json) selects the mobile client and the cloud functions. Reopen the project after migrating from the previous layout. The checked-in configuration uses local sample data in the development environment. No cloud account, location permission or phone call is required for this walkthrough.
 
 1. Sign in with a test mobile number, accept the terms, request the demo SMS code and enter `123456`. This local build does not send a text message.
 2. Select a pickup, optionally select a destination, then tap 一键叫车. Use the 司机端 shortcut to view the same request in the demo driver role.
@@ -23,15 +31,15 @@ Use Node.js 24 and npm to match CI. For Node.js 22, use 22.13 or later to satisf
 
 ```sh
 npm ci
-npm ci --prefix miniprogram
-npm ci --prefix cloudfunctions/orders
-npm ci --prefix cloudfunctions/admin
-npm ci --prefix admin
-npm ci --prefix realtime
+npm ci --prefix frontend/miniprogram
+npm ci --prefix backend/cloudfunctions/orders
+npm ci --prefix backend/cloudfunctions/admin
+npm ci --prefix frontend/admin
+npm ci --prefix backend/realtime
 npm run verify
 ```
 
-Verification checks formatting and lint, packages TDesign, compiles the Mini Program and shared code, runs local tests including release isolation, checks the cloud functions and gateway, then builds the Vue console. Use WeChat Developer Tools to compile the native UI. Its Build npm command can also prepare the Mini Program dependencies. The staff application runs with `npm --prefix admin run dev` once its endpoint is configured. It deliberately has no default administrator credentials.
+Verification checks formatting and lint, packages TDesign, compiles the Mini Program and shared code, runs local tests including release isolation, checks the cloud functions and gateway, then builds the Vue console. Use WeChat Developer Tools to compile the native UI. Its Build npm command can also prepare the Mini Program dependencies. The staff application runs with `npm --prefix frontend/admin run dev` once its endpoint is configured. It deliberately has no default administrator credentials.
 
 ## Development workflow
 
@@ -39,17 +47,20 @@ Verification checks formatting and lint, packages TDesign, compiles the Mini Pro
 | --- | --- |
 | `npm run format:check` / `npm run format` | Check or apply Prettier to authored JS, TypeScript and Vue files. |
 | `npm run lint` | Run ESLint on JS and TypeScript, including the Mini Program pages and components. |
-| `npm run components` | Prepare the native component bundle before the first standalone test run. |
+| `npm run build:wechat` | Prepare TDesign, synchronize shared modules and assets, and compile the client. |
+| `npm run icons` | Regenerate SVG files after editing the icon variants or artwork. |
 | `npm test` | Compile, synchronize the deployment copies and run the Node test suite. |
 | `npm run check:server` | Check JavaScript using TypeScript and JSDoc. |
-| `npm --prefix admin run build` | Type-check Vue and build the static console in `admin/dist`. |
+| `npm --prefix frontend/admin run build` | Type-check Vue and build the static console in `frontend/admin/dist`. |
 | `npm run check:production` | Validate production configuration offline. Requires private settings. |
 
-Use [the environment template](.env.example) as a variable inventory. Configure each process separately as described in the [deployment guide](deployment/README.md). Server processes read environment variables directly. Only public browser settings belong in `admin/.env.local`. Keep approved Mini Program release inputs in ignored `deployment.<env>.local.json` files, based on [the public template](deployment.example.json).
+Use [the environment template](.env.example) as a variable inventory. Configure each process separately as described in the [deployment guide](deployment/README.md). Server processes read environment variables directly. Only public browser settings belong in `frontend/admin/.env.local`. Keep approved Mini Program release inputs in ignored `deployment.<env>.local.json` files, based on [the public template](deployment.example.json).
 
 ### Source ownership
 
-- Edit shared rules in `shared/contracts.ts`, SQL in `shared/postgres.cjs` and dispatch rules in `miniprogram/services/dispatch.ts`. Run `npm run build` and include the synchronized copies with the change. Independent deployments need those files.
+- Edit [order types](shared/contracts/orders.ts), [dispatch rules](shared/domain/dispatch.ts), [driver application validation](shared/domain/vehicle.ts) and [branding](shared/assets/) in `shared/`. The admin site serves the artwork through Vite. Only public images belong in that folder.
+- Server-only contracts and PostgreSQL code live under `backend/common/`. Keep migrations in [backend/database](backend/database/).
+- After changing shared code or assets, run `npm run build`. The [package sync script](scripts/sync-packages.cjs) writes the files needed by each independent deployment. Git ignores these copies. Deploy the prepared folders after building. A fresh checkout needs this step before DevTools, cloud deployment or a gateway Docker build.
 - Use two spaces, single quotes and no semicolons. Keep native event handlers thin and update presenters separately from controllers. Use stable error codes for client decisions.
 - Add tests under `tests/` for behavior changes. Exercise SQL, permissions and locking in `scripts/test-postgres.cjs`. Keep external notifications outside transactions that can retry.
 - The optional [native simulator](docs/mini-program-ux.md) and [browser checks](deployment/README.md#6-local-checks-and-their-limits) exercise UI workflows with fixtures.
@@ -66,15 +77,17 @@ Run **npm run test:postgres** with PostgreSQL 16 installed. Set PG_BIN to the di
 
 | Boundary | Responsibility |
 | --- | --- |
-| [Shared contracts](shared/contracts.ts) | Strict TypeScript validates action shapes, normalizes driver data, and defines presence and overdue pickup rules. The build synchronizes both cloud packages. |
-| [Dispatch rules](miniprogram/services/dispatch.ts) | Valid locations, distance, driver eligibility and allowed transitions. The build copies the compiled module into the orders function. |
-| [Passenger controller](miniprogram/pages/passenger/controller.ts) and [driver controller](miniprogram/pages/driver/controller.ts) | Lifecycle, dispatch updates, user actions and recovery. Separate presenters map service data to screen states. |
-| [Service contracts](miniprogram/services/contract.ts) | Typed requests shared by the offline adapter and WeChat transport. The upload tree excludes the local adapter, sample account data and illustrated map. |
-| [Orders function](cloudfunctions/orders/index.js) | Mini Program entry point. Separate modules handle identity, fleet queries, order transactions, map lookups, subscription delivery and scheduled expiry. |
-| [PostgreSQL](shared/postgres.cjs) | Relational source of truth for accounts, phone bindings, applications, bookings, presence and audit history. PostGIS narrows the dispatch search. PostgreSQL constraints and row locks protect reservations. |
-| [Live gateway](realtime/index.cjs) | PostgreSQL commit notifications wake authorized WeChat sockets. Redis holds expiring used-ticket IDs only. The Mini Program polls during outages. |
-| [Staff API](cloudfunctions/admin/index.js) | HTTP and session handling route requests to [lists](cloudfunctions/admin/lists.js), [dashboard metrics](cloudfunctions/admin/dashboard.js) and [mutations](cloudfunctions/admin/mutations.js). Each mutation rechecks access and records its audit entry inside the transaction. |
-| [Staff console](admin/src/App.vue) | Vue 3, TypeScript and TDesign Vue Next. Filters are applied server-side. Excel generation uses the same masked rows as the table. |
+| [Backend contracts](backend/common/contracts.ts) | Strict TypeScript validates action shapes and defines presence and overdue pickup rules. The build synchronizes both cloud packages. |
+| [Dispatch rules](shared/domain/dispatch.ts) | Valid locations, distance, driver eligibility and allowed transitions. The build copies the compiled module into the orders function. |
+| [Passenger controller](frontend/miniprogram/pages/passenger/controller.ts) and [driver controller](frontend/miniprogram/pages/driver/controller.ts) | Lifecycle, dispatch updates, user actions and recovery. Separate presenters map service data to screen states. |
+| [Service contracts](shared/contracts/orders.ts) | Typed requests shared by the offline adapter and WeChat transport. The upload tree excludes the local adapter, sample account data and illustrated map. |
+| [Orders function](backend/cloudfunctions/orders/index.js) | Mini Program entry point. Separate modules handle identity, fleet queries, order transactions, map lookups, subscription delivery and scheduled expiry. |
+| [PostgreSQL](backend/common/postgres.cjs) | Relational source of truth for accounts, phone bindings, applications, bookings, presence and audit history. PostGIS narrows the dispatch search. PostgreSQL constraints and row locks protect reservations. |
+| [Live gateway](backend/realtime/index.cjs) | PostgreSQL commit notifications wake authorized WeChat sockets. Redis holds expiring used-ticket IDs only. The Mini Program polls during outages. |
+| [Staff API](backend/cloudfunctions/admin/index.js) | HTTP and session handling route requests to [lists](backend/cloudfunctions/admin/lists.js), [dashboard metrics](backend/cloudfunctions/admin/dashboard.js) and [mutations](backend/cloudfunctions/admin/mutations.js). Each mutation rechecks access and records its audit entry inside the transaction. |
+| [Staff console](frontend/admin/src/App.vue) | Vue 3, TypeScript and TDesign Vue Next. Filters are applied server-side. Excel generation uses the same masked rows as the table. |
+| [Trips and service quality](backend/cloudfunctions/orders/trips.js) | Boarding starts a metered trip (route points from location reports). Drop-off freezes the fare from the [fare rules](shared/domain/fare.ts) with any driver extras. Ratings, complaints and appeals feed the [service score](shared/domain/quality.ts). |
+| [Staff roles](backend/cloudfunctions/admin/operations.js) | Roles are sets of console sections plus an optional area scope, stored in staffRoles. Sensitive actions (ban, password reset, restore, closing a trip, removals) need a second confirmation in the console and `confirmed: true` on the server. |
 
 Use separate PostgreSQL credentials for the two functions and the live gateway. The Mini Program supplies no trusted role or user ID. Order ownership comes from WeChat's cloud context. Creation reserves the passenger. Acceptance checks the order and driver inside one transaction. Cancellation, expiry and boarding release reservations. The timer closes unattended pending calls, and access checks enforce the deadline even between timer runs.
 

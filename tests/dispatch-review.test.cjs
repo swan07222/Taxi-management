@@ -1,9 +1,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { snapshot } = require('../cloudfunctions/admin/dispatch')
-const { settingsInput } = require('../cloudfunctions/admin/policy')
+const { snapshot } = require('../backend/cloudfunctions/admin/dispatch')
+const { settingsInput } = require('../backend/cloudfunctions/admin/policy')
 const { driverTheme } = require('../.test-build/services/display')
-const { eligible, dispatchRadius } = require('../.test-build/services/dispatch')
+const { eligible, dispatchRadius } = require('../.test-build/shared/domain/dispatch')
 
 const pickup = { latitude: 42.9, longitude: 129.5, name: '南门' }
 const car = { latitude: 42.9015, longitude: 129.495, name: '司机' }

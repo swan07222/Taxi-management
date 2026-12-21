@@ -1,7 +1,7 @@
 process.env.TERMS_VERSION = 'v1'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { handle } = require('../cloudfunctions/orders/service')
+const { handle } = require('../backend/cloudfunctions/orders/service')
 
 const size = Number(process.env.LOCAL_LOAD_SIZE || 1000)
 assert.ok(Number.isSafeInteger(size) && size >= 2 && size <= 10000)
@@ -110,7 +110,7 @@ test(size + ' passengers retry concurrently, then drivers finish the trips after
   assert.equal(tables.orders.size, size)
   assert.equal(tables.offers.size, size)
   assert.ok(conflicts() >= size)
-  for (const action of ['accept', 'arrive', 'complete']) {
+  for (const action of ['accept', 'arrive', 'board', 'complete']) {
     await Promise.all(
       drivers.map(async (uid, i) => {
         const input = { action, id: tickets[i].id }

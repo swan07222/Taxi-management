@@ -1,0 +1,94 @@
+// @ts-check
+// Driver profile. Photo and tags change at once; plate, model, seats and papers wait for staff review.
+const { check } = require('./errors')
+const { transact } = require('./repository')
+const { driverFor } = require('./drivers')
+const { vehicle } = require('./vehicle')
+const { validFile, tagsInput, photosInput, expiryInput, seatsInput, expiryState } = require('./documents')
+
+const mask = (phone) => (phone ? phone.slice(0, 3) + '****' + phone.slice(-4) : '')
+// Photos are listed by kind only. The driver re-uploads rather than downloading old papers.
+const kinds = (photos) => Object.keys(photos || {}).filter((k) => photos[k])
+
+async function profile(db, uid) {
+  const user = await db.read('users', uid)
+  const d = await driverFor(db, uid, user)
+  const now = Date.now()
+  const pending = d.changes
+    ? {
+        plate: d.changes.plate || '',
+        model: d.changes.vehicleModel || '',
+        seats: d.changes.seats || 0,
+        photos: kinds(d.changes.photos),
+        expiry: d.changes.expiry || {},
+        submittedAt: d.changedAt || 0,
+      }
+    : null
+  return {
+    name: d.name,
+    phone: mask(d.phone),
+    plate: d.plate,
+    model: d.vehicleModel,
+    seats: d.seats || 0,
+    avatar: d.avatar || '',
+    tags: d.tags || [],
+    photos: kinds(d.photos),
+    expiry: d.expiry || {},
+    papers: expiryState(d.expiry, now),
+    pending,
+    changeReason: d.changes ? '' : d.changeReason || '',
+  }
+}
+
+async function updateProfile(db, uid, input) {
+  const patch = {}
+  if (input.avatar !== undefined) {
+    check(input.avatar === '' || validFile(input.avatar), '头像上传失败，请重新上传', 'INVALID')
+    patch.avatar = input.avatar
+  }
+  if (input.tags !== undefined) {
+    const tags = tagsInput(input.tags)
+    check(tags, '最多选择 3 个服务标签', 'INVALID')
+    patch.tags = tags
+  }
+  check(Object.keys(patch).length, '没有需要保存的内容', 'INVALID')
+  return transact(db, async (repo) => {
+    const d = await driverFor(repo, uid, await repo.read('users', uid))
+    await repo.update('drivers', d._id, patch)
+    return {}
+  })
+}
+
+// Key fields go to staff. A new request replaces one that has not been reviewed yet.
+async function requestChange(db, uid, input) {
+  return transact(db, async (repo, now) => {
+    const d = await driverFor(repo, uid, await repo.read('users', uid))
+    const changes = {}
+    if (input.plate !== undefined || input.model !== undefined) {
+      const { fields, error } = vehicle(d.name, input.plate ?? d.plate, input.model ?? d.vehicleModel)
+      check(fields, error, 'INVALID')
+      if (fields.plate !== d.plate) changes.plate = fields.plate
+      if (fields.vehicleModel !== d.vehicleModel) changes.vehicleModel = fields.vehicleModel
+    }
+    if (input.seats !== undefined) {
+      const seats = seatsInput(input.seats)
+      check(seats, '请填写核载人数（1 至 9 人）', 'INVALID')
+      if (seats !== d.seats) changes.seats = seats
+    }
+    if (input.photos !== undefined) {
+      const { photos, error } = photosInput(input.photos, [])
+      check(photos, error, 'INVALID')
+      if (Object.keys(photos).length) changes.photos = photos
+    }
+    if (input.expiry !== undefined) {
+      const { expiry, error } = expiryInput(input.expiry, [], now)
+      check(expiry, error, 'INVALID')
+      if (Object.keys(expiry).length) changes.expiry = expiry
+    }
+    check(Object.keys(changes).length, '资料没有变化', 'INVALID')
+    await repo.update('drivers', d._id, { changes, changedAt: now, changeReason: '' })
+    return { status: 'pending' }
+  })
+}
+
+module.exports = { profile, updateProfile, requestChange }

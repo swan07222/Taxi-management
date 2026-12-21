@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { Subscription } = require('../.test-build/services/subscription')
-const { cell, cellsAround, distance } = require('../.test-build/services/dispatch')
+const { cell, cellsAround, distance } = require('../.test-build/shared/domain/dispatch')
 
 test('failed watchers back off and stale callbacks cannot close a replacement', (t) => {
   let now = 1000,
@@ -84,11 +84,11 @@ test('local five-character cells cover every in-range driver with fewer irreleva
 })
 
 test('dashboard shares in-flight reads, refreshes after ten seconds and drops failed reads', async () => {
-  const { dashboard } = require('../cloudfunctions/admin/service')
+  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
   let counts = 0,
     broken = true
   const db = {
-    command: { gte() {}, lte() {}, or() {} },
+    command: { gte() {}, lte() {}, or() {}, in() {} },
     dailyCalls: async () => {
       counts++
       if (broken) throw Error('offline')
@@ -108,15 +108,15 @@ test('dashboard shares in-flight reads, refreshes after ten seconds and drops fa
   assert.equal(counts, base * 2)
 })
 test('viewport uses a PostgreSQL spatial predicate and rejects malformed bounds', () => {
-  const { viewport } = require('../cloudfunctions/admin/dispatch')
-  const db = require('../cloudfunctions/admin/postgres.cjs')
+  const { viewport } = require('../backend/cloudfunctions/admin/dispatch')
+  const db = require('../backend/cloudfunctions/admin/postgres.cjs')
   const bounds = { west: 129, east: 130, north: 43, south: 42 }
   assert.ok(viewport(db, bounds))
   assert.throws(() => viewport(db, { ...bounds, east: 128 }))
   assert.throws(() => viewport(db, { ...bounds, north: NaN }))
 })
 test('API contracts reject incomplete accept and malformed actions before domain execution', () => {
-  const { validCommand } = require('../cloudfunctions/orders/contracts')
+  const { validCommand } = require('../backend/cloudfunctions/orders/contracts')
   for (const value of [
     null,
     [],
@@ -129,11 +129,11 @@ test('API contracts reject incomplete accept and malformed actions before domain
 })
 
 test('dashboard rounds rates, preserves zeroes and expires at China midnight', async () => {
-  const { dashboard } = require('../cloudfunctions/admin/service')
+  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
   const midnight = Date.parse('2026-01-01T00:00:00+08:00')
   const starts = []
   const db = {
-    command: { gte() {}, lte() {}, or() {} },
+    command: { gte() {}, lte() {}, or() {}, in() {} },
     dailyCalls: async (start, now, counts) => {
       assert.ok(counts.overdue)
       starts.push(start)
@@ -151,8 +151,8 @@ test('dashboard rounds rates, preserves zeroes and expires at China midnight', a
 })
 
 test('one dashboard query binds values and includes every metric', async () => {
-  const { dashboard } = require('../cloudfunctions/admin/service')
-  const { repository } = require('../cloudfunctions/admin/postgres.cjs')
+  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
+  const { repository } = require('../backend/cloudfunctions/admin/postgres.cjs')
   const statements = []
   const db = repository({
     async query(sql, params) {

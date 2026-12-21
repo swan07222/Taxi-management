@@ -4,10 +4,10 @@ const path = require('node:path')
 const { randomBytes } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
 const { createServer } = require('node:net')
-const { connect } = require('../cloudfunctions/orders/postgres.cjs')
-const { route, sweep } = require('../cloudfunctions/orders')
-const { handleAdmin } = require('../cloudfunctions/admin/service')
-const bcrypt = require('../cloudfunctions/admin/node_modules/bcryptjs')
+const { connect } = require('../backend/cloudfunctions/orders/postgres.cjs')
+const { route, sweep } = require('../backend/cloudfunctions/orders')
+const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
 const assert = require('node:assert/strict')
 const windows = process.platform === 'win32'
 const bin = process.env.PG_BIN || (windows ? 'C:/Program Files/PostgreSQL/16/bin' : '')
@@ -23,13 +23,26 @@ const run = (name, args, env = process.env) => {
   if (result.status) throw Error(name + ' failed ' + result.status + ' ' + (result.stderr || ''))
 }
 const { once } = require('node:events')
-const { WebSocket } = require('../realtime/node_modules/ws')
-const { start } = require('../realtime/index.cjs')
-const { ticket } = require('../cloudfunctions/orders/realtime')
+const { WebSocket } = require('../backend/realtime/node_modules/ws')
+const { start } = require('../backend/realtime/index.cjs')
+const { ticket } = require('../backend/cloudfunctions/orders/realtime')
 const ci = process.env.CI === 'true' && process.env.JDL_CI_DATABASE_URL
 // This fixture deliberately holds one connection while exercising another.
 process.env.PG_POOL_MAX = '4'
-const diagnostic = fs.readFileSync('deployment/check_dispatch.sql', 'utf8')
+const diagnostic = fs.readFileSync('backend/database/check_dispatch.sql', 'utf8')
+// Every application carries papers: five photos and four end dates a year ahead.
+const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10)
+const papers = {
+  seats: 5,
+  photos: Object.fromEntries(
+    ['idCard', 'license', 'vehicleLicense', 'vehiclePhoto', 'face'].map((k) => [
+      k,
+      'cloud://env/papers/' + k + '.jpg',
+    ]),
+  ),
+  expiry: { license: nextYear, vehicleLicense: nextYear, permit: nextYear, insurance: nextYear },
+}
+
 async function assertConsistent(db) {
   const result = (await db.pool.query(diagnostic)).rows[0]
   assert.ok(
@@ -133,8 +146,8 @@ async function burst(db, staff, backup) {
 }
 async function inspect(db, url, folder) {
   if (ci) assert.equal(new URL(ci).pathname, '/jdl_ci')
-  await db.pool.query(fs.readFileSync('deployment/001_postgresql.sql', 'utf8'))
-  if (ci) await db.pool.query(fs.readFileSync('deployment/002_postgis.sql', 'utf8'))
+  await db.pool.query(fs.readFileSync('backend/database/001_postgresql.sql', 'utf8'))
+  if (ci) await db.pool.query(fs.readFileSync('backend/database/002_postgis.sql', 'utf8'))
   console.log(
     'PASS schema on PostgreSQL',
     (await db.pool.query('SHOW server_version')).rows[0].server_version,
@@ -166,15 +179,18 @@ async function inspect(db, url, folder) {
     const orders = await service('jdl_orders'),
       staff = await service('jdl_admin'),
       relay = await service('jdl_live')
-    await db.pool.query(fs.readFileSync('deployment/003_permissions.sql', 'utf8'))
-    await db.pool.query(fs.readFileSync('deployment/004_pickup_events.sql', 'utf8'))
-    await db.pool.query(fs.readFileSync('deployment/005_sms_limits.sql', 'utf8'))
+    await db.pool.query(fs.readFileSync('backend/database/003_permissions.sql', 'utf8'))
+    await db.pool.query(fs.readFileSync('backend/database/004_pickup_events.sql', 'utf8'))
+    await db.pool.query(fs.readFileSync('backend/database/005_sms_limits.sql', 'utf8'))
     await assert.rejects(staff.read('smsBudget', 'x'), { code: '42501' })
     await assert.rejects(relay.read('users', 'x'), { code: '42501' })
     await assert.rejects(orders.read('admins', 'staff'), { code: '42501' })
     await assert.rejects(staff.read('smsCodes', 'x'), { code: '42501' })
     await assert.rejects(staff.set('users', 'x', { status: 'active', createdAt: 1 }), { code: '42501' })
-    await db.pool.query(fs.readFileSync('deployment/006_operations.sql', 'utf8'))
+    // 006 and every later migration, in order.
+    for (const file of fs.readdirSync('backend/database').sort())
+      if (/^\d{3}_/.test(file) && file >= '006')
+        await db.pool.query(fs.readFileSync('backend/database/' + file, 'utf8'))
     await db.update('admins', 'staff', { staffRole: 'owner' })
     const viewer = { username: 'readonly', passwordHash: await bcrypt.hash('readonly-test', 4) }
     await db.set('admins', 'viewer', viewer)
@@ -224,7 +240,7 @@ async function workflows(db, staff, relay) {
       sms[p] = c
     })
   const cache = ci
-    ? require('../realtime/node_modules/redis').createClient({ url: 'redis://127.0.0.1:6379' })
+    ? require('../backend/realtime/node_modules/redis').createClient({ url: 'redis://127.0.0.1:6379' })
     : { isReady: true, ping: async () => 'PONG', set: async () => true }
   if (ci) await cache.connect()
   const secret = randomBytes(32).toString('hex')
@@ -261,7 +277,7 @@ async function workflows(db, staff, relay) {
       await call(user, 'bindPhone', { phone, code: sms[phone] })
       assert.equal((await call(user, 'login')).verified, true)
       if (i < 2) continue
-      await call(user, 'apply', { name: '测试司机', plate: '吉H1234' + i, model: '捷达' })
+      await call(user, 'apply', { name: '测试司机', plate: '吉H1234' + i, model: '捷达', ...papers })
       const id = (await db.read('users', user)).applicationId
       await admin('reviewDriver', { id, approve: true })
       await call(user, 'duty', { online: true, location: pickup })

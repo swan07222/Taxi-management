@@ -1,0 +1,376 @@
+import { load, save, places, radius, offers, call, act, today, reset, demoProfile } from './demo'
+import {
+  expiryState,
+  photosInput,
+  expiryInput,
+  photoKinds,
+  datedKinds,
+  tagsInput,
+  seatsInput,
+} from '../shared/domain/documents'
+import { vehicle } from '../shared/domain/vehicle'
+import { active, eligible, distance, validPhone, Role } from '../shared/domain/dispatch'
+import type { Detail, Operations, Request } from '../shared/contracts/orders'
+import {
+  computeFare,
+  defaultFareRule,
+  estimate,
+  roadFactor,
+  citySpeed,
+  adjustmentInput,
+} from '../shared/domain/fare'
+import type { Order } from '../shared/domain/dispatch'
+import { ratingInput, scoreRules, complaintCategories, declineReasons } from '../shared/domain/quality'
+type State = ReturnType<typeof load>
+// The demo meters a trip from the straight line between the two places and the time on the clock.
+function metered(s: State, o: Order): Detail['trip'] | undefined {
+  if (!o.boardedAt) return undefined
+  const end = o.completedAt || Date.now()
+  const seconds = Math.max(0, (end - o.boardedAt) / 1000)
+  const straight = o.destination ? distance(o.pickup, o.destination) * roadFactor : 0
+  // Before the end the car has covered the share of the route the elapsed time allows.
+  const meters = o.completedAt
+    ? straight || seconds * citySpeed
+    : Math.min(straight || Infinity, seconds * citySpeed)
+  const waitSeconds = o.arrivedAt ? Math.max(0, (o.boardedAt - o.arrivedAt) / 1000) : 0
+  const fare = computeFare(
+    defaultFareRule,
+    { meters, seconds, waitSeconds, startedAt: o.boardedAt },
+    s.extras?.[o.id] || [],
+  )
+  return { meters: fare.meters, seconds: fare.seconds, waitSeconds: fare.waitSeconds, fare }
+}
+function estimateOf(o: Order) {
+  if (!o.destination) return undefined
+  const fare = estimate(defaultFareRule, distance(o.pickup, o.destination), Date.now())
+  return { meters: fare.meters, fare: fare.total }
+}
+type Command = { [K in keyof Operations]: { action: K } & Operations[K][0] }[keyof Operations]
+function execute(input: Command): unknown {
+  const s = load(),
+    d = s.driver,
+    latest = s.orders[0]
+  switch (input.action) {
+    case 'login':
+      return {
+        uid: 'local',
+        phone: s.verified ? '139****1234' : '',
+        verified: s.verified,
+        application: s.application ? { status: s.application, reason: '' } : null,
+        blocked: false,
+        driver: {
+          ...d,
+          paused: d.online && !!s.paused,
+          count: today(s),
+          papers: expiryState(demoProfile(s).expiry, Date.now()),
+        },
+        driverOrder: d.activeId,
+        passengerOrder: latest && active(latest) ? latest.id : '',
+        radius,
+        announcement: '',
+        city: '',
+      }
+    case 'get': {
+      const order = s.orders.find((o) => o.id === input.id)
+      if (!order) throw Error('未找到订单')
+      return {
+        ...order,
+        driver: order.driverId ? { ...d, location: d.place, rating: 4.9 } : undefined,
+        phone: '139****1234',
+        nickname: '张女士',
+        note: s.notes?.[order.id] || '',
+        estimate: estimateOf(order),
+        trip: metered(s, order),
+        rated: !!s.ratings?.some((r) => r.orderId === order.id),
+        complained: !!s.tickets?.some((t) => t.orderId === order.id),
+      }
+    }
+    case 'availability':
+      return { available: eligible(d, input.location, radius) ? 1 : 0 }
+    case 'reverse': {
+      const nearest = [...places].sort((a, b) => distance(a, input.location) - distance(b, input.location))[0]
+      return { address: distance(nearest, input.location) < 400 ? nearest.name : '文化路附近' }
+    }
+    case 'sendCode':
+      if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
+      return { resendAfter: 60 }
+    case 'acceptTerms':
+      return {}
+    case 'bindPhone':
+      if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
+      if (input.code !== '123456') throw Error('验证码不正确')
+      save({ ...s, verified: true })
+      return { phone: '139****1234' }
+    case 'apply': {
+      const papers = photosInput(input.photos, photoKinds, true)
+      if (!papers.photos) throw Error(papers.error)
+      const dates = expiryInput(input.expiry, datedKinds, Date.now())
+      if (!dates.expiry) throw Error(dates.error)
+      save({ ...s, application: 'pending' })
+      return { status: 'pending' }
+    }
+    case 'profile': {
+      const p = demoProfile(s)
+      return {
+        name: d.name,
+        phone: d.phone,
+        plate: d.plate,
+        model: d.model,
+        ...p,
+        papers: expiryState(p.expiry, Date.now()),
+        changeReason: '',
+      }
+    }
+    case 'updateProfile': {
+      const p = demoProfile(s)
+      if (input.tags !== undefined) {
+        const tags = tagsInput(input.tags)
+        if (!tags) throw Error('最多选择 3 个服务标签')
+        p.tags = tags
+      }
+      if (input.avatar !== undefined) p.avatar = input.avatar
+      save({ ...s, profile: p })
+      return {}
+    }
+    case 'requestChange': {
+      // The demo has no staff, so a change request simply waits.
+      const p = demoProfile(s)
+      const checked = vehicle(d.name, input.plate ?? d.plate, input.model ?? d.model)
+      if (!checked.fields) throw Error(checked.error)
+      if (input.seats !== undefined && !seatsInput(input.seats)) throw Error('请填写核载人数（1 至 9 人）')
+      const dates = expiryInput(input.expiry || {}, [], Date.now())
+      if (!dates.expiry) throw Error(dates.error)
+      const pics = photosInput(input.photos || {}, [], true)
+      if (!pics.photos) throw Error(pics.error)
+      p.pending = {
+        plate: input.plate || '',
+        model: input.model || '',
+        seats: input.seats || 0,
+        photos: Object.keys(pics.photos) as typeof p.photos,
+        expiry: dates.expiry,
+        submittedAt: Date.now(),
+      }
+      save({ ...s, profile: p })
+      return { status: 'pending' }
+    }
+    case 'duty':
+      s.driver.online = input.online
+      s.paused = false
+      save(s)
+      return {}
+    case 'pause':
+      if (!d.online) throw Error('请先开始接单')
+      if (d.activeId) throw Error('请先完成当前订单')
+      save({ ...s, paused: input.paused })
+      return { paused: input.paused }
+    case 'report':
+      return {}
+    case 'nearby':
+      return offers(s).map((o) => ({
+        id: o.id,
+        pickup: o.pickup.name,
+        destination: o.destination?.name || '',
+        location: { latitude: o.pickup.latitude, longitude: o.pickup.longitude },
+        meters: distance(o.pickup, d.place),
+        createdAt: o.createdAt,
+        expiresAt: o.expiresAt,
+        estimate: estimateOf(o),
+        note: s.notes?.[o.id] || '',
+      }))
+    case 'create': {
+      save({ ...s, pickup: input.pickup, destination: input.destination })
+      call()
+      const next = load()
+      if (input.note)
+        save({ ...next, notes: { ...next.notes, [next.orders[0].id]: input.note.slice(0, 40) } })
+      return next.orders[0]
+    }
+    case 'complete': {
+      const extras = (input.extras || []).map((x) => adjustmentInput(x, 'driver', Date.now()))
+      if (extras.some((x) => !x)) throw Error('附加费金额或原因不正确')
+      if (extras.length)
+        save({ ...s, extras: { ...s.extras, [input.id]: extras as NonNullable<State['extras']>[string] } })
+      act(input.id, 'complete')
+      return load().orders[0]
+    }
+    case 'accept':
+    case 'arrive':
+    case 'board':
+    case 'cancel':
+      act(input.id, input.action, input.action === 'cancel' ? input.reason : '')
+      return load().orders[0]
+    case 'decline':
+      if (!declineReasons.includes(input.reason)) throw Error('请选择拒单原因')
+      save({ ...s, declined: (s.declined || 0) + 1 })
+      return { declined: true }
+    case 'contact':
+      return { phone: s.role === 'driver' ? '13900001234' : d.phone, masked: false }
+    case 'route': {
+      // A straight line split into steps stands in for the road route.
+      const steps = 12
+      const points = Array.from({ length: steps + 1 }, (_, i) => ({
+        latitude: input.from.latitude + ((input.to.latitude - input.from.latitude) * i) / steps,
+        longitude: input.from.longitude + ((input.to.longitude - input.from.longitude) * i) / steps,
+      }))
+      return { points, meters: Math.round(distance(input.from, input.to) * roadFactor) }
+    }
+    case 'rate': {
+      const r = ratingInput(input)
+      if (!r) throw Error('请选择 1 至 5 星')
+      const o = s.orders.find((x) => x.id === input.id)
+      if (!o || o.status !== 'completed') throw Error('行程结束后才能评价')
+      if (s.ratings?.some((x) => x.orderId === input.id)) throw Error('已评价')
+      const ratings = [
+        { id: 'r' + Date.now(), orderId: input.id, ...r, createdAt: Date.now() },
+        ...(s.ratings || []),
+      ]
+      save({ ...s, ratings })
+      return {}
+    }
+    case 'complain': {
+      if (!complaintCategories.includes(input.category)) throw Error('请选择投诉类型')
+      const ticketId = 't' + Date.now()
+      save({
+        ...s,
+        tickets: [
+          {
+            id: ticketId,
+            orderId: input.id,
+            category: input.category,
+            content: input.content,
+            createdAt: Date.now(),
+          },
+          ...(s.tickets || []),
+        ],
+      })
+      return { ticketId }
+    }
+    case 'tickets':
+      // The demo has no staff, so complaints stay open.
+      return (s.tickets || []).map((t) => ({
+        id: t.id,
+        kind: 'complaint',
+        orderId: t.orderId,
+        category: t.category,
+        content: t.content,
+        status: 'open',
+        createdAt: t.createdAt,
+        mine: s.role === 'passenger',
+        canAppeal: false,
+      }))
+    case 'appeal':
+      throw Error('演示模式没有客服处理，暂不能申诉')
+    case 'ratings':
+      return (s.ratings || [])
+        .filter((r) => !input.before || r.createdAt < input.before)
+        .slice(0, 20)
+        .map(({ id, stars, tags, comment, createdAt }) => ({ id, stars, tags, comment, createdAt }))
+    case 'driverStats': {
+      const mine = s.orders.filter((o) => o.driverId === d.id)
+      const completed = mine.filter((o) => o.status === 'completed').length
+      const cancels = mine.filter((o) => o.cancelBy === 'driver').length
+      const ratings = s.ratings || []
+      const offered = mine.length + (s.declined || 0)
+      return {
+        score: Math.max(0, 100 - cancels * 2 - (s.declined || 0)),
+        accepted: mine.length,
+        completed,
+        completionRate: mine.length ? Math.round((completed / mine.length) * 100) : 100,
+        acceptanceRate: offered ? Math.round((mine.length / offered) * 100) : 100,
+        rating: ratings.length
+          ? Math.round((ratings.reduce((a, r) => a + r.stars, 0) / ratings.length) * 10) / 10
+          : 0,
+        ratingCount: ratings.length,
+        cancels,
+        onlineMinutes: 0,
+        rules: scoreRules,
+      }
+    }
+    case 'share':
+      return { token: 'demo-' + input.id }
+    case 'shared': {
+      const o = s.orders.find((x) => 'demo-' + x.id === input.token)
+      if (!o) throw Error('分享链接已失效')
+      return {
+        status: o.status,
+        pickup: o.pickup.name,
+        destination: o.destination?.name || '',
+        plate: d.plate,
+        model: d.model,
+        driver: d.name,
+        location: active(o) ? d.place : null,
+        updatedAt: Date.now(),
+      }
+    }
+    case 'sos':
+      // Never raised in the demo: device.emergency shows that nothing is sent or dialled.
+      return {}
+    case 'nickname':
+      return {}
+    case 'spots':
+      return places
+        .filter((p) => distance(p, input.location) < 1500)
+        .slice(0, 3)
+        .map((p, i) => ({ id: 'spot' + i, ...p }))
+    case 'help':
+      return {
+        faq: [
+          {
+            q: '车费怎么算？',
+            a: '起步价 8 元含 3 公里，之后每公里 2 元，另按时长每分钟 0.3 元；等候超过 3 分钟每分钟 0.5 元。',
+          },
+          { q: '对车费有疑问怎么办？', a: '在订单结束页点「投诉司机或车费」，客服会核对行程轨迹后处理。' },
+          { q: '物品遗落在车上怎么办？', a: '在行程详情中联系司机，或拨打客服电话。' },
+        ],
+        hotline: '0433-0000000',
+      }
+    case 'history':
+      return s.orders
+        .filter(
+          (o) =>
+            !input.before ||
+            o.createdAt < input.before.createdAt ||
+            (o.createdAt === input.before.createdAt && o.id < input.before.id),
+        )
+        .slice(0, 20)
+        .map((o) => ({
+          _id: o.id,
+          pickupAddress: o.pickup.name,
+          destinationAddress: o.destination?.name,
+          status: o.status,
+          createdAt: o.createdAt,
+        }))
+    case 'feedback':
+      s.feedback.unshift(input.content)
+      save(s)
+      return {}
+    case 'deleteAccount':
+      reset()
+      return { deleted: true }
+  }
+}
+// Demo stand-in for the live offer feed: notices when the set of open demo calls changes.
+function watchOffers(changed: () => void) {
+  let last = offers(load())
+    .map((o) => o.id)
+    .join()
+  const timer = setInterval(() => {
+    const next = offers(load())
+      .map((o) => o.id)
+      .join()
+    if (next !== last) {
+      last = next
+      changed()
+    }
+  }, 2000)
+  return () => clearInterval(timer)
+}
+export const local = {
+  request: (async (action, input) => execute({ ...input, action } as Command)) as Request,
+  watchOffers,
+  places,
+  role: () => load().role,
+  changeRole: (role: Role) => save({ ...load(), role }),
+  reset,
+  driverLocation: () => load().driver.place,
+}

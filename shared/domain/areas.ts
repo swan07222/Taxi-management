@@ -1,0 +1,175 @@
+// Service areas and recorded routes. Coordinates are GCJ-02 degrees, as everywhere else.
+// Self-contained so the staff service can use it without the order rules.
+type Point = { latitude: number; longitude: number }
+// Same 6371 km sphere as dispatch.ts.
+function distance(a: Point, b: Point) {
+  const r = Math.PI / 180
+  const h =
+    Math.sin(((a.latitude - b.latitude) * r) / 2) ** 2 +
+    Math.cos(a.latitude * r) * Math.cos(b.latitude * r) * Math.sin(((a.longitude - b.longitude) * r) / 2) ** 2
+  return 12742000 * Math.asin(Math.sqrt(Math.min(1, h)))
+}
+// [longitude, latitude] pairs, matching the PostgreSQL point order.
+export type Ring = [number, number][]
+export type AreaKind = 'city' | 'key' | 'blocked'
+export interface Area {
+  _id: string
+  name: string
+  kind: AreaKind
+  polygon: Ring
+  enabled: boolean
+  // Optional per-area dispatch and fare rules; missing fields use the global settings.
+  dispatch?: Partial<DispatchRules> | null
+  fare?: Record<string, number> | null
+}
+export const areaLabels: Record<AreaKind, string> = {
+  city: '服务城市',
+  key: '重点区域',
+  blocked: '禁止服务区',
+}
+export type DispatchMode = 'grab' | 'assign'
+export interface DispatchRules {
+  mode: DispatchMode
+  // How long an assigned driver has to answer before the call passes to the next driver.
+  assignSeconds: number
+  // Relative weights of the ranking terms. They need not add up to one.
+  weights: { distance: number; score: number; idle: number }
+}
+export const defaultDispatch: DispatchRules = {
+  mode: 'grab',
+  assignSeconds: 20,
+  weights: { distance: 0.6, score: 0.3, idle: 0.1 },
+}
+export const modeLabels: Record<DispatchMode, string> = { grab: '抢单', assign: '指派' }
+
+export function validRing(ring: unknown): ring is Ring {
+  return (
+    Array.isArray(ring) &&
+    ring.length >= 3 &&
+    ring.length <= 200 &&
+    ring.every(
+      (p) =>
+        Array.isArray(p) &&
+        p.length === 2 &&
+        Number.isFinite(p[0]) &&
+        Math.abs(p[0]) <= 180 &&
+        Number.isFinite(p[1]) &&
+        Math.abs(p[1]) <= 90,
+    )
+  )
+}
+// Ray casting. Points on an edge may fall either way; areas are drawn with margin.
+export function inside(p: Point, ring: Ring) {
+  let hit = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]
+    const [xj, yj] = ring[j]
+    if (yi > p.latitude !== yj > p.latitude) {
+      const x = ((xj - xi) * (p.latitude - yi)) / (yj - yi) + xi
+      if (p.longitude < x) hit = !hit
+    }
+  }
+  return hit
+}
+// Where a pickup belongs. A blocked zone wins over everything. When any city boundary is
+// configured, points outside all of them are out of service. Key areas refine the city.
+export function locate(p: Point, areas: Area[]) {
+  const live = areas.filter((a) => a.enabled && validRing(a.polygon))
+  const blocked = live.find((a) => a.kind === 'blocked' && inside(p, a.polygon))
+  if (blocked) return { allowed: false, area: blocked, reason: blocked.name + '暂不提供服务' }
+  const key = live.find((a) => a.kind === 'key' && inside(p, a.polygon))
+  const cities = live.filter((a) => a.kind === 'city')
+  const city = cities.find((a) => inside(p, a.polygon))
+  if (cities.length && !city) return { allowed: false, area: null, reason: '该地点不在服务范围内' }
+  return { allowed: true, area: key || city || null, reason: '' }
+}
+export function dispatchRulesInput(input: unknown): DispatchRules | null {
+  if (!input || typeof input !== 'object') return null
+  const r = input as Record<string, unknown>
+  const w = (r.weights || {}) as Record<string, unknown>
+  const weight = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10
+  if (r.mode !== 'grab' && r.mode !== 'assign') return null
+  if (!Number.isSafeInteger(r.assignSeconds) || (r.assignSeconds as number) < 5) return null
+  if ((r.assignSeconds as number) > 300) return null
+  if (!weight(w.distance) || !weight(w.score) || !weight(w.idle)) return null
+  if ((w.distance as number) + (w.score as number) + (w.idle as number) <= 0) return null
+  return {
+    mode: r.mode,
+    assignSeconds: r.assignSeconds as number,
+    weights: { distance: w.distance as number, score: w.score as number, idle: w.idle as number },
+  }
+}
+export function mergeRules(base: DispatchRules, override?: Partial<DispatchRules> | null): DispatchRules {
+  if (!override) return base
+  return {
+    mode: override.mode || base.mode,
+    assignSeconds: override.assignSeconds || base.assignSeconds,
+    weights: { ...base.weights, ...(override.weights || {}) },
+  }
+}
+export interface Candidate {
+  id: string
+  meters: number
+  score: number
+  // Minutes since the driver last finished or went on duty; a long-idle car drives empty.
+  idleMinutes: number
+}
+// Highest first. Distance is scaled to the dispatch radius, score to 100 and idle time to an hour.
+export function rank(list: Candidate[], rules: DispatchRules, radius: number) {
+  const { distance: wd, score: ws, idle: wi } = rules.weights
+  const value = (c: Candidate) =>
+    wd * (1 - Math.min(1, c.meters / Math.max(1, radius))) +
+    ws * (Math.max(0, Math.min(100, c.score)) / 100) +
+    wi * Math.min(1, Math.max(0, c.idleMinutes) / 60)
+  return [...list].sort((a, b) => value(b) - value(a) || a.meters - b.meters || (a.id < b.id ? -1 : 1))
+}
+// A recorded route: [longitude, latitude, unix ms]. Bounded to keep one order row small.
+export type Track = [number, number, number][]
+export const trackLimit = 2000
+export function trackMeters(track: Track) {
+  let total = 0
+  for (let i = 1; i < track.length; i++) {
+    const [ax, ay] = track[i - 1]
+    const [bx, by] = track[i]
+    total += distance({ longitude: ax, latitude: ay }, { longitude: bx, latitude: by })
+  }
+  return Math.round(total)
+}
+// Add a point when the car has moved enough to matter; thin the middle when the route is full.
+export function extend(track: Track, p: Point, at: number, minMeters = 25): Track {
+  const last = track[track.length - 1]
+  if (last) {
+    const moved = distance({ longitude: last[0], latitude: last[1] }, p)
+    if (moved < minMeters) return track
+  }
+  let next: Track = [...track, [p.longitude, p.latitude, at]]
+  if (next.length > trackLimit) next = next.filter((_, i) => i === 0 || i === next.length - 1 || i % 2 === 1)
+  return next
+}
+// Risk thresholds shared by the server checks and the staff console text.
+export const risk = {
+  // Stationary this long during a trip.
+  longStopMinutes: 8,
+  // Driven distance above this multiple of the estimate, and at least this many extra metres.
+  detourFactor: 1.6,
+  detourMinMeters: 2000,
+  // Continuous time on duty before a rest reminder.
+  fatigueMinutes: 240,
+  // Cancellations a driver may make in one China business day before staff are alerted.
+  driverCancelsPerDay: 3,
+}
+export type AlertKind = 'detour' | 'longStop' | 'fatigue' | 'frequentCancel' | 'fareChange' | 'sos'
+export const alertLabels: Record<AlertKind, string> = {
+  detour: '疑似绕路',
+  longStop: '长时间停留',
+  fatigue: '疲劳驾驶',
+  frequentCancel: '频繁取消',
+  fareChange: '费用变更',
+  sos: '紧急求助',
+}
+export function stoppedSince(track: Track, now: number, radius = 50) {
+  const last = track[track.length - 1]
+  if (!last) return 0
+  // The track only grows on movement, so the last point's time is when the car stopped.
+  return radius > 0 ? Math.max(0, now - last[2]) : 0
+}

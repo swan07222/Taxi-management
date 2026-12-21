@@ -1,0 +1,135 @@
+// @ts-check
+// 异常订单 and safety alerts: detours, long stops, fatigue, frequent cancels, fare changes, SOS.
+// Also the staff decisions on an order: cancellation responsibility and closing a stuck trip.
+const { requireValue, value, mask } = require('./policy')
+const { redact } = require('./operations')
+const { bumpDriver } = require('./counters')
+const { computeFare, defaultFareRule, fareRuleInput } = require('./fare')
+const { trackMeters } = require('./areas')
+const { overdue } = require('./contracts')
+
+const kinds = ['detour', 'longStop', 'fatigue', 'frequentCancel', 'fareChange', 'sos']
+const page = 20
+
+/** @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input */
+async function alerts(db, { filter = {}, offset = 0 }) {
+  requireValue(filter && typeof filter === 'object' && Number.isSafeInteger(offset) && offset >= 0)
+  /** @type {Record<string, any>} */
+  const query = {}
+  if (filter.kind) {
+    requireValue(kinds.includes(filter.kind))
+    query.kind = filter.kind
+  }
+  if (filter.handled === 'open') query.handled = false
+  else if (filter.handled === 'done') query.handled = true
+  const rows = await db.find('alerts', query, {
+    sort: [
+      ['createdAt', 'desc'],
+      ['_id', 'desc'],
+    ],
+    limit: page,
+    offset,
+  })
+  return {
+    items: rows.map((r) => ({
+      _id: r._id,
+      createdAt: r.createdAt,
+      kind: r.kind,
+      orderId: r.orderId || '',
+      driverId: r.driverId || '',
+      detail: redact(r.detail),
+      handled: !!r.handled,
+      note: r.note || '',
+    })),
+    more: rows.length === page,
+  }
+}
+
+async function handleAlert(tx, input, admin) {
+  const row = await tx.read('alerts', value(input.id, 100))
+  requireValue(row && !row.handled, '提醒不存在或已处理')
+  const note = value(input.note, 100)
+  await tx.update('alerts', row._id, { handled: true, handledBy: admin._id, handledAt: Date.now(), note })
+  return row.kind + '：' + note
+}
+
+/** Staff decide who was responsible for a cancellation. A driver fault counts in the service score. */
+async function judgeFault(tx, input, admin) {
+  const order = await tx.read('orders', value(input.id, 100))
+  requireValue(order && order.status === 'cancelled', '只能判定已取消订单的责任')
+  requireValue(['driver', 'passenger', 'platform', 'none'].includes(input.fault), '请选择责任方')
+  const reason = value(input.reason, 100)
+  const before = order.fault || 'none'
+  if (before !== input.fault && order.driverId) {
+    const at = order.cancelledAt || Date.now()
+    if (before === 'driver')
+      await bumpDriver(
+        tx,
+        order.driverId,
+        (s) => {
+          const i = s.cancels.indexOf(at)
+          if (i >= 0) s.cancels.splice(i, 1)
+          else s.cancels.pop()
+        },
+        Date.now(),
+      )
+    if (input.fault === 'driver')
+      await bumpDriver(tx, order.driverId, (s) => (s.cancels = [...s.cancels, at].slice(-100)), Date.now())
+  }
+  await tx.update('orders', order._id, { fault: input.fault, faultBy: admin._id })
+  return before + ' → ' + input.fault + '：' + reason
+}
+
+/** End a trip left open for hours: the fare is metered up to now from the recorded route. */
+async function closeTrip(tx, input, admin) {
+  requireValue(admin.canResolveOrders === true, '没有处理异常订单的权限')
+  const order = await tx.read('orders', value(input.id, 100))
+  const now = Date.now()
+  requireValue(order && order.status === 'riding' && overdue(order, now), '订单状态已变化，请刷新')
+  const reason = value(input.reason, 100)
+  const settings = await tx.read('settings', 'default')
+  const area = order.areaId ? await tx.read('areas', order.areaId) : null
+  const base = fareRuleInput(settings?.fare) || defaultFareRule
+  const rule = (area?.fare && fareRuleInput({ ...base, ...area.fare })) || base
+  const route = Array.isArray(order.route) ? order.route : []
+  const last = route.length ? route[route.length - 1][2] : order.boardedAt
+  const fare = computeFare(
+    rule,
+    {
+      meters: trackMeters(route),
+      seconds: Math.max(0, (last - order.boardedAt) / 1000),
+      waitSeconds: order.arrivedAt ? Math.max(0, (order.boardedAt - order.arrivedAt) / 1000) : 0,
+      startedAt: order.boardedAt,
+    },
+    Array.isArray(order.adjustments) ? order.adjustments : [],
+  )
+  await tx.update('orders', order._id, { status: 'completed', completedAt: last, fare, notifyPending: false })
+  if (order.passengerOpenid) await tx.update('users', order.passengerOpenid, { activeOrderId: '' })
+  if (order.driverId) {
+    await tx.update('drivers', order.driverId, { activeOrderId: '' })
+    if (await tx.read('driverPresence', order.driverId))
+      await tx.update('driverPresence', order.driverId, { activeOrderId: '' })
+  }
+  return '结束超时行程（' + fare.total + ' 分）：' + reason
+}
+
+/** Trip details only staff with the sensitive permission see. Each view is audited by the caller. */
+async function sensitive(db, order) {
+  const recordings = db.find ? await db.find('recordings', { orderId: order._id }, { limit: 20 }) : []
+  return {
+    route: Array.isArray(order.route) ? order.route : [],
+    contacts: (Array.isArray(order.contacts) ? order.contacts : []).map((c) => ({
+      ...c,
+      ...(c.phone ? { phone: mask(c.phone) } : {}),
+    })),
+    privacyNumber: order.privacyNumber || '',
+    recordings: recordings.map((r) => ({
+      callId: r.callId,
+      url: r.url || '',
+      seconds: r.seconds || 0,
+      createdAt: r.createdAt,
+    })),
+  }
+}
+
+module.exports = { alerts, handleAlert, judgeFault, closeTrip, sensitive }

@@ -186,7 +186,7 @@ test('ended trips no longer frame or show the old taxi', () => {
   }
 })
 test('phone check accepts 11-digit mobiles and the shared test number only', () => {
-  const { validPhone } = require('../.test-build/services/dispatch')
+  const { validPhone } = require('../.test-build/shared/domain/dispatch')
   for (const ok of ['13800138000', '1234567890']) assert.equal(validPhone(ok), true, ok)
   for (const bad of ['', '123456789', '23800138000', '138001380001', '+8613800138000'])
     assert.equal(validPhone(bad), false, bad)
@@ -234,8 +234,8 @@ test('page styles never collide with component class names (components share pag
       .readdirSync(d)
       .map((n) => path.join(d, n, 'index.wxss'))
       .filter(fs.existsSync)
-  for (const p of dir('miniprogram/pages'))
-    for (const c of dir('miniprogram/components')) {
+  for (const p of dir('frontend/miniprogram/pages'))
+    for (const c of dir('frontend/miniprogram/components')) {
       const pc = classes(p)
       const hit = [...classes(c)].filter((x) => pc.has(x))
       assert.deepEqual(hit, [], p + ' vs ' + c)
@@ -244,22 +244,36 @@ test('page styles never collide with component class names (components share pag
 test('every icon the screens use is bundled', () => {
   const fs = require('node:fs'),
     path = require('node:path')
-  const { names, src } = require('../.test-build/components/app-icon/glyphs')
-  const { files } = require('../scripts/icons.cjs')
-  // the shipped files match glyphs.ts (regenerate with node scripts/icons.cjs)
-  for (const [f, body] of Object.entries(files()))
-    assert.equal(fs.readFileSync('miniprogram/assets/icons/' + f, 'utf8'), body, f + ' is stale')
-  const glyph = (n) => src(n, 'var(--ink-3)', false)
-  for (const d of ['miniprogram/pages', 'miniprogram/components'])
-    for (const n of fs.readdirSync(d)) {
-      const f = path.join(d, n, 'index.wxml')
-      if (!fs.existsSync(f)) continue
-      for (const [, expr] of fs.readFileSync(f, 'utf8').matchAll(/<app-icon[^>]*name="([^"]+)"/g)) {
-        // static names, or every quoted name inside a {{ }} expression
-        const list = expr.includes('{{') ? [...expr.matchAll(/'([^']+)'/g)].map((m) => m[1]) : [expr]
-        for (const name of list)
-          assert.ok(names.includes(name) && fs.existsSync('miniprogram' + glyph(name)), f + ': ' + name)
+  const { src } = require('../.test-build/components/app-icon/glyphs')
+  const expected = require('../scripts/icons.cjs').files()
+  const root = 'frontend/miniprogram'
+  const used = new Set()
+  // The sound control switches both attributes with the same condition.
+  function choices(value) {
+    if (!value.includes('{{')) return [value]
+    const match = value.match(/^\{\{sound\?'([^']+)':'([^']+)'\}\}$/)
+    assert.ok(match, 'Add coverage for dynamic icon expression ' + value)
+    return match.slice(1)
+  }
+  for (const section of ['pages', 'components']) {
+    for (const dir of fs.readdirSync(path.join(root, section))) {
+      const file = path.join(root, section, dir, 'index.wxml')
+      if (!fs.existsSync(file)) continue
+      for (const [tag] of fs.readFileSync(file, 'utf8').matchAll(/<app-icon\b[^>]*>/g)) {
+        const names = choices(tag.match(/name="([^"]+)"/)[1])
+        const colors = choices(tag.match(/color="([^"]+)"/)?.[1] || 'ink')
+        for (const dark of /\bdark=/.test(tag) ? [false, true] : [false]) {
+          for (let i = 0; i < Math.max(names.length, colors.length); i++) {
+            const icon = src(names[i] || names[0], colors[i] || colors[0], dark)
+            assert.ok(icon, file + ' missing variant for ' + tag)
+            used.add(path.basename(icon))
+          }
+        }
       }
     }
-  assert.equal(glyph('missing'), '')
+  }
+  assert.deepEqual(used, new Set(Object.keys(expected)))
+  for (const [file, body] of Object.entries(expected))
+    assert.equal(fs.readFileSync(path.join(root, 'assets/icons', file), 'utf8'), body, file + ' is stale')
+  assert.equal(src('missing', 'ink', false), '')
 })

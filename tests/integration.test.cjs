@@ -3,11 +3,24 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 process.env.APP_ENV = 'dev'
 process.env.SMS_CODE_SECRET = 'fixture-secret-0123456789'
-const { route, sweep } = require('../cloudfunctions/orders')
-const { distance } = require('../cloudfunctions/orders/dispatch')
+const { route, sweep } = require('../backend/cloudfunctions/orders')
+const { distance } = require('../backend/cloudfunctions/orders/dispatch')
 const Place = { name: '模拟上车点', latitude: 42, longitude: 129 }
 const driverPhone = '13900000000'
 const passengerPhone = '13800000000'
+// Every application carries papers: five photos and four end dates a year ahead.
+const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10)
+const papers = {
+  seats: 5,
+  photos: Object.fromEntries(
+    ['idCard', 'license', 'vehicleLicense', 'vehiclePhoto', 'face'].map((k) => [
+      k,
+      'cloud://env/papers/' + k + '.jpg',
+    ]),
+  ),
+  expiry: { license: nextYear, vehicleLicense: nextYear, permit: nextYear, insurance: nextYear },
+}
+
 function fixture() {
   const tables = {
     users: {},
@@ -20,6 +33,20 @@ function fixture() {
     driverPresence: {},
     drivers: {},
     feedback: {},
+    declines: {},
+    ratings: {},
+    tickets: {},
+    alerts: {},
+    areas: {},
+    spots: {},
+    announcements: {},
+    dictionary: {},
+    appVersions: {},
+    staffRoles: {},
+    adminLogins: {},
+    blacklist: {},
+    recordings: {},
+    maintenanceJobs: {},
   }
   const messages = []
   const wechat = {
@@ -42,6 +69,9 @@ function fixture() {
       gte: (x) => (y) => y >= x,
       lte: (x) => (y) => y <= x,
       gt: (x) => (y) => y > x,
+      in: (values) => (y) => values.includes(y),
+      contains: (text) => (y) => typeof y === 'string' && y.includes(text),
+      range: (lo, hi) => (y) => y >= lo && y < hi,
     },
     runTransaction: async (fn) => fn(db),
     read: async (t, id) => structuredClone(tables[t][id] || null),
@@ -112,7 +142,7 @@ function fixture() {
   // In-app application, then the approval an administrator makes in the console.
   async function becomeDriver(user, phone) {
     await verify(user, phone)
-    await call(user, 'apply', { name: '测试司机', plate: '吉H12345', model: '测试车型' })
+    await call(user, 'apply', { name: '测试司机', plate: '吉H12345', model: '测试车型', ...papers })
     const id = tables.users[user].applicationId
     tables.drivers[id].status = 'active'
     Object.assign(tables.users[user], { role: 'driver', driverId: id })
@@ -130,7 +160,9 @@ test('direct boarding releases both reservations and a policy update cannot stra
     tables.users[uid].termsVersion = 'old'
     assert.equal((await call(uid, 'login')).verified, true)
   }
-  await assert.rejects(call('p', 'complete', { id }))
+  await assert.rejects(call('p', 'board', { id }))
+  await assert.rejects(call('d', 'complete', { id }))
+  await call('d', 'board', { id })
   await call('d', 'complete', { id })
   await call('d', 'complete', { id })
   assert.equal(tables.orders[id].status, 'completed')
@@ -167,6 +199,7 @@ test('two distinct identities complete a pickup through the cloud routes, includ
   assert.equal((await call('p', 'get', { id })).driver.phone, driverPhone)
   await call('d', 'arrive', { id })
   assert.equal((await call('p', 'get', { id })).status, 'arrived')
+  await call('d', 'board', { id })
   await call('d', 'complete', { id })
   assert.equal((await call('d', 'login')).driver.count, 1)
   assert.equal((await call('p', 'get', { id })).driver, undefined)
@@ -225,7 +258,7 @@ test('the test number 1234567890 binds with 123456 for several accounts, sends n
     await call('r3', 'login')
     await assert.rejects(call('r3', 'sendCode', { phone }), (e) => e.code === 'INVALID')
     Object.assign(process.env, { TEST_PHONE: '13312345678', TEST_CODE: '654321' })
-    const { isTestPhone } = require('../cloudfunctions/orders/sms')
+    const { isTestPhone } = require('../backend/cloudfunctions/orders/sms')
     assert.equal(isTestPhone('13312345678'), false)
     delete process.env.APP_ENV
     assert.equal(isTestPhone('13312345678'), false)
@@ -272,15 +305,15 @@ test('a phone binds to one WeChat account and drivers exist only after an applic
   Object.values(tables.smsPhones)[0].sentAt -= 61000
   await assert.rejects(verify('b', passengerPhone), { code: 'INVALID' })
   await assert.rejects(
-    call('b', 'apply', { name: '张三', plate: '吉H12345', model: '捷达' }),
+    call('b', 'apply', { name: '张三', plate: '吉H12345', model: '捷达', ...papers }),
     (e) => e.code === 'PHONE_REQUIRED',
   )
   await assert.rejects(
-    call('a', 'apply', { name: '张三', plate: 'bad', model: '捷达' }),
+    call('a', 'apply', { name: '张三', plate: 'bad', model: '捷达', ...papers }),
     (e) => e.code === 'INVALID',
   )
-  await call('a', 'apply', { name: '张三', plate: '吉H12345', model: '捷达' })
-  await assert.rejects(call('a', 'apply', { name: '张三', plate: '吉H12345', model: '捷达' }))
+  await call('a', 'apply', { name: '张三', plate: '吉H12345', model: '捷达', ...papers })
+  await assert.rejects(call('a', 'apply', { name: '张三', plate: '吉H12345', model: '捷达', ...papers }))
   const session = await call('a', 'login')
   assert.equal(session.driver, null)
   assert.equal(session.application.status, 'pending')
@@ -288,7 +321,7 @@ test('a phone binds to one WeChat account and drivers exist only after an applic
   const id = tables.users.a.applicationId
   Object.assign(tables.drivers[id], { status: 'rejected', reason: '车牌照片不清晰' })
   assert.equal((await call('a', 'login')).application.reason, '车牌照片不清晰')
-  await call('a', 'apply', { name: '张三', plate: '吉H54321', model: '捷达' })
+  await call('a', 'apply', { name: '张三', plate: '吉H54321', model: '捷达', ...papers })
   assert.equal(tables.drivers[id].status, 'pending')
 })
 test('account deletion erases personal data, waits for active trips and cannot lift a ban', async () => {
@@ -302,6 +335,7 @@ test('account deletion erases personal data, waits for active trips and cannot l
   await call('d', 'accept', { id, location: Place })
   await assert.rejects(call('d', 'deleteAccount'), { code: 'ACTIVE_ORDER' })
   await call('d', 'arrive', { id })
+  await call('d', 'board', { id })
   await call('d', 'complete', { id })
   await call('p', 'deleteAccount')
   assert.equal(tables.users.p, undefined)
@@ -400,7 +434,7 @@ test('timer resumes an interrupted deletion and stale workers cannot erase a new
   assert.ok(Object.values(tables.feedback).every((row) => !row.openid))
   await verify('p', driverPhone)
   await call('p', 'feedback', { content: 'new' })
-  await require('../cloudfunctions/orders/deletion').finishDeletion(db, 'p', token)
+  await require('../backend/cloudfunctions/orders/deletion').finishDeletion(db, 'p', token)
   assert.equal(tables.feedback.feedback45.openid, 'p')
   assert.equal(tables.users.p.status, 'active')
 })
@@ -442,9 +476,9 @@ test('gateway requires explicit acceptance and invalidates undelivered challenge
 
 test('admin exports preserve filters and order across concurrent inserts', async (t) => {
   const { db, tables } = fixture()
-  const { issue } = require('../cloudfunctions/admin/policy')
-  const { handleAdmin } = require('../cloudfunctions/admin/service')
-  const bcrypt = require('../cloudfunctions/admin/node_modules/bcryptjs')
+  const { issue } = require('../backend/cloudfunctions/admin/policy')
+  const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+  const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
   const saved = process.env.ADMIN_TOKEN_SECRET
   process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
   t.after(() => {
@@ -540,7 +574,7 @@ async function failedNotification(t) {
   wechat.openapi.subscribeMessage.send = send
   return { ...f, id }
 }
-const { retryNotifications } = require('../cloudfunctions/orders/notifications')
+const { retryNotifications } = require('../backend/cloudfunctions/orders/notifications')
 test('a failed notification retries once due, without repeating acceptance', async (t) => {
   const { db, id, tables, call, wechat, messages } = await failedNotification(t)
   const order = tables.orders[id]
@@ -583,9 +617,9 @@ test('notification retries stop after three attempts', async (t) => {
 
 test('only authorized staff can release a verified overdue reservation and audit it once', async (t) => {
   const { db, tables, call, verify, becomeDriver } = fixture()
-  const { issue } = require('../cloudfunctions/admin/policy')
-  const { handleAdmin } = require('../cloudfunctions/admin/service')
-  const bcrypt = require('../cloudfunctions/admin/node_modules/bcryptjs')
+  const { issue } = require('../backend/cloudfunctions/admin/policy')
+  const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+  const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
   const saved = process.env.ADMIN_TOKEN_SECRET
   process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
   t.after(() => {
@@ -635,7 +669,7 @@ test('only authorized staff can release a verified overdue reservation and audit
 
 test('cleanup respects batch boundaries, unrelated identities and historical content', async () => {
   const { db, tables } = fixture()
-  const { finishDeletion } = require('../cloudfunctions/orders/deletion')
+  const { finishDeletion } = require('../backend/cloudfunctions/orders/deletion')
   tables.users.old = { status: 'deleting', token: 'first' }
   for (let i = 0; i < 41; i++) {
     const _id = String(i)
@@ -656,7 +690,7 @@ test('cleanup respects batch boundaries, unrelated identities and historical con
 })
 
 test('cleanup issues one parameterized update per nonempty batch', async () => {
-  const { repository } = require('../cloudfunctions/orders/postgres.cjs')
+  const { repository } = require('../backend/cloudfunctions/orders/postgres.cjs')
   const statements = []
   const repo = repository({ query: async (sql, params) => statements.push({ sql, params }) })
   const ids = Array.from({ length: 20 }, (_, i) => 'row-' + i)
@@ -666,4 +700,219 @@ test('cleanup issues one parameterized update per nonempty batch', async () => {
   assert.equal(statements.length, 1)
   assert.deepEqual(statements[0].params, ['owner', ids, ''])
   assert.ok(!statements[0].sql.includes('owner'))
+})
+
+// Staff login for the in-memory fixture. Returns a bearer header for handleAdmin.
+async function staffAuth(t, tables, staffRole = 'owner') {
+  const { issue } = require('../backend/cloudfunctions/admin/policy')
+  const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
+  const saved = process.env.ADMIN_TOKEN_SECRET
+  process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
+  t.after(() => {
+    if (saved === undefined) delete process.env.ADMIN_TOKEN_SECRET
+    else process.env.ADMIN_TOKEN_SECRET = saved
+  })
+  const admin = { _id: 'a', staffRole, passwordHash: await bcrypt.hash('local-test', 4) }
+  tables.admins = { a: admin }
+  tables.adminLogs ||= {}
+  return 'Bearer ' + (await issue(admin, 'local-test'))
+}
+
+test('expired papers block going online and taking calls; reminders start 30 days ahead', async () => {
+  const { call, tables, verify, becomeDriver } = fixture()
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  const id = tables.users.d.applicationId
+  const soon = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10)
+  tables.drivers[id].expiry.insurance = soon
+  const session = await call('d', 'login')
+  assert.deepEqual(session.driver.papers, { expired: [], expiring: ['insurance'] })
+  await call('d', 'duty', { online: true, location: Place })
+  const { id: order } = await call('p', 'create', { pickup: Place, requestId: 'papers-expired' })
+  tables.drivers[id].expiry.permit = '2020-01-01'
+  await assert.rejects(call('d', 'accept', { id: order, location: Place }), { code: 'PAPERS_EXPIRED' })
+  await assert.rejects(call('d', 'nearby', { location: Place }), { code: 'PAPERS_EXPIRED' })
+  await call('d', 'duty', { online: false })
+  await assert.rejects(call('d', 'duty', { online: true, location: Place }), { code: 'PAPERS_EXPIRED' })
+  assert.equal(tables.orders[order].status, 'pending')
+})
+
+test('drivers edit photo and tags at once; vehicle and paper changes wait for staff review', async (t) => {
+  const { db, call, tables, becomeDriver } = fixture()
+  const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+  const files = require('../backend/cloudfunctions/admin/files')
+  files.useResolver(async (ids) => Object.fromEntries(ids.map((id) => [id, 'https://tmp/' + id.slice(-12)])))
+  await becomeDriver('d', driverPhone)
+  const id = tables.users.d.applicationId
+  await call('d', 'updateProfile', { avatar: 'cloud://env/papers/avatar.jpg', tags: ['不吸烟', '熟悉路线'] })
+  await assert.rejects(call('d', 'updateProfile', { tags: ['不吸烟', '熟悉路线', '车内整洁', '可放行李'] }))
+  await assert.rejects(call('d', 'updateProfile', { tags: ['随便写'] }))
+  await assert.rejects(call('d', 'requestChange', {}), /没有变化/)
+  const later = new Date(Date.now() + 700 * 86400000).toISOString().slice(0, 10)
+  await call('d', 'requestChange', {
+    plate: '吉H54321',
+    seats: 7,
+    photos: { insurance: 'cloud://env/x.jpg', vehiclePhoto: 'cloud://env/papers/new-car.jpg' },
+    expiry: { insurance: later },
+  })
+  let profile = await call('d', 'profile')
+  assert.equal(profile.plate, '吉H12345')
+  assert.deepEqual(profile.tags, ['不吸烟', '熟悉路线'])
+  assert.equal(profile.pending.plate, '吉H54321')
+  // Unknown photo kinds are dropped rather than stored.
+  assert.deepEqual(profile.pending.photos, ['vehiclePhoto'])
+
+  const auth = await staffAuth(t, tables)
+  const waiting = await handleAdmin(db, auth, { action: 'drivers', filter: { status: 'changes' } })
+  assert.deepEqual(
+    waiting.items.map((row) => row._id),
+    [id],
+  )
+  const detail = await handleAdmin(db, auth, { action: 'driverDetail', id })
+  assert.match(detail.photos.idCard, /^https:\/\/tmp\//)
+  assert.match(detail.changes.photos.vehiclePhoto, /^https:\/\/tmp\//)
+  assert.equal(detail.phone, '139****0000')
+  await assert.rejects(handleAdmin(db, auth, { action: 'reviewChange', id, approve: false }))
+  await handleAdmin(db, auth, { action: 'reviewChange', id, approve: true })
+  profile = await call('d', 'profile')
+  assert.equal(profile.plate, '吉H54321')
+  assert.equal(profile.seats, 7)
+  assert.equal(profile.expiry.insurance, later)
+  assert.equal(profile.pending, null)
+  assert.equal(tables.drivers[id].photos.vehiclePhoto, 'cloud://env/papers/new-car.jpg')
+  assert.equal(tables.drivers[id].photos.idCard, 'cloud://env/papers/idCard.jpg')
+
+  await call('d', 'requestChange', { model: '丰田卡罗拉' })
+  await handleAdmin(db, auth, { action: 'reviewChange', id, approve: false, reason: '车型与行驶证不符' })
+  profile = await call('d', 'profile')
+  assert.equal(profile.model, '测试车型')
+  assert.equal(profile.changeReason, '车型与行驶证不符')
+  const logs = Object.values(tables.adminLogs).map((row) => row.action)
+  assert.ok(logs.includes('reviewChange') && logs.includes('driverDetail'))
+  // Viewers cannot see papers.
+  const viewer = await staffAuth(t, tables, 'viewer')
+  await assert.rejects(handleAdmin(db, viewer, { action: 'driverDetail', id }), /无权/)
+})
+
+test('a driver on a break keeps reporting location but leaves the dispatch pool', async () => {
+  const { call, tables, verify, becomeDriver } = fixture()
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  const id = tables.users.d.applicationId
+  await assert.rejects(call('d', 'pause', { paused: true }), { code: 'STATE_CHANGED' })
+  await call('d', 'duty', { online: true, location: Place })
+  await call('d', 'pause', { paused: true })
+  assert.equal((await call('d', 'login')).driver.paused, true)
+  assert.equal(tables.driverPresence[id].online, false)
+  assert.equal((await call('p', 'availability', { location: Place })).available, 0)
+  const { id: order } = await call('p', 'create', { pickup: Place, requestId: 'driver-on-break' })
+  assert.deepEqual(await call('d', 'nearby', { location: Place }), [])
+  await assert.rejects(call('d', 'accept', { id: order, location: Place }), { code: 'OUT_OF_RANGE' })
+  await call('d', 'report', { location: { ...Place, latitude: 42.001 } })
+  assert.equal(tables.driverPresence[id].online, false)
+  await call('d', 'pause', { paused: false })
+  assert.equal((await call('d', 'nearby', { location: Place })).length, 1)
+  await call('d', 'accept', { id: order, location: Place })
+  await assert.rejects(call('d', 'pause', { paused: true }), { code: 'ACTIVE_ORDER' })
+  // Going off duty always clears the break.
+  tables.drivers[id].paused = true
+  await call('d', 'cancel', { id: order, reason: '车辆故障' })
+  await call('d', 'duty', { online: false })
+  assert.equal(tables.drivers[id].paused, false)
+})
+
+test('a metered trip ends with extras, then a rating and a complaint reach the driver score, and an appeal restores it', async (t) => {
+  const { db, call, tables, verify, becomeDriver } = fixture()
+  const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  const driverId = tables.users.d.driverId
+  await call('d', 'duty', { online: true, location: Place })
+  const destination = { name: '火车站', latitude: Place.latitude + 0.02, longitude: Place.longitude }
+  const { id } = await call('p', 'create', {
+    pickup: Place,
+    destination,
+    requestId: 'metered-trip-1',
+    note: '南门等',
+  })
+  const offers = await call('d', 'nearby', { location: Place })
+  assert.equal(offers[0].note, '南门等')
+  assert.ok(offers[0].estimate.fare > 0, 'offers carry the estimated fare')
+  await call('d', 'accept', { id, location: Place })
+  await assert.rejects(call('d', 'complete', { id }), { code: 'STATE_CHANGED' })
+  await call('d', 'board', { id })
+  await assert.rejects(call('p', 'cancel', { id }), { code: 'STATE_CHANGED' })
+  await assert.rejects(call('d', 'complete', { id, extras: [{ amount: 500, reason: '小费' }] }))
+  await call('d', 'complete', { id, extras: [{ amount: 500, reason: '停车费' }] })
+  const done = await call('p', 'get', { id })
+  assert.equal(done.status, 'completed')
+  assert.ok(done.trip.fare.lines.some((l) => l.kind === 'extra' && l.amount === 500))
+  assert.ok(done.trip.fare.total >= 800 + 500)
+
+  await assert.rejects(call('p', 'rate', { id, stars: 6, tags: [], comment: '' }))
+  await call('p', 'rate', { id, stars: 4, tags: ['准时到达'], comment: '' })
+  // A repeated rating (a retried tap) is accepted but counted once.
+  await call('p', 'rate', { id, stars: 5, tags: [], comment: '' })
+  assert.equal(Object.keys(tables.ratings).length, 1)
+  const { ticketId } = await call('p', 'complain', { id, category: '绕路', content: '明显绕了一段路' })
+
+  const auth = await staffAuth(t, tables)
+  const before = (await handleAdmin(db, auth, { action: 'driverDetail', id: driverId })).score
+  await handleAdmin(db, auth, { action: 'assignTicket', id: ticketId, assignee: 'a' })
+  await handleAdmin(db, auth, {
+    action: 'resolveTicket',
+    id: ticketId,
+    fault: 'driver',
+    resolution: '核实绕路',
+    deduction: 5,
+    compensation: 300,
+  })
+  const after = (await handleAdmin(db, auth, { action: 'driverDetail', id: driverId })).score
+  assert.equal(after, before - 5)
+  const mine = await call('d', 'tickets', {})
+  const complaint = mine.find((x) => x.id === ticketId)
+  assert.equal(complaint.canAppeal, true)
+  const { ticketId: appealId } = await call('d', 'appeal', {
+    ticketId,
+    content: '乘客要求走高速，有通话为证',
+  })
+  await handleAdmin(db, auth, {
+    action: 'resolveTicket',
+    id: appealId,
+    overturn: true,
+    resolution: '申诉成立',
+  })
+  assert.equal((await handleAdmin(db, auth, { action: 'driverDetail', id: driverId })).score, before)
+  const ratings = await call('d', 'ratings', {})
+  assert.equal(ratings[0].stars, 4)
+})
+
+test('banning needs a second confirmation, blacklists the phone and plate, and roles limit what staff see', async (t) => {
+  const { db, call, tables, verify, becomeDriver } = fixture()
+  const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  const driverId = tables.users.d.driverId
+  const auth = await staffAuth(t, tables)
+  await assert.rejects(handleAdmin(db, auth, { action: 'banDriver', id: driverId, reason: '多次投诉' }))
+  await handleAdmin(db, auth, { action: 'banDriver', id: driverId, reason: '多次投诉', confirmed: true })
+  assert.equal(tables.drivers[driverId].status, 'banned')
+  assert.ok(Object.keys(tables.blacklist).some((k) => k.startsWith('plate:')))
+  await verify('x', '13900009999')
+  await assert.rejects(
+    call('x', 'apply', { name: '另一个人', plate: '吉H12345', model: '测试车型', ...papers }),
+    /黑名单|不能申请|无法申请/,
+  )
+
+  await handleAdmin(db, auth, {
+    action: 'saveRole',
+    id: 'night',
+    name: '夜班客服',
+    permissions: ['dashboard', 'orders'],
+    scope: [],
+  })
+  const night = await staffAuth(t, tables, 'night')
+  await handleAdmin(db, night, { action: 'orders', filter: {} })
+  await assert.rejects(handleAdmin(db, night, { action: 'drivers', filter: {} }), /无权/)
+  await assert.rejects(handleAdmin(db, night, { action: 'exportOrders', filter: {} }), /无权/)
 })

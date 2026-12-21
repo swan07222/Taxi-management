@@ -1,0 +1,149 @@
+<page-meta page-style="{{font}}"/>
+<view wx:if="{{!ready}}" class="state">
+ <image class="logo" src="/assets/logo.png"/>
+ <view class="t-xl">{{error?'暂时无法连接':'金达莱出行'}}</view>
+ <view class="muted">{{error||'正在获取叫车信息…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-primary" bindtap="retry">重新连接</button>
+ <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
+</view>
+<view wx:else class="screen">
+ <nav-bar class="passenger-header">
+  <view slot="right" class="row">
+   <button class="nav-icon center" aria-label="我的" bindtap="account"><app-icon name="user" size="22px" color="var(--ink)"/></button>
+  </view>
+ </nav-bar>
+ <block wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed}}">
+  <place-row class="address-row" kind="pickup" label="上车地点" value="{{pickup}}" placeholder="点击选择上车地点" bind:choose="choose"/>
+ </block>
+ <view class="map-zone">
+  <!-- Keep the fitted two-marker camera separate from the pickup picker. -->
+  <map wx:if="{{(mapLat||mapLng)&&points.length}}" id="trip-map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" include-points="{{points}}" show-location="{{!localPreview}}"/>
+  <map wx:elif="{{mapLat||mapLng}}" id="map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" show-location="{{!localPreview}}" enable-scroll="{{phase!=='calling'}}" enable-zoom="{{phase!=='calling'}}" bindregionchange="region"/>
+  <view wx:else class="map center map-empty">
+   <view class="gps-symbol center"><app-icon name="gps" size="32px" color="var(--brand)"/></view>
+   <view class="muted">{{locationOff?'尚未选择上车点':'正在定位…'}}</view>
+  </view>
+  <view wx:if="{{phase==='idle'&&!blocked&&(mapLat||mapLng)}}" class="pin">
+   <view class="pin-label">{{unnamed?'请搜索上车地点':'在这里上车'}}</view>
+   <view class="pin-stem" aria-hidden="true"/>
+   <view class="pin-target" aria-hidden="true"/>
+  </view>
+  <view wx:if="{{phase==='calling'}}" class="pickup-pulse" aria-hidden="true"/>
+  <button class="map-button emergency center" aria-label="紧急求助" bindtap="sos">SOS</button>
+  <button wx:if="{{phase==='idle'&&!blocked}}" class="map-button locate center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="23px" color="var(--ink)"/></button>
+ </view>
+ <view class="tray {{phase==='idle'?'idle-tray':''}}">
+  <view class="tray-body">
+   <view wx:if="{{connection}}" class="network row">
+    <text class="grow t-s">{{connection}}</text><button class="nav-action" bindtap="retry">重试</button>
+   </view>
+   <view wx:if="{{blocked}}" class="problem">账号已停用，请联系客服。</view>
+   <view wx:elif="{{locationOff||unnamed}}" class="notice card enter">
+    <view class="t-xl">{{unnamed?'请确认上车地点':'暂时无法定位'}}</view>
+    <view class="muted">{{unnamed?'没有找到这里的地址，请搜索附近的地标或路口。':'请开启手机定位并允许微信使用位置，或直接搜索上车地点。'}}</view>
+    <button class="btn btn-primary" bindtap="searchPickup">手动选择上车点</button>
+    <button class="btn-text" bindtap="settings">打开定位设置</button>
+   </view>
+   <block wx:elif="{{phase==='idle'}}">
+    <view wx:if="{{announcement}}" class="broadcast t-s wrap-text">{{announcement}}</view>
+    <place-row class="address-row" kind="destination" label="目的地" value="{{destination}}" placeholder="您要去哪儿？" clearable bind:choose="choose" bind:clear="clear"/>
+    <view class="near row" wx:if="{{pickup&&!connection}}">
+     <image class="near-cab" mode="aspectFit" src="/assets/taxi.svg" aria-hidden="true"/>
+     <text class="grow">{{resolving?'正在更新附近车辆…':nearby||'正在查找附近出租车…'}}</text>
+    </view>
+    <scroll-view wx:if="{{spots.length}}" class="recent" scroll-x>
+     <text class="t-s muted">推荐上车点</text>
+     <button wx:for="{{spots}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickSpot"><text class="ellipsis">{{item}}</text></button>
+    </scroll-view>
+    <input wx:if="{{pickup}}" class="note-input t-s" maxlength="40" placeholder="给司机捎句话（选填），如：在南门等、带行李" value="{{note}}" bindinput="noteInput"/>
+    <scroll-view wx:if="{{recent.length}}" class="recent" scroll-x>
+     <button wx:for="{{recent}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickRecent"><app-icon name="time" size="16px" color="var(--ink-2)"/><text class="ellipsis">{{item}}</text></button>
+    </scroll-view>
+   </block>
+   <view wx:elif="{{phase==='calling'}}" class="ride card enter">
+    <view class="row between">
+     <view class="t-xl grow">{{title}}</view>
+     <text class="num t-xxl">{{remaining}}</text>
+    </view>
+    <view class="wait-bar" aria-hidden="true"><view class="wait-fill" style="width:{{progress}}%"/></view>
+    <view class="muted t-s">{{checking?'正在确认接单结果…':'超时后可重新叫车'}}</view>
+    <view class="trip row t-l"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
+    <view wx:if="{{destination}}" class="row wait-end muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{destination}}</text></view>
+   </view>
+   <view wx:elif="{{phase==='matched'||phase==='arrived'}}" class="ride card enter">
+    <view class="t-xl {{phase==='arrived'?'is-status':''}}">{{title}}</view>
+    <view class="muted t-s">{{phase==='arrived'?'请核对车牌号后上车':away?'距上车点直线距离 '+away:'请在上车地点等候'}}</view>
+    <view class="vehicle row between"><view class="grow">
+     <plate-badge plate="{{plate}}"/>
+     <view class="muted wrap-text">{{model}}　{{driverName}}</view>
+     </view>
+    </view>
+    <view class="row wrap-text trip-stop"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
+    <view wx:if="{{driverScore}}" class="muted t-s">司机评分 {{driverScore}}</view>
+    <view wx:if="{{estimate}}" class="muted t-s">{{estimate}}</view>
+    <button wx:if="{{canShare}}" class="btn-text" open-type="share">分享行程给家人</button>
+   </view>
+   <view wx:elif="{{phase==='riding'}}" class="ride card enter">
+    <view class="t-xl">{{title}}</view>
+    <view class="row between trip-facts" wx:if="{{trip}}">
+     <view><view class="muted t-s">里程</view><view class="t-l num">{{trip.distance}}</view></view>
+     <view><view class="muted t-s">时长</view><view class="t-l num">{{trip.minutes}}</view></view>
+     <view><view class="muted t-s">当前车费</view><view class="t-l num">{{trip.fare}} 元</view></view>
+    </view>
+    <view class="vehicle row between"><view class="grow"><plate-badge plate="{{plate}}"/><view class="muted wrap-text">{{model}}　{{driverName}}</view></view></view>
+    <view wx:if="{{destination}}" class="row wait-end muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{destination}}</text></view>
+    <button class="btn-text" open-type="share">分享行程给家人</button>
+   </view>
+   <view wx:elif="{{phase==='done'}}" class="ride card enter">
+    <view class="t-xl">{{title}}</view>
+    <block wx:if="{{trip}}">
+     <view class="muted t-s">{{trip.distance}} · {{trip.minutes}}</view>
+     <view wx:for="{{trip.lines}}" wx:key="label" class="row between fare-line"><text>{{item.label}}</text><text class="num">{{item.amount}} 元</text></view>
+     <view class="row between t-l fare-line"><text>合计</text><text class="num">{{trip.fare}} 元</text></view>
+     <view class="muted t-s">请按合计金额向司机付款。对车费有疑问可以投诉。</view>
+    </block>
+    <view wx:if="{{!rated}}" class="rating">
+     <view class="row stars"><text wx:for="{{[1,2,3,4,5]}}" wx:key="*this" class="star {{item<=stars?'on':''}}" data-n="{{item}}" bindtap="star">★</text></view>
+     <view class="row tags"><button wx:for="{{ratingTags}}" wx:key="*this" class="previous t-s {{picked.indexOf(item)>=0?'picked':''}}" data-t="{{item}}" bindtap="tag">{{item}}</button></view>
+     <input class="note-input t-s" maxlength="100" placeholder="说说这次乘车（选填）" value="{{comment}}" bindinput="commentInput"/>
+     <button class="btn btn-outline" disabled="{{busy}}" bindtap="rate">提交评价</button>
+    </view>
+    <view wx:else class="muted t-s">已评价，感谢反馈</view>
+    <button wx:if="{{!complained}}" class="btn-text" bindtap="openComplaint">投诉司机或车费</button>
+    <view wx:else class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
+   </view>
+   <view wx:else class="ride card enter">
+    <view class="t-xl">{{title}}</view>
+    <view class="muted wrap-text">{{expired?'本次叫车已超时。您可以更改上车点或重新叫车。':reason?'取消原因：'+reason:'如需用车，可以重新叫车。'}}</view>
+    <view class="trip t-l">{{pickup}}</view>
+   </view>
+  </view>
+  <view class="tray-actions {{connection||!pickup?'action-gap':''}}" wx:if="{{!blocked&&!locationOff&&!unnamed}}">
+   <block wx:if="{{phase==='idle'}}">
+    <t-button class="book" block theme="primary" size="large" disabled="{{busy||!pickup||resolving}}" loading="{{busy}}" bind:tap="callTaxi" content="{{busy?'正在提交':'一键叫车'}}">
+     <view slot="suffix" wx:if="{{!busy&&pickup&&!resolving}}" class="book-arrow center" aria-hidden="true"><app-icon name="arrow" size="26px" color="var(--ink)"/></view>
+    </t-button>
+   </block>
+   <button wx:elif="{{phase==='calling'}}" class="btn btn-outline" disabled="{{busy}}" bindtap="cancel">{{busy?'正在更新…':'取消叫车'}}</button>
+   <view wx:elif="{{phase==='matched'||phase==='arrived'}}" class="row pair">
+    <button class="btn-text" disabled="{{busy}}" bindtap="cancel">取消叫车</button>
+    <button class="btn btn-primary grow" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机</button>
+   </view>
+   <button wx:elif="{{phase==='riding'}}" class="btn btn-primary" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机</button>
+   <button wx:elif="{{phase==='done'}}" class="btn btn-primary" bindtap="home">返回首页</button>
+   <view wx:else class="row pair">
+    <button class="btn-text" disabled="{{busy}}" bindtap="home">更改地点</button>
+    <button class="btn btn-primary grow" disabled="{{busy}}" bindtap="again">{{busy?'提交中…':'重新叫车'}}</button>
+   </view>
+  </view>
+ </view>
+</view>
+<view wx:if="{{complaining}}" class="sheet-mask" bindtap="closeComplaint">
+ <view class="complaint-sheet" catchtap="noop">
+  <view class="t-xl">投诉</view>
+  <view class="row tags"><button wx:for="{{complaintCategories}}" wx:key="*this" class="previous t-s {{category===item?'picked':''}}" data-c="{{item}}" bindtap="pickCategory">{{item}}</button></view>
+  <textarea class="complaint-text t-s" maxlength="300" placeholder="请描述具体情况" value="{{complaint}}" bindinput="complaintInput"/>
+  <button class="btn btn-primary" disabled="{{busy}}" bindtap="complain">提交投诉</button>
+  <button class="btn-text" bindtap="closeComplaint">取消</button>
+ </view>
+</view>

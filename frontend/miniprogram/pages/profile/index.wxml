@@ -1,0 +1,49 @@
+<page-meta page-style="{{font}}"/>
+<view wx:if="{{!ready}}" class="state">
+ <view class="muted">{{error||'正在加载…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-outline" bindtap="load">重试</button>
+</view>
+<view wx:else class="profile-page">
+ <view wx:if="{{profile.papers.expired.length}}" class="paper-alert danger">有证照已过期，更新并通过审核前无法接单。</view>
+ <view wx:elif="{{profile.papers.expiring.length}}" class="paper-alert">有证照即将到期，请尽快更新。</view>
+ <view wx:if="{{profile.pending}}" class="paper-alert">资料变更已提交，等待后台审核。</view>
+ <view wx:elif="{{profile.changeReason}}" class="paper-alert danger wrap-text">上次变更未通过：{{profile.changeReason}}</view>
+
+ <view class="section surface row" bindtap="avatar">
+  <image wx:if="{{profile.avatar}}" class="avatar" src="{{profile.avatar}}" mode="aspectFill"/>
+  <view wx:else class="avatar avatar-empty center">头像</view>
+  <view class="grow"><view class="t-xl">{{profile.name}}</view><view class="muted num">{{profile.phone}}</view></view>
+  <text class="muted t-s">点按更换头像</text>
+ </view>
+
+ <view class="section surface">
+  <view class="t-l">服务标签（最多 3 个）</view>
+  <view class="tags">
+   <button wx:for="{{serviceTags}}" wx:key="*this" class="tag {{chosen[item]?'on':''}}" data-tag="{{item}}" disabled="{{busy}}" bindtap="tag">{{item}}</button>
+  </view>
+ </view>
+
+ <view class="section surface">
+  <view class="row between"><view class="t-l">车辆与证照</view><button class="btn-text" bindtap="edit">{{editing?'取消':'申请修改'}}</button></view>
+  <block wx:if="{{!editing}}">
+   <view class="data-line row between"><text class="muted">车牌号</text><text class="num">{{profile.plate}}</text></view>
+   <view class="data-line row between"><text class="muted">车型</text><text>{{profile.model}}</text></view>
+   <view class="data-line row between"><text class="muted">核载人数</text><text>{{profile.seats||'未登记'}}{{profile.seats?' 人':''}}</text></view>
+   <view wx:for="{{datedKinds}}" wx:key="*this" class="data-line row between">
+    <text class="muted">{{dateLabels[item]}}有效期</text>
+    <text class="num {{states[item]==='已过期'?'problem':''}}">{{profile.expiry[item]||'未登记'}} {{states[item]||''}}</text>
+   </view>
+  </block>
+  <block wx:else>
+   <view class="t-s muted">车牌、车型、核载人数和证照修改需后台审核，通过后生效。手机号如需更换请联系客服。</view>
+   <view class="form-row"><text class="field-label">车牌号</text><input class="grow num" maxlength="10" data-field="plate" value="{{plate}}" bindinput="input"/></view>
+   <view class="form-row"><text class="field-label">车型</text><input class="grow" maxlength="50" data-field="model" value="{{model}}" bindinput="input"/></view>
+   <picker range="{{seatOptions}}" value="{{seats-1}}" bindchange="seat"><view class="form-row"><text class="field-label">核载人数</text><text class="grow num">{{seats}} 人</text></view></picker>
+   <view class="t-s muted" style="margin-top:12px">只需上传要更新的证件照片，并选择新的有效期。</view>
+   <papers-form photos="{{photos}}" expiry="{{expiry}}" bind:photo="photo" bind:date="date"/>
+   <view wx:if="{{error}}" class="problem">{{error}}</view>
+   <button class="btn btn-primary btn-xl" disabled="{{busy}}" bindtap="submit">{{busy?'正在提交…':'提交审核'}}</button>
+  </block>
+  <view wx:if="{{error&&!editing}}" class="problem">{{error}}</view>
+ </view>
+</view>

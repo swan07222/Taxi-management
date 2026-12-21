@@ -1,0 +1,29 @@
+.center-page {
+  padding: 12px;
+}
+.score {
+  text-align: center;
+  padding: 20px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.score-value {
+  font-size: 56px;
+  font-weight: 700;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+  text-align: center;
+}
+.rule {
+  padding: 8px 16px;
+  border-top: 1px solid var(--line, #eeeeea);
+}
+.star {
+  color: #e0a800;
+}

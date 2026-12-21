@@ -1,0 +1,32 @@
+{
+  "pages": [
+    "pages/entry/index",
+    "pages/passenger/index",
+    "pages/driver/index",
+    "pages/apply/index",
+    "pages/account/index",
+    "pages/profile/index",
+    "pages/help/index",
+    "pages/center/index",
+    "pages/share/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "金达莱出行",
+    "navigationBarBackgroundColor": "#ffce1f",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f6f6f3"
+  },
+  "permission": {
+    "scope.userLocation": {
+      "desc": "确定上车地点、查找附近出租车，并在司机接单期间更新车辆位置"
+    }
+  },
+  "requiredPrivateInfos": [
+    "getLocation",
+    "chooseLocation",
+    "onLocationChange",
+    "startLocationUpdate"
+  ],
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

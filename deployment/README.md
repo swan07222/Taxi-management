@@ -13,13 +13,18 @@ This repository contains code and configuration templates. No remote changes occ
 Provision a dedicated PostgreSQL 16 database per environment with PostGIS installed in public. Create separate non-owner login roles named jdl_orders, jdl_admin and jdl_live with CONNECT on this database. Use unique credentials for each. If environments share a cluster, customize these role names in the grants file to isolate each environment. Run these migrations once in order using a migration role. Configure psql through the usual PG environment or service file. Check the selected host and database before running.
 
 ~~~sh
-psql -X -v ON_ERROR_STOP=1 -f deployment/001_postgresql.sql
-psql -X -v ON_ERROR_STOP=1 -f deployment/002_postgis.sql
-psql -X -v ON_ERROR_STOP=1 -f deployment/003_permissions.sql
-psql -X -v ON_ERROR_STOP=1 -f deployment/004_pickup_events.sql
-psql -X -v ON_ERROR_STOP=1 -f deployment/005_sms_limits.sql
-psql -X -v ON_ERROR_STOP=1 -f deployment/006_operations.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/001_postgresql.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/002_postgis.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/003_permissions.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/004_pickup_events.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/005_sms_limits.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/006_operations.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/007_driver_documents.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/008_driver_breaks.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/009_trips_and_service.sql
 ~~~
+
+Version 009 adds the 行程中 (riding) order status, metered trips and fares, ratings, tickets (complaints, appeals, fare disputes), risk alerts, areas and common pickup points, announcements targeting, the data dictionary, app versions, the blacklist, call recordings, maintenance jobs, staff roles and the staff login history. It is additive. Apply it, then deploy both functions and the console together: older clients cannot board a passenger, and the new driver app needs `board` before `complete`. Roles now live in `jdl."staffRoles"`. The migration seeds the four built-in roles with their old scope plus the new screens. Owners edit roles in 账号与角色. A role made of console sections can also be limited to areas, which limits the orders and drivers that role sees.
 
 The first file creates the jdl schema and default 2,500 metre, 300 second settings. The second adds the production spatial indexes. Both preserve GCJ-02 coordinates in longitude, latitude order. PostGIS filters candidates and the server uses the same spherical distance as the acceptance check. In staging set PG_POSTGIS=true. APP_ENV=prod always enables PostGIS. A local base-only test uses the native PostgreSQL point index.
 
@@ -50,7 +55,7 @@ Apply only the outstanding numbered migrations before updating the functions. Ve
 
 ## 2. Cloud functions
 
-Use [.env.example](../.env.example) as a reference when provisioning the variables below. Build with `npm run build` before deployment. Deploy both folders with their pinned package locks and cloud dependency installation. Use a Node runtime with fetch, URL.canParse and AbortSignal.timeout (Node 20 or newer). Configure the orders timer and OpenAPI permissions from cloudfunctions/orders/config.json. Do not expose orders as an anonymous HTTP service.
+Use [.env.example](../.env.example) as a reference when provisioning the variables below. Build with `npm run build` before deployment. Deploy `backend/cloudfunctions/orders/` and `backend/cloudfunctions/admin/` from the built workspace with their pinned package locks and cloud dependency installation. Include the generated JavaScript and PostgreSQL modules. Git excludes those generated copies. Use a Node runtime with fetch, URL.canParse and AbortSignal.timeout (Node 20 or newer). Configure the orders timer and OpenAPI permissions from backend/cloudfunctions/orders/config.json. Do not expose orders as an anonymous HTTP service.
 
 | Function | Environment variable | Purpose |
 | --- | --- | --- |
@@ -72,12 +77,15 @@ Use [.env.example](../.env.example) as a reference when provisioning the variabl
 | orders | ACCEPT_TEMPLATE_FIELDS | JSON mapping approved template field IDs to the values name, plate, pickup, status or phone. For example, use `{"thing1":"plate"}` only if that field actually represents the vehicle plate. |
 | admin | ADMIN_ORIGIN | Exact HTTPS console origin including scheme and host, without a trailing slash. |
 | admin | ADMIN_TOKEN_SECRET | Independent random signing secret of at least 32 bytes, provisioned only in the function. |
+| orders | PRIVACY_NUMBER_URL, PRIVACY_NUMBER_TOKEN | Optional masked-number (隐私号) provider. When both are set, 联系司机 / 联系乘客 bind a number for the order through an HTTPS POST `{"orderId","a","b","expireMinutes"}` with a Bearer token, expecting `{"number","bindingId"}` within four seconds. Unset, calls use the real number as before. |
+| admin | PRIVACY_CALLBACK_TOKEN | Optional, at least 32 bytes. The provider posts call records to the admin gateway path ending in `/call-record` with header `x-callback-token` and body `{"callId","bindingId","url","seconds"}` (HTTPS recording URL). Staff with the 行程轨迹与录音 permission hear them in the order detail. |
+| maintenance worker | MAINTENANCE_DATABASE_URL, BACKUP_DIR, PG_BIN | For `scripts/maintenance-worker.cjs` on a private host with pg_dump and pg_restore: it runs backups and restores that owners request in 系统设置 · 备份与恢复. Use a role that owns the jdl schema. Run it under a service manager, or with `--once` from a scheduler. Keep BACKUP_DIR on encrypted storage. A restore replaces the whole jdl schema with the chosen backup. |
 
 Use HTTPS gateway proxy integration for admin, passing the request body, Origin, Authorization and HTTP method. Permit POST and OPTIONS for the selected console origin. Restrict admin cloud invocation to the gateway. Verify preflight and successful and rejected sign-ins. A signed session expires after two hours. A notification failure does not undo an accepted pickup. Check function logs for failed sends. The minute timer expires calls in atomic batches of 250. It stops starting new batches after eight seconds or 40 batches. Busy rows and conflicting reservations remain for a subsequent check. A failed batch can fall back to per-order processing. Check sweep fields **checked**, **remaining**, **failed** and **cleanupFailed**. Investigate a sustained backlog with the consistency check below. Each sweep also clears up to 1,000 expired SMS challenges while retaining quota counters. Measure backlog and function duration under peak traffic in staging. The timer also resumes up to five interrupted account deletions, processing up to 40 linked records per account per tick.
 
 ### Live updates and capacity
 
-Run npm ci --prefix realtime and npm run build from the repository root. Deploy the realtime directory using its Dockerfile or npm start in that directory. Route wss://your-host/live through a TLS proxy with Upgrade and Authorization forwarding and an idle timeout above 60 seconds. Register the socket domain in WeChat. Set realtimeUrl to that URL in each release configuration. Rate limit handshakes and redact Authorization at the proxy. Configure restart on exit. Use /alive for process liveness and /health for readiness. A Redis outage makes readiness return 503 and prevents new connections. Existing sockets can continue receiving updates. A failed PostgreSQL listener check closes the gateway so clients switch to polling. Nearby driver signals are combined over 150 ms. Individual pickup events are forwarded immediately. Each replica uses a dedicated PostgreSQL session for LISTEN, so its connection must bypass transaction pooling. Size the API pooler using PG_POOL_MAX per warm function instance and cap function concurrency against measured capacity.
+Run npm ci --prefix backend/realtime and npm run build from the repository root. Deploy the backend/realtime directory using its Dockerfile or npm start in that directory. Route wss://your-host/live through a TLS proxy with Upgrade and Authorization forwarding and an idle timeout above 60 seconds. Register the socket domain in WeChat. Set realtimeUrl to that URL in each release configuration. Rate limit handshakes and redact Authorization at the proxy. Configure restart on exit. Use /alive for process liveness and /health for readiness. A Redis outage makes readiness return 503 and prevents new connections. Existing sockets can continue receiving updates. A failed PostgreSQL listener check closes the gateway so clients switch to polling. Nearby driver signals are combined over 150 ms. Individual pickup events are forwarded immediately. Each replica uses a dedicated PostgreSQL session for LISTEN, so its connection must bypass transaction pooling. Size the API pooler using PG_POOL_MAX per warm function instance and cap function concurrency against measured capacity.
 
 Only an authorized active order read or nearby search can issue a ten-minute ticket. The gateway checks the signature and reserves the unique ticket ID in Redis until expiry. New connections fall back to polling if the ticket cache is offline. PostgreSQL sends a change signal after committing an offer insertion, removal or pickup status change. Clients re-read details through the authenticated API. Stop the gateway during a test and verify both polling and recovery. Measure latency, lock waits, CPU, pool wait time, dispatch search plans and timer backlog under representative traffic before choosing replica limits.
 
@@ -85,7 +93,7 @@ Only an authorized active order read or nearby search can issue a ten-minute tic
 
 - Alert on repeated **postgres.overloaded** events. Each API pool bounds its waiting queue at the greater of 64 or eight times PG_POOL_MAX. Check query latency, lock waits and total connections across replicas before increasing the pool size.
 - Alert on **expiry.batch_failed**, a missed timer, persistent **remaining**, notification failures or readiness failures. Check console freshness before acting on counts. The dashboard refreshes every 30 seconds while visible. Its acceptance rate measures today's calls that received an acceptance, including those later cancelled. Waiting counts include unexpired calls made before midnight.
-- Schedule encrypted managed backups and point-in-time recovery in each production database environment. Restore a snapshot to an isolated database before cutover and periodically thereafter. Keep SMS, notifications and public traffic disabled there. Run **psql -X -v ON_ERROR_STOP=1 -f deployment/check_dispatch.sql** with a maintenance role that can read all the dispatch tables. Expect zero in every column. Investigate any mismatched passenger, driver, presence or offer links before opening writes. The check returns counts only and never modifies records.
+- Schedule encrypted managed backups and point-in-time recovery in each production database environment. Restore a snapshot to an isolated database before cutover and periodically thereafter. Keep SMS, notifications and public traffic disabled there. Run **psql -X -v ON_ERROR_STOP=1 -f backend/database/check_dispatch.sql** with a maintenance role that can read all the dispatch tables. Expect zero in every column. Investigate any mismatched passenger, driver, presence or offer links before opening writes. The check returns counts only and never modifies records.
 - The local PostgreSQL test exercises pg_dump and pg_restore against temporary fixture data. Only an isolated restore from the actual backup service verifies the deployed recovery process.
 
 ### Cutover and rollback
@@ -113,9 +121,18 @@ The service limits feedback to five submissions per account in a rolling minute.
 
 The optional one-time driver alert is disabled when driverTemplateId is empty. To test it, configure a separate approved subscription template with one text field. Set DRIVER_TEMPLATE_ID to the same value and DRIVER_TEMPLATE_FIELD to its thing field, for example thing1. The driver can opt in once while listening. For up to one hour the next qualifying request can notify up to five subscribed drivers within the configured radius. A fresh presence report within 60 seconds is required. A consumed subscription, failed send or expired location can mean no alert. The message contains no pickup address or passenger details.
 
-Keep background disabled unless approved for this Mini Program. If enabled, disclose location use before testing. Verify consent, denial, foreground return, locked screens, loss of signal and stopping duty on physical Android and iOS devices. Check that hidden-page reporting stops after the subscription is consumed or expires. Test a second booking without resubscribing. Confirm a booking succeeds even if WeChat delivery fails.
+Keep background disabled unless approved for this Mini Program. If enabled, disclose location use before testing. Verify consent, denial, foreground return, locked screens, loss of signal and stopping duty on physical Android and iOS devices. Check that hidden-page reporting stops after the subscription is consumed or expires, and that during a booking it continues while the driver is on another page or WeChat is in the background, then stops once the booking ends. Test a second booking without resubscribing. Confirm a booking succeeds even if WeChat delivery fails.
 
 Run **npm run check:production** in a protected build environment with deployment.prod.local.json and the production environment variables from the table above. The check compares versions and templates, rejects development SMS and configured test credentials and validates the local configuration without contacting services or displaying secrets. It cannot confirm deployment, delivery, provider compatibility, database permissions, backups, or actual device behavior. Never put cloud secrets into the client JSON.
+
+### External services that stay off until configured
+
+- Spoken new-call alerts use the WeChat 同声传译 plugin (WechatSI). Add the plugin to the Mini Program in the WeChat console, declare it in app.json `plugins`, then set `voice: true` in frontend/miniprogram/config.ts. Until then drivers hear a chime.
+- Road routes and rerouting use the Tencent WebService direction API through TENCENT_MAP_KEY (driving route). Without the key, the trip map draws a straight line. 导航方式 in the driver settings chooses between the WeChat map (which offers installed navigation apps) and the in-app route.
+- Face checks are recorded by staff in the driver review dialog. An automated face-verification provider is not connected.
+- Call recordings exist only when a masked-number provider is configured and posts call records.
+- SOS raises a staff alert with the trip and last position, then offers to dial 110. The demo never sends or dials.
+- 异常提醒 come from the orders service itself: long stops and fatigue from the driver's location reports, detours (actual distance well over the estimate) and fare extras at drop-off, frequent driver cancellations at cancel time, and SOS. Thresholds are in backend/cloudfunctions/orders/areas.js.
 
 ## 3. Mini Program packaging
 
@@ -127,7 +144,7 @@ Run `npm run package:wechat`. It creates a new timestamped release directory, ty
 
 ## 4. Staff site
 
-Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in admin/.env.local, then run `npm --prefix admin run build`. Deploy admin/dist to the configured static site with its own approved domain. Keep passwords, server map keys and signing secrets out of Vite variables. Verify that the deployed origin matches ADMIN_ORIGIN exactly. Staff cannot create users or drivers. A driver signs in to the mini program, verifies a phone, then submits 我的 → 申请成为司机. Staff approve or reject (with a reason) under 司机审核. Staff can edit the name, plate and vehicle model, but the phone always comes from a verified binding.
+Set VITE_ADMIN_ENDPOINT to the deployed HTTPS admin endpoint in frontend/admin/.env.local, then run `npm --prefix frontend/admin run build`. Deploy frontend/admin/dist to the configured static site with its own approved domain. Keep passwords, server map keys and signing secrets out of Vite variables. Verify that the deployed origin matches ADMIN_ORIGIN exactly. Staff cannot create users or drivers. A driver signs in to the mini program, verifies a phone, then submits 我的 → 申请成为司机. Staff approve or reject (with a reason) under 司机审核. Staff can edit the name, plate and vehicle model, but the phone always comes from a verified binding.
 
 The staff dispatch screen refreshes every 15 seconds while open. For the optional street layer, set VITE_TENCENT_MAP_KEY to a separate browser key restricted to the staff site's origin before building the console. Keep the server key private. Without the browser key the view shows a labeled north-up diagram of relative positions. The dispatch API returns at most 99 recently reporting vehicles and 99 active calls and flags truncation. A vehicle silent for more than 60 seconds appears in the disconnected list for up to ten minutes since its last report, without stale coordinates. Validate markers, filtering and failed refresh recovery with the staging account.
 
@@ -153,11 +170,11 @@ After cloning [Taxi-management](https://github.com/swan07222/Taxi-management), r
 
 Run **npm run test:postgres** for a temporary PostgreSQL integration test. CI runs the same workflow on a disposable PostGIS database with Redis. Run **npm run verify** to build, run the offline suite, type-check the cloud functions (JSDoc `checkJs`, not a full TypeScript conversion), and build the staff site. The identity integration test sends two distinct identities through the actual request handlers with an in-memory repository and simulated WeChat APIs. The transaction tests simulate write conflicts. These checks cannot establish the behavior of a deployed database, physical GPS or WeChat account approvals.
 
-The optional browser test uses a test-only build with network interception. Make Playwright available to Node and set CHROME_PATH to a local Chrome executable if the bundled browser is unavailable. Run the following in a fresh PowerShell session at the project root. Keep the fixture build separate from admin/dist.
+The optional browser test uses a test-only build with network interception. Make Playwright available to Node and set CHROME_PATH to a local Chrome executable if the bundled browser is unavailable. Run the following in a fresh PowerShell session at the project root. Keep the fixture build separate from frontend/admin/dist.
 
 ```powershell
 $env:VITE_ADMIN_ENDPOINT = 'https://fixture.test/api'
-npm.cmd --prefix admin run build -- --outDir ../.test-build/admin
+npm.cmd --prefix frontend/admin run build -- --outDir ../../.test-build/admin
 node scripts/admin-smoke.cjs
 Remove-Item Env:VITE_ADMIN_ENDPOINT
 ```

@@ -4,20 +4,19 @@ const path = require('node:path')
 const assert = require('node:assert/strict')
 const { setTimeout: sleep } = require('node:timers/promises')
 const booking = require('./booking-journey.cjs')
+const { clientRoot, standaloneProject } = require('./wechat-project.cjs')
 const root = path.resolve(__dirname, '..')
 const runs = path.join(root, '.test-build', 'ide-tests')
 
 function prepare() {
-  const config = fs.readFileSync(path.join(root, 'miniprogram/config.ts'), 'utf8')
+  const config = fs.readFileSync(path.join(root, clientRoot, 'config.ts'), 'utf8')
   assert.match(config, /^\s*environment:\s*'',\s*$/m, 'Requires the local demo configuration')
   const project = fs.mkdtempSync(path.join(runs, 'project-'))
   const tag = path.basename(project)
-  const app = path.join(project, 'miniprogram')
-  const settings = { ...require('../project.config.json'), projectname: 'JinDalLai-' + tag }
-  delete settings.cloudfunctionRoot
-  delete settings.cloudfunctionTemplateRoot
+  const settings = { ...standaloneProject(), projectname: 'JinDalLai-' + tag }
+  const app = path.join(project, settings.miniprogramRoot)
   fs.writeFileSync(path.join(project, 'project.config.json'), JSON.stringify(settings, null, 2))
-  fs.cpSync(path.join(root, 'miniprogram'), app, {
+  fs.cpSync(path.join(root, clientRoot), app, {
     recursive: true,
     filter: (file) => !['node_modules', 'package-lock.json', 'package.json'].includes(path.basename(file)),
   })

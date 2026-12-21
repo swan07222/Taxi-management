@@ -4,6 +4,37 @@ const fs = require('node:fs'),
   path = require('node:path')
 const { stage, publicConfig } = require('../scripts/release.cjs')
 const example = require('../deployment.example.json')
+test('WeChat development roots point to the mobile client and both cloud functions', () => {
+  const config = require('../project.config.json')
+  assert.equal(config.miniprogramRoot, 'frontend/miniprogram/')
+  assert.equal(config.srcMiniprogramRoot, config.miniprogramRoot)
+  assert.equal(config.cloudfunctionRoot, 'backend/cloudfunctions/')
+  for (const name of ['orders', 'admin'])
+    assert.ok(fs.existsSync(path.join(config.cloudfunctionRoot, name, 'index.js')))
+})
+
+test('standalone services and Mini Program use the current shared sources', () => {
+  function same(source, target) {
+    assert.ok(fs.readFileSync(source).equals(fs.readFileSync(target)), target + ' differs from ' + source)
+  }
+  for (const source of [
+    'contracts/orders.ts',
+    'domain/dispatch.ts',
+    'domain/vehicle.ts',
+    'domain/documents.ts',
+  ])
+    same('shared/' + source, 'frontend/miniprogram/shared/' + source)
+  for (const name of ['orders', 'admin']) {
+    const root = 'backend/cloudfunctions/' + name + '/'
+    same('.test-build/strict/backend/common/contracts.js', root + 'contracts.js')
+    same('.test-build/strict/shared/domain/vehicle.js', root + 'vehicle.js')
+    same('.test-build/strict/shared/domain/documents.js', root + 'documents.js')
+    same('backend/common/postgres.cjs', root + 'postgres.cjs')
+  }
+  same('backend/common/postgres.cjs', 'backend/realtime/postgres.cjs')
+  same('.test-build/strict/shared/domain/dispatch.js', 'backend/cloudfunctions/orders/dispatch.js')
+})
+
 test('production checks reject a mismatched policy, dev SMS and an invalid provider URL', () => {
   const { preflight } = require('../scripts/preflight.cjs')
   const client = {
@@ -79,6 +110,11 @@ test('isolated production package has no simulator, credentials or sample map', 
     out,
   )
   const root = path.join(out, 'miniprogram')
+  const project = JSON.parse(fs.readFileSync(path.join(out, 'project.config.json'), 'utf8'))
+  assert.equal(project.miniprogramRoot, 'miniprogram/')
+  assert.equal(project.srcMiniprogramRoot, project.miniprogramRoot)
+  assert.ok(!('cloudfunctionRoot' in project))
+  assert.deepEqual(fs.readdirSync(out).sort(), ['miniprogram', 'project.config.json'])
   assert.ok(bytes < 2000000)
   for (const p of ['services/local.ts', 'services/demo.ts', 'node_modules'])
     assert.ok(!fs.existsSync(path.join(root, p)))
@@ -95,8 +131,10 @@ test('isolated production package has no simulator, credentials or sample map', 
   assert.ok(manifest.requiredPrivateInfos.includes('startLocationUpdateBackground'))
   assert.equal(manifest.plugins.WechatSI.provider, 'wx069ba97219f66d99')
   assert.ok(read('config.ts').includes('"voice":true'))
-  assert.deepEqual(
-    fs.readFileSync(path.join(root, 'assets/logo.png')),
-    fs.readFileSync('admin/public/logo.png'),
-  )
+  for (const file of ['logo.png', 'flower.png', 'taxi.svg', 'skyline.svg'])
+    assert.deepEqual(
+      fs.readFileSync(path.join(root, 'assets', file)),
+      fs.readFileSync('shared/assets/' + file),
+    )
+  assert.deepEqual(fs.readdirSync(path.join(root, 'shared')).sort(), ['contracts', 'domain'])
 })

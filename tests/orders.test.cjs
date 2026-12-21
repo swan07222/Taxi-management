@@ -1,7 +1,7 @@
 process.env.TERMS_VERSION = 'v1'
 const test = require('node:test'),
   assert = require('node:assert/strict')
-const { handle } = require('../cloudfunctions/orders/service')
+const { handle } = require('../backend/cloudfunctions/orders/service')
 const pickup = { name: '广场', latitude: 42, longitude: 129 }
 const create = { action: 'create', requestId: 'request1', pickup }
 const point = ({ latitude, longitude }) => ({ latitude, longitude })
@@ -102,6 +102,7 @@ test('only one driver wins, losing driver cannot read contact', async () => {
   assert.equal((await send(winner, { action: 'get', id })).phone, 'r1')
   await assert.rejects(send(winner === 'd1' ? 'd2' : 'd1', { action: 'get', id }))
   await send(winner, { action: 'arrive', id })
+  await send(winner, { action: 'board', id })
   await send(winner, { action: 'complete', id })
   assert.equal(data.drivers[winner].activeOrderId, '')
   assert.equal(data.users.r1.activeOrderId, '')
@@ -200,6 +201,7 @@ test('a missing settings document does not prevent completing a reserved trip', 
   assert.equal((await send('r1', create)).id, id)
   assert.equal((await send('d1', { action: 'accept', id })).status, 'accepted')
   await send('d1', { action: 'arrive', id })
+  await send('d1', { action: 'board', id })
   await send('d1', { action: 'complete', id })
   assert.equal((await send('r1', { action: 'get', id })).status, 'completed')
   await assert.rejects(send('r2', create), { code: 'NOT_CONFIGURED' })
@@ -209,7 +211,7 @@ test('a missing settings document does not prevent completing a reserved trip', 
 test('late completion is scoped to the original driver and leaves a new reservation intact', async () => {
   const { send, data } = fixture()
   const first = await send('r1', create)
-  for (const action of ['accept', 'arrive', 'complete']) await send('d1', { action, id: first.id })
+  for (const action of ['accept', 'arrive', 'board', 'complete']) await send('d1', { action, id: first.id })
   const next = await send('r2', create)
   await send('d1', { action: 'accept', id: next.id })
   assert.equal((await send('d1', { action: 'complete', id: first.id })).status, 'completed')

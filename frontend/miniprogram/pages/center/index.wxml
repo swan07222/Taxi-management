@@ -1,0 +1,38 @@
+<page-meta page-style="{{font}}"/>
+<view wx:if="{{!ready}}" class="state">
+ <view class="muted">{{error||'正在加载…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-outline" bindtap="load">重试</button>
+</view>
+<view wx:else class="center-page">
+ <view class="score surface">
+  <view class="muted">服务分</view>
+  <view class="score-value num">{{stats.score}}</view>
+  <view class="muted t-s">评价 {{stats.rating||'—'}} 分 · {{stats.ratingCount}} 条</view>
+ </view>
+ <view class="facts surface">
+  <view class="fact"><view class="t-xl num">{{stats.accepted}}</view><view class="muted t-s">累计接单</view></view>
+  <view class="fact"><view class="t-xl num">{{stats.completed}}</view><view class="muted t-s">完成订单</view></view>
+  <view class="fact"><view class="t-xl num">{{stats.acceptanceRate}}%</view><view class="muted t-s">接单率</view></view>
+  <view class="fact"><view class="t-xl num">{{stats.completionRate}}%</view><view class="muted t-s">完成率</view></view>
+  <view class="fact"><view class="t-xl num">{{stats.cancels}}</view><view class="muted t-s">近 30 天取消</view></view>
+  <view class="fact"><view class="t-l num">{{online}}</view><view class="muted t-s">今日在线</view></view>
+ </view>
+ <view class="group surface">
+  <view class="menu t-l">服务分规则</view>
+  <view wx:for="{{stats.rules}}" wx:key="*this" class="rule muted t-s wrap-text">{{item}}</view>
+ </view>
+ <view class="group surface">
+  <button class="menu row" bindtap="help"><text class="grow">投诉与申诉</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+  <button class="menu row" bindtap="papers"><text class="grow">证照与有效期</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+ </view>
+ <view class="group surface">
+  <view class="menu t-l">乘客评价</view>
+  <view wx:for="{{ratings}}" wx:key="id" class="rule">
+   <view class="row between"><text class="star">{{item.starText}}</text><text class="muted t-s num">{{item.day}}</text></view>
+   <view wx:if="{{item.tags.length}}" class="t-s">{{item.tags}}</view>
+   <view wx:if="{{item.comment}}" class="muted t-s wrap-text">{{item.comment}}</view>
+  </view>
+  <view wx:if="{{!ratings.length}}" class="menu muted">暂无评价</view>
+  <button wx:if="{{more}}" class="btn-text" bindtap="more">加载更多</button>
+ </view>
+</view>

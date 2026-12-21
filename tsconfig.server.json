@@ -10,6 +10,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["cloudfunctions/*/*.js", "realtime/index.cjs"],
-  "exclude": ["cloudfunctions/*/node_modules", "cloudfunctions/orders/dispatch.js"]
+  "include": ["backend/cloudfunctions/*/*.js", "backend/realtime/index.cjs"],
+  "exclude": ["backend/cloudfunctions/*/node_modules", "backend/cloudfunctions/orders/dispatch.js", "backend/cloudfunctions/*/contracts.js", "backend/cloudfunctions/*/vehicle.js", "backend/cloudfunctions/*/documents.js"]
 }

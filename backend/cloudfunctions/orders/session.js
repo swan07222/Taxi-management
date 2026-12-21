@@ -1,0 +1,191 @@
+// @ts-check
+const { acceptance, current } = require('./terms')
+const { active, dispatchRadius } = require('./dispatch')
+const { transact } = require('./repository')
+const { expire, decode } = require('./service')
+const { check } = require('./errors')
+const { dayStart } = require('./contracts')
+const { phoneKey, consumeCode, requireVerified, isTestPhone, validPhone } = require('./sms')
+const { activeDriver } = require('./drivers')
+const { expiryState } = require('./documents')
+const { finishDeletion } = require('./deletion')
+const { options, dispatchRules } = require('./config')
+
+// The newest active announcement for this role. Area targeting uses the driver's service area.
+async function announcementFor(repo, settings, role, areaId, now) {
+  const rows = repo.find
+    ? await repo.find(
+        'announcements',
+        { active: true },
+        {
+          sort: [
+            ['createdAt', 'desc'],
+            ['_id', 'desc'],
+          ],
+          limit: 20,
+        },
+      )
+    : []
+  const match = rows.find(
+    (a) =>
+      (a.audience === 'all' || a.audience === role) &&
+      (!a.areaId || a.areaId === areaId) &&
+      (!a.expiresAt || a.expiresAt > now),
+  )
+  return match ? (match.title ? match.title + '：' : '') + match.content : settings?.announcement || ''
+}
+async function latestVersion(repo) {
+  if (!repo.find) return undefined
+  const [row] = await repo.find(
+    'appVersions',
+    {},
+    {
+      sort: [
+        ['createdAt', 'desc'],
+        ['_id', 'desc'],
+      ],
+      limit: 1,
+    },
+  )
+  return row ? { latest: row.version, minimum: row.minimum, notes: row.notes } : undefined
+}
+const mask = (phone) => (phone ? phone.slice(0, 3) + '****' + phone.slice(-4) : '')
+async function acceptTerms(db, uid, input) {
+  return transact(db, async (repo, now) => {
+    const user = await repo.read('users', uid)
+    check(user?.status === 'active' && user.phone, '请先绑定手机号', 'PHONE_REQUIRED')
+    const fields = acceptance(input, now)
+    if (!current(user)) await repo.update('users', uid, fields)
+    return {}
+  })
+}
+async function bindPhone(db, uid, input) {
+  const { phone, code } = input
+  check(validPhone(phone), '请输入正确的手机号', 'INVALID')
+  const shared = isTestPhone(phone)
+  // Check legacy users too. Only reveal a conflict after verifying the number.
+  const taken = !shared && (await db.find('users', { phone }, { limit: 1 }))[0]
+  const outcome = await transact(db, async (repo, now) => {
+    const user = await repo.read('users', uid)
+    check(!user || user.status === 'active', '账号不可用，请联系客服')
+    const terms = acceptance(input, now)
+    const verification = await consumeCode(repo, now, uid, phone, code)
+    if (verification !== 'ok') return verification
+    check(!taken || taken._id === uid, '该手机号已绑定其他微信账号', 'INVALID')
+    check(!user?.phone || user.phone === phone, '已绑定其他手机号，请联系客服', 'INVALID')
+    if (!shared) {
+      const id = phoneKey(phone)
+      const row = await repo.read('smsPhones', id)
+      check(!row?.boundTo || row.boundTo === uid, '该手机号已绑定其他微信账号', 'INVALID')
+      if (row) await repo.update('smsPhones', id, { boundTo: uid })
+      else await repo.set('smsPhones', id, { boundTo: uid, count: 0, day: 0 })
+    }
+    if (user) await repo.update('users', uid, { phone, sharedPhone: shared, ...terms })
+    else
+      await repo.set('users', uid, {
+        sharedPhone: shared,
+        role: 'passenger',
+        status: 'active',
+        phone,
+        driverId: '',
+        applicationId: '',
+        activeOrderId: '',
+        createdAt: now,
+        ...terms,
+      })
+    return 'ok'
+  })
+  requireVerified(outcome)
+  return { phone: mask(phone) }
+}
+async function login(db, uid) {
+  const repo = db
+  let user = await repo.read('users', uid)
+  if (user?.status === 'deleting') {
+    await finishDeletion(db, uid, user.token)
+    user = await repo.read('users', uid)
+  }
+  if (!user)
+    return {
+      uid,
+      verified: false,
+      blocked: false,
+      phone: '',
+      driver: null,
+      driverOrder: '',
+      passengerOrder: '',
+      application: null,
+      radius: 0,
+      announcement: '',
+      city: '',
+    }
+  const settings = await repo.read('settings', 'default')
+  const driver = await activeDriver(repo, uid, user)
+  // Existing reservations must stay reachable during a configuration outage.
+  check(
+    user.activeOrderId ||
+      driver?.activeOrderId ||
+      (settings?.radiusMeters > 0 && settings.orderTimeoutSeconds > 0),
+    '请联系管理员完成平台设置',
+    'NOT_CONFIGURED',
+  )
+  let application = null
+  if (!driver && user.applicationId) {
+    const record = await repo.read('drivers', user.applicationId)
+    if (record && (record.status === 'pending' || record.status === 'rejected'))
+      application = { status: record.status, reason: record.reason || '' }
+  }
+  let activeId = user.activeOrderId || ''
+  if (activeId) {
+    const current = await transact(db, async (tx, now) =>
+      expire(tx, decode(await tx.read('orders', activeId)), now),
+    )
+    if (!active(current)) activeId = ''
+  }
+  const needsConsent =
+    user.status === 'active' && !!user.phone && !activeId && !driver?.activeOrderId && !current(user)
+  const count = driver
+    ? await db.count('orders', {
+        driverId: driver._id,
+        status: 'completed',
+        completedAt: db.command.gte(dayStart(Date.now())),
+      })
+    : 0
+  return {
+    uid,
+    phone: mask(user.phone),
+    blocked: user.status === 'blocked',
+    verified: !!user.phone && !needsConsent,
+    needsConsent,
+    passengerOrder: activeId,
+    driverOrder: driver?.activeOrderId || '',
+    driver: driver
+      ? {
+          name: driver.name,
+          plate: driver.plate,
+          online: driver.online === true,
+          paused: driver.online === true && driver.paused === true,
+          count,
+          papers: expiryState(driver.expiry, Date.now()),
+          score: Number.isFinite(driver.score) ? driver.score : 100,
+          dispatchOff: driver.dispatchEnabled === false,
+        }
+      : null,
+    application,
+    radius: dispatchRadius(settings?.radiusMeters),
+    announcement: await announcementFor(
+      repo,
+      settings,
+      driver ? 'driver' : 'passenger',
+      driver?.areaId || '',
+      Date.now(),
+    ),
+    city: settings?.serviceCity || '',
+    nickname: user.nickname || '',
+    dispatchMode: dispatchRules(settings, null).mode,
+    options: await options(repo),
+    hotline: settings?.hotline || '',
+    version: await latestVersion(repo),
+  }
+}
+module.exports = { login, acceptTerms, bindPhone }

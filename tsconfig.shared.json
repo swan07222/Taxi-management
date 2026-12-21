@@ -4,13 +4,13 @@
     "module": "commonjs",
     "strict": true,
     "skipLibCheck": true,
-    "types": [
-      "node"
-    ],
+    "types": [],
     "rootDir": ".",
-    "outDir": ".test-build/strict"
+    "outDir": ".test-build/strict",
+    "noUnusedLocals": true
   },
   "include": [
-    "shared/**/*.ts"
+    "shared/**/*.ts",
+    "backend/common/**/*.ts"
   ]
 }

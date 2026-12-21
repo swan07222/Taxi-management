@@ -23,13 +23,13 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npm ci --prefix miniprogram
-      - run: npm ci --prefix cloudfunctions/orders
-      - run: npm ci --prefix cloudfunctions/admin
-      - run: npm ci --prefix admin
-      - run: npm ci --prefix realtime
+      - run: npm ci --prefix frontend/miniprogram
+      - run: npm ci --prefix backend/cloudfunctions/orders
+      - run: npm ci --prefix backend/cloudfunctions/admin
+      - run: npm ci --prefix frontend/admin
+      - run: npm ci --prefix backend/realtime
       - run: npm run verify
       - run: node scripts/test-postgres.cjs
         env:
           JDL_CI_DATABASE_URL: postgresql://postgres:fixture@127.0.0.1:5432/jdl_ci
-      - run: git diff --exit-code -- cloudfunctions/orders/dispatch.js cloudfunctions/orders/contracts.js cloudfunctions/admin/contracts.js cloudfunctions/orders/postgres.cjs cloudfunctions/admin/postgres.cjs realtime/postgres.cjs
+      - run: git diff --exit-code

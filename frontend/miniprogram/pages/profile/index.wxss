@@ -1,0 +1,53 @@
+.profile-page {
+  padding: 8px var(--edge) var(--safe);
+  min-height: 100vh;
+}
+.profile-page .section {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: var(--r-s);
+  gap: 12px;
+}
+.avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  flex: none;
+}
+.avatar-empty {
+  background: var(--canvas);
+  color: var(--ink-3);
+  font-size: var(--fs-s);
+}
+.paper-alert {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-s);
+  background: var(--action);
+}
+.paper-alert.danger {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.tag {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--canvas);
+  font-size: var(--fs-s);
+  line-height: 1.4;
+}
+.tag.on {
+  background: var(--ink);
+  color: var(--surface);
+}
+.field-label {
+  flex: none;
+  width: 4.2em;
+}

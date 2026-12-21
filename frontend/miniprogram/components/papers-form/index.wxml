@@ -1,0 +1,14 @@
+<view class="papers-grid">
+ <view wx:for="{{kinds}}" wx:key="*this" class="paper-tile {{invalid===item?'invalid':''}}" data-kind="{{item}}" bindtap="pick" aria-role="button" aria-label="上传{{photoLabels[item]}}">
+  <image wx:if="{{photos[item]&&photos[item]!=='uploaded'}}" class="paper-image" src="{{photos[item]}}" mode="aspectFill"/>
+  <view wx:elif="{{photos[item]==='uploaded'}}" class="paper-empty done">已上传，点按更换</view>
+  <view wx:else class="paper-empty">+ 拍照或选择</view>
+  <view class="paper-label">{{photoLabels[item]}}</view>
+ </view>
+</view>
+<picker wx:for="{{dates}}" wx:key="*this" mode="date" start="{{start}}" value="{{expiry[item]}}" data-kind="{{item}}" bindchange="date">
+ <view class="form-row {{invalid===item?'invalid':''}}">
+  <text class="field-label">{{dateLabels[item]}}</text>
+  <text class="grow num {{expiry[item]?'':'hint'}}">{{expiry[item]||'选择有效期截止日'}}</text>
+ </view>
+</picker>

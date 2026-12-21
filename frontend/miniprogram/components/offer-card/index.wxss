@@ -1,0 +1,33 @@
+.oc-line {
+  padding: 18px var(--edge);
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.oc-address {
+  margin-top: 8px;
+  gap: 10px;
+  align-items: flex-start;
+}
+.oc-address .route-stop { margin-top: 7px; }
+.oc-meta {
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.oc-grab {
+  min-width: 88px;
+  min-height: var(--tap-l);
+  flex: none;
+  font-size: var(--fs-xl);
+  font-weight: 750;
+  align-self: flex-start;
+  margin-top: 8px;
+}
+@media (max-width: 355px) {
+  .oc-address { font-size: var(--fs-l); }
+  .oc-line { gap: 8px; }
+  .oc-grab { min-width: 80px; }
+}
+
+.oc-estimate {
+  margin-top: 4px;
+}

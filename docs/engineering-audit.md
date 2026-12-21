@@ -2,31 +2,33 @@
 
 The baseline was the working directory, including 366 existing Git changes and untracked paths. The review prioritized transaction correctness and access controls, then repeated database work, client lifecycle failures and release tooling. The original verification suite passed 112 tests. The local PostgreSQL fixture also passed before edits.
 
-## Structure after the changes
+## Current project structure
 
 ```text
 JinDalLai/
-├── miniprogram/
-│   ├── pages/             entry, passenger, driver, account, apply
-│   ├── components/        native controls
-│   ├── services/          transport, simulator, dispatch, location, recovery
-│   └── assets/            maps, icons and sound
-├── admin/src/             Vue console, views, API, session and export
-├── cloudfunctions/
-│   ├── admin/             service, policy, operations, lists, dashboard,
-│   │                      mutations, audit, recovery and dispatch
-│   └── orders/            service, account, session, fleet, drivers, SMS,
-│                          notifications, deletion and maintenance
-├── shared/                contracts.ts and postgres.cjs
-├── realtime/              WebSocket gateway and deployment image
-├── deployment/            SQL migrations, grants and operational checks
-├── scripts/               build, preflight, packaging and integration tools
-├── tests/                 Node regression, workflow and load tests
-├── docs/                  operator and engineering guides
-└── .github/ and .githooks/ verification automation
+├── frontend/
+│   ├── miniprogram/       native pages, components, device services and simulator
+│   └── admin/             Vue staff console
+├── backend/
+│   ├── cloudfunctions/    orders and admin APIs
+│   ├── common/            server contracts and PostgreSQL adapter
+│   ├── realtime/          WebSocket gateway and Dockerfile
+│   └── database/          migrations, grants and consistency checks
+├── shared/
+│   ├── domain/            dispatch and driver application rules
+│   ├── contracts/         order API types
+│   └── assets/            public branding
+├── deployment/            deployment and recovery instructions
+├── scripts/               build, packaging and integration tools
+├── tests/                 regression, workflow and load tests
+└── docs/                  operator and engineering guides
 ```
 
-## Findings and implementation
+The [build](../scripts/sync-packages.cjs) supplies each standalone package with the files it needs. Only the canonical modules are versioned. The mobile UI and server now share driver application validation. The server validates each submitted request independently.
+
+The icon build now ships 36 of the original 204 variants. The template test covers the dynamic sound controls and night mode. With the same fixture settings the staged client source fell from 633,860 to 592,486 bytes (6.5%). This measures source files before WeChat compression.
+
+## Original review findings and implementation
 
 - The staff service mixed authentication, analytics, list projection and seven mutations. Separate modules now own these operations. The transaction still verifies the current role and session revision before each write and includes its audit insert. Staff lists fetch only required columns. Driver rows include the previously missing creation time for the review screen and pagination cursor.
 - The orders entry point delegated most work but embedded feedback, history and driver alert logic. Account operations and fleet operations now own those paths. Shared contracts own the China business-day boundary and the action allowlist used for logging.

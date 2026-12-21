@@ -1,0 +1,249 @@
+import type { Status, Place, Role } from '../domain/dispatch'
+import type { Photos, Expiry, PhotoKind, DatedKind } from '../domain/documents'
+import type { Fare } from '../domain/fare'
+import type { DispatchMode } from '../domain/areas'
+import type { Fault, TicketKind, TicketStatus } from '../domain/quality'
+export interface Options {
+  cancelReasons: string[]
+  declineReasons: string[]
+  complaintCategories: string[]
+  ratingTags: string[]
+  extraReasons: string[]
+}
+export interface Session {
+  uid: string
+  needsConsent?: boolean
+  verified: boolean
+  blocked: boolean
+  phone: string
+  driver: null | {
+    name: string
+    plate: string
+    online: boolean
+    // On duty but taking a break: no calls until resumed.
+    paused?: boolean
+    count: number
+    // Papers past or near their end date; expired papers block taking calls.
+    papers?: { expired: DatedKind[]; expiring: DatedKind[] }
+    score?: number
+    // Staff stopped offers to this driver.
+    dispatchOff?: boolean
+  }
+  application: null | { status: 'pending' | 'rejected'; reason: string }
+  passengerOrder: string
+  driverOrder: string
+  radius: number
+  announcement: string
+  city: string
+  nickname?: string
+  dispatchMode?: DispatchMode
+  options?: Options
+  hotline?: string
+  // Release notes and the oldest supported client version.
+  version?: { latest: string; minimum: string; notes: string }
+}
+interface Ticket {
+  id: string
+  status: Status
+  createdAt: number
+  expiresAt: number
+}
+export interface Trip {
+  meters: number
+  seconds: number
+  waitSeconds: number
+  fare: Fare
+  // The recorded route, [longitude, latitude, time], for the people in the car only.
+  route?: [number, number, number][]
+}
+export interface Detail extends Ticket {
+  pickup: Place
+  destination: Place | null
+  driver?: {
+    name: string
+    model: string
+    plate: string
+    phone: string
+    location: Place | null
+    score?: number
+    rating?: number
+  }
+  phone?: string
+  cancelBy?: Role | 'admin'
+  reason?: string
+  acceptedAt?: number
+  arrivedAt?: number
+  boardedAt?: number
+  completedAt?: number
+  // Passenger nickname and note, shown to the assigned driver.
+  nickname?: string
+  note?: string
+  // Before boarding: an estimate from the straight line. From boarding on: the metered trip.
+  estimate?: { meters: number; fare: number }
+  trip?: Trip
+  rated?: boolean
+  complained?: boolean
+}
+export interface Offer {
+  id: string
+  pickup: string
+  destination: string
+  // Where the passenger waits, for the map on the incoming-call screen.
+  location?: { latitude: number; longitude: number }
+  meters: number
+  createdAt: number
+  expiresAt: number
+  // Pickup to destination, when the passenger gave one.
+  estimate?: { meters: number; fare: number }
+  note?: string
+  // Assigned to this driver: answer by this time or the call passes on.
+  assignedUntil?: number
+}
+export interface History {
+  _id: string
+  pickupAddress: string
+  destinationAddress?: string
+  createdAt: number
+  status: Status
+  fare?: number
+}
+export interface TicketView {
+  id: string
+  kind: TicketKind
+  orderId: string
+  category: string
+  content: string
+  status: TicketStatus
+  fault?: Fault
+  resolution?: string
+  deduction?: number
+  createdAt: number
+  resolvedAt?: number
+  // Driver side: a complaint about me that I may appeal.
+  canAppeal?: boolean
+  mine: boolean
+}
+export interface RatingView {
+  id: string
+  stars: number
+  tags: string[]
+  comment: string
+  createdAt: number
+}
+export interface DriverCenter {
+  score: number
+  accepted: number
+  completed: number
+  completionRate: number
+  acceptanceRate: number
+  rating: number
+  ratingCount: number
+  cancels: number
+  onlineMinutes: number
+  rules: string[]
+}
+export interface SharedTrip {
+  status: Status
+  pickup: string
+  destination: string
+  plate: string
+  model: string
+  driver: string
+  location: Place | null
+  updatedAt: number
+}
+export interface Spot {
+  id: string
+  name: string
+  latitude: number
+  longitude: number
+}
+export interface Application {
+  name: string
+  plate: string
+  model: string
+  seats: number
+  photos: Photos
+  expiry: Expiry
+}
+export interface ChangeRequest {
+  plate?: string
+  model?: string
+  seats?: number
+  photos?: Photos
+  expiry?: Expiry
+}
+export interface Profile {
+  name: string
+  phone: string
+  plate: string
+  model: string
+  seats: number
+  avatar: string
+  tags: string[]
+  photos: PhotoKind[]
+  expiry: Expiry
+  papers: { expired: DatedKind[]; expiring: DatedKind[] }
+  pending: null | {
+    plate: string
+    model: string
+    seats: number
+    photos: PhotoKind[]
+    expiry: Expiry
+    submittedAt: number
+  }
+  changeReason: string
+}
+interface Consent {
+  agreed: boolean
+  termsVersion: string
+}
+export interface Operations {
+  login: [Record<string, never>, Session]
+  sendCode: [Consent & { phone: string }, { resendAfter: number }]
+  acceptTerms: [Consent, unknown]
+  bindPhone: [Consent & { phone: string; code: string }, { phone: string }]
+  apply: [Application, { status: 'pending' }]
+  profile: [Record<string, never>, Profile]
+  updateProfile: [{ avatar?: string; tags?: string[] }, unknown]
+  requestChange: [ChangeRequest, { status: 'pending' }]
+  availability: [{ location: Place }, { available: number }]
+  reverse: [{ location: Place }, { address: string }]
+  nearby: [{ location: Place }, Offer[]]
+  report: [{ location: Place }, { alertActive?: boolean; activeOrder?: boolean }]
+  duty: [{ online: boolean; location?: Place }, unknown]
+  pause: [{ paused: boolean }, { paused: boolean }]
+  create: [
+    { pickup: Place; destination: Place | null; requestId: string; subscribed: boolean; note?: string },
+    Ticket,
+  ]
+  get: [{ id: string }, Detail]
+  accept: [{ id: string; location: Place }, Ticket]
+  arrive: [{ id: string }, Ticket]
+  board: [{ id: string }, Ticket]
+  complete: [{ id: string; extras?: { amount: number; reason: string }[] }, Ticket]
+  cancel: [{ id: string; reason?: string }, Ticket]
+  decline: [{ id: string; reason: string }, { declined: true }]
+  contact: [{ id: string }, { phone: string; masked: boolean }]
+  route: [{ from: Place; to: Place }, { points: { latitude: number; longitude: number }[]; meters: number }]
+  rate: [{ id: string; stars: number; tags: string[]; comment: string }, unknown]
+  complain: [{ id: string; category: string; content: string }, { ticketId: string }]
+  tickets: [Record<string, never>, TicketView[]]
+  appeal: [{ ticketId: string; content: string }, { ticketId: string }]
+  ratings: [{ before?: number }, RatingView[]]
+  driverStats: [Record<string, never>, DriverCenter]
+  share: [{ id: string }, { token: string }]
+  shared: [{ token: string }, SharedTrip]
+  sos: [{ id?: string; location?: Place }, unknown]
+  nickname: [{ nickname: string }, unknown]
+  spots: [{ location: Place }, Spot[]]
+  help: [Record<string, never>, { faq: { q: string; a: string }[]; hotline: string }]
+  history: [{ before?: { createdAt: number; id: string } }, History[]]
+  driverAlert: [Record<string, never>, unknown]
+  feedback: [{ content: string }, unknown]
+  deleteAccount: [Record<string, never>, { deleted: true }]
+}
+export type Request = <K extends keyof Operations>(
+  action: K,
+  input: Operations[K][0],
+) => Promise<Operations[K][1]>

@@ -6,9 +6,9 @@
     "noUnusedLocals": true,
     "skipLibCheck": true,
     "types": ["miniprogram-api-typings"],
-    "rootDir": "miniprogram",
+    "rootDir": "frontend/miniprogram",
     "outDir": ".test-build"
   },
-  "include": ["miniprogram/**/*.ts"],
-  "exclude": ["miniprogram/miniprogram_npm", "miniprogram/node_modules"]
+  "include": ["frontend/miniprogram/**/*.ts"],
+  "exclude": ["frontend/miniprogram/miniprogram_npm", "frontend/miniprogram/node_modules"]
 }

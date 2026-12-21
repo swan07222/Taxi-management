@@ -1,0 +1,264 @@
+const { authorize } = require('./operations')
+const { log } = require('./audit')
+const { requireSession, requireValue, value, driverInput, settingsInput } = require('./policy')
+const { resolvePickup } = require('./recovery')
+const staff = require('./staff')
+const tickets = require('./tickets')
+const risk = require('./risk')
+const rules = require('./rules')
+const content = require('./content')
+
+async function saveDriver(tx, { id, data }) {
+  const fields = driverInput(data)
+  const record = await tx.read('drivers', id)
+  requireValue(
+    record && ['active', 'disabled'].includes(record.status) && !record.activeOrderId,
+    '司机不存在或正在接单中',
+  )
+  if (await tx.read('driverPresence', id)) await tx.update('driverPresence', id, { plate: fields.plate })
+  await tx.update('drivers', id, fields)
+  return '更新车辆及司机资料'
+}
+
+// Apply or refuse the plate, model, seats and papers a driver submitted from the Mini Program.
+async function reviewChange(tx, input) {
+  const { id } = input
+  requireValue(typeof input.approve === 'boolean')
+  const record = await tx.read('drivers', id)
+  requireValue(
+    record && record.changes && ['active', 'disabled'].includes(record.status),
+    '变更不存在或已处理',
+  )
+  if (!input.approve) {
+    const reason = value(input.reason, 60)
+    await tx.update('drivers', id, { changes: null, changedAt: null, changeReason: reason })
+    return '驳回资料变更：' + reason
+  }
+  const c = record.changes
+  const patch = { changes: null, changedAt: null, changeReason: '' }
+  if (c.plate || c.vehicleModel) {
+    requireValue(!record.activeOrderId, '司机正在接单中，请稍后审核')
+    const fields = driverInput({
+      name: record.name,
+      plate: c.plate || record.plate,
+      vehicleModel: c.vehicleModel || record.vehicleModel,
+    })
+    patch.plate = fields.plate
+    patch.vehicleModel = fields.vehicleModel
+    if (await tx.read('driverPresence', id)) await tx.update('driverPresence', id, { plate: fields.plate })
+  }
+  if (c.seats) patch.seats = c.seats
+  if (c.photos) patch.photos = { ...(record.photos || {}), ...c.photos }
+  if (c.expiry) patch.expiry = { ...(record.expiry || {}), ...c.expiry }
+  await tx.update('drivers', id, patch)
+  return '通过资料变更：' + Object.keys(c).join(',')
+}
+
+async function reviewDriver(tx, input) {
+  const { id } = input
+  requireValue(typeof input.approve === 'boolean')
+  const record = await tx.read('drivers', id)
+  requireValue(record && record.status === 'pending', '申请不存在或已处理')
+  const reviewedAt = Date.now()
+  if (input.approve) {
+    const user = await tx.read('users', record.boundOpenid)
+    requireValue(
+      user &&
+        user.status === 'active' &&
+        user.applicationId === id &&
+        user.phone === record.phone &&
+        !user.driverId,
+      '申请人账号状态已变化，无法通过',
+    )
+    await tx.update('drivers', id, { status: 'active', reviewedAt })
+    await tx.update('users', user._id, { role: 'driver', driverId: id })
+    return '通过司机申请'
+  }
+  const reason = value(input.reason, 60)
+  await tx.update('drivers', id, { status: 'rejected', reason, reviewedAt })
+  return '驳回：' + reason
+}
+
+async function changeStatus(tx, { id, action, enabled, reason: note }) {
+  requireValue(typeof enabled === 'boolean')
+  const driver = action === 'driverStatus'
+  const table = driver ? 'drivers' : 'users'
+  const record = await tx.read(table, id)
+  requireValue(
+    record &&
+      record.status !== 'deleting' &&
+      (driver || record.role === 'passenger') &&
+      !record.activeOrderId,
+    '账号类型不符或已有进行中的订单',
+  )
+  if (driver)
+    requireValue(
+      ['active', 'disabled'].includes(record.status) || (enabled && record.status === 'banned'),
+      '请先审核该申请',
+    )
+  if (driver && (await tx.read('driverPresence', id))) await tx.remove('driverPresence', id)
+  const status = enabled ? 'active' : driver ? 'disabled' : 'blocked'
+  const reason = enabled ? '' : value(note, 100)
+  await tx.update(table, id, driver ? { status, online: false, paused: false, reason } : { status })
+  return enabled ? '启用' : '停用 ' + reason
+}
+
+// Per-driver dispatch eligibility and service area.
+async function driverRules(tx, { id, dispatchEnabled, areaId }) {
+  requireValue(typeof dispatchEnabled === 'boolean')
+  const record = await tx.read('drivers', id)
+  requireValue(record && ['active', 'disabled'].includes(record.status), '司机不存在')
+  const area = areaId ? value(areaId, 100) : ''
+  if (area) requireValue(await tx.read('areas', area), '区域不存在')
+  await tx.update('drivers', id, { dispatchEnabled, areaId: area })
+  return (dispatchEnabled ? '允许接单' : '暂停派单') + (area ? ' / 区域 ' + area : ' / 不限区域')
+}
+
+// 封禁 is stronger than 停用: the account stops at once and its phone and plate are blacklisted,
+// so the person cannot apply again with them.
+async function banDriver(tx, { id, reason: note }, admin) {
+  const reason = value(note, 100)
+  const record = await tx.read('drivers', id)
+  requireValue(record && ['active', 'disabled'].includes(record.status), '司机不存在')
+  requireValue(!record.activeOrderId, '司机有进行中的订单，请先处理')
+  if (await tx.read('driverPresence', id)) await tx.remove('driverPresence', id)
+  await tx.update('drivers', id, {
+    status: 'banned',
+    online: false,
+    paused: false,
+    reason,
+    dispatchEnabled: false,
+  })
+  if (record.phone) await content.addBlacklist(tx, 'phone', record.phone, reason, admin._id)
+  if (record.plate) await content.addBlacklist(tx, 'plate', record.plate, reason, admin._id)
+  return '封禁并拉黑：' + reason
+}
+
+// The result of comparing the face photo with the ID card, by staff or a verification provider.
+async function faceCheck(tx, { id, passed, note }, admin) {
+  requireValue(typeof passed === 'boolean')
+  const record = await tx.read('drivers', id)
+  requireValue(record && record.status !== 'deleted', '司机不存在')
+  const result = { passed, note: value(note ?? '', 60, true), by: admin._id, at: Date.now(), source: 'staff' }
+  await tx.update('drivers', id, { faceCheck: result })
+  return (passed ? '人脸核验通过' : '人脸核验未通过') + (result.note ? '：' + result.note : '')
+}
+
+async function flagPassenger(tx, { id, flagged }) {
+  requireValue(typeof flagged === 'boolean')
+  const record = await tx.read('users', id)
+  requireValue(record && record.role === 'passenger', '乘客不存在')
+  await tx.update('users', id, { flagged })
+  return flagged ? '标记关注' : '取消标记'
+}
+
+async function handleFeedback(tx, { id }) {
+  requireValue(await tx.read('feedback', id), '反馈不存在')
+  await tx.update('feedback', id, { handled: true })
+  return ''
+}
+
+async function saveSettings(tx, { data }) {
+  const next = settingsInput(data)
+  // Keep the dispatch, fare and help settings saved from 派单与计价.
+  const { _id, ...current } = (await tx.read('settings', 'default')) || {}
+  await tx.set('settings', 'default', { ...current, ...next })
+  return next.serviceCity + ' / ' + next.radiusMeters + '米 / ' + next.orderTimeoutSeconds + '秒'
+}
+
+const handlers = {
+  resolvePickup: (tx, input, admin) => resolvePickup(tx, admin, input, Date.now()),
+  saveDriver,
+  reviewDriver,
+  reviewChange,
+  driverStatus: changeStatus,
+  passengerStatus: changeStatus,
+  handleFeedback,
+  saveSettings,
+  driverRules,
+  banDriver,
+  faceCheck,
+  flagPassenger,
+  judgeFault: risk.judgeFault,
+  closeTrip: risk.closeTrip,
+  handleAlert: risk.handleAlert,
+  saveTicket: tickets.saveTicket,
+  assignTicket: tickets.assignTicket,
+  resolveTicket: tickets.resolveTicket,
+  closeTicket: tickets.closeTicket,
+  saveRules: rules.saveRules,
+  saveArea: rules.saveArea,
+  removeArea: rules.removeArea,
+  saveSpot: rules.saveSpot,
+  removeSpot: rules.removeSpot,
+  saveAnnouncement: content.saveAnnouncement,
+  saveDictionary: content.saveDictionary,
+  saveVersion: content.saveVersion,
+  requestJob: content.requestJob,
+  saveBlacklist: content.saveBlacklist,
+  removeBlacklist: content.removeBlacklist,
+  saveStaff: staff.saveStaff,
+  resetPassword: staff.resetPassword,
+  saveRole: staff.saveRole,
+  removeRole: staff.removeRole,
+  changePassword: staff.changePassword,
+}
+const isMutation = (action) => Object.hasOwn(handlers, action)
+// These act on one existing record named by id.
+const needsId = new Set([
+  'resolvePickup',
+  'saveDriver',
+  'reviewDriver',
+  'reviewChange',
+  'driverStatus',
+  'passengerStatus',
+  'handleFeedback',
+  'driverRules',
+  'banDriver',
+  'faceCheck',
+  'flagPassenger',
+  'judgeFault',
+  'closeTrip',
+  'handleAlert',
+  'assignTicket',
+  'resolveTicket',
+  'closeTicket',
+  'removeArea',
+  'removeSpot',
+  'resetPassword',
+  'removeRole',
+  'removeBlacklist',
+])
+// Hard to undo: the console asks twice and sends confirmed: true.
+const confirmed = new Set([
+  'banDriver',
+  'resetPassword',
+  'removeRole',
+  'removeArea',
+  'removeBlacklist',
+  'requestJob',
+  'closeTrip',
+])
+
+// Role and revision checks, changes and the audit insert must commit together.
+async function mutate(db, session, input) {
+  const { action, id } = input
+  if (needsId.has(action)) value(id, 128)
+  else if (id !== undefined) requireValue(typeof id === 'string' && id.length <= 128)
+  if (confirmed.has(action)) requireValue(input.confirmed === true, '请再次确认此操作')
+  return db.runTransaction(async (tx) => {
+    const admin = await tx.read('admins', session.id)
+    requireSession(admin, session)
+    if (action !== 'changePassword') {
+      requireValue(admin.mustChangePassword !== true, '请先修改初始密码')
+      await authorize(tx, admin, action)
+    }
+    const detail = await handlers[action](tx, input, admin)
+    const target =
+      action === 'saveSettings' || action === 'saveRules' ? 'default' : id || input.username || ''
+    await log(tx, session.id, action, target, detail)
+    return { ok: true }
+  })
+}
+
+module.exports = { mutate, isMutation }

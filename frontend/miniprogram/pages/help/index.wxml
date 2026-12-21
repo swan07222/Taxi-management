@@ -1,0 +1,33 @@
+<page-meta page-style="{{font}}"/>
+<view wx:if="{{!ready}}" class="state">
+ <view class="muted">{{error||'正在加载…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-outline" bindtap="load">重试</button>
+</view>
+<view wx:else class="help">
+ <view class="group surface">
+  <view class="menu t-l">常见问题</view>
+  <view wx:for="{{faq}}" wx:key="q" class="faq" data-i="{{index}}" bindtap="toggle">
+   <view class="row between"><text class="grow">{{item.q}}</text><text class="muted">{{open===index?'收起':'展开'}}</text></view>
+   <view wx:if="{{open===index}}" class="muted t-s wrap-text answer">{{item.a}}</view>
+  </view>
+  <view wx:if="{{!faq.length}}" class="menu muted">暂无常见问题</view>
+ </view>
+ <view class="group surface" wx:if="{{hotline}}">
+  <button class="menu row" bindtap="callHotline"><app-icon name="call" size="22px" color="var(--ink)"/><text class="grow">客服电话</text><text class="num muted">{{hotline}}</text></button>
+ </view>
+ <view class="group surface">
+  <view class="menu t-l">我的投诉与申诉</view>
+  <view wx:for="{{tickets}}" wx:key="id" class="faq">
+   <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="is-status">{{item.status}}</text></view>
+   <view>{{item.title}}</view>
+   <view class="muted t-s wrap-text">{{item.content}}</view>
+   <view wx:if="{{item.result}}" class="t-s wrap-text">处理结果：{{item.result}}</view>
+   <button wx:if="{{item.canAppeal&&appealing!==item.id}}" class="btn-text" data-id="{{item.id}}" bindtap="startAppeal">对处理结果申诉</button>
+   <view wx:if="{{appealing===item.id}}" class="appeal">
+    <textarea class="appeal-text t-s" maxlength="300" placeholder="请说明申诉理由，可补充行程情况" value="{{appeal}}" bindinput="appealInput"/>
+    <view class="row between"><button class="btn-text" bindtap="cancelAppeal">取消</button><button class="btn btn-primary" disabled="{{busy}}" bindtap="sendAppeal">提交申诉</button></view>
+   </view>
+  </view>
+  <view wx:if="{{!tickets.length}}" class="menu muted">暂无记录。行程结束后可在订单页投诉。</view>
+ </view>
+</view>
