@@ -4,6 +4,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRightIcon, RefreshIcon, UserCheckedIcon, TaskTimeIcon } from 'tdesign-icons-vue-next'
 import { beijingTime } from '../columns'
 import { busy, run } from '../session'
+import HolidayScene from '../components/HolidayScene.vue'
 const stats = ref<Record<string, number | null>>({})
 const current = {
   online: '在线司机',
@@ -51,7 +52,10 @@ onUnmounted(() => {
 <template>
   <header>
     <div>
-      <h1>运营概况</h1>
+      <div class="overview-title">
+        <h1>运营概况</h1>
+        <HolidayScene v-if="!stale" variant="dashboard" />
+      </div>
       <p v-if="updated" class="timestamp">北京时间 {{ updated }} 更新 · 每 30 秒自动刷新</p>
     </div>
     <t-button variant="outline" :loading="busy" @click="load"
@@ -142,6 +146,13 @@ header .t-icon {
 }
 header > div {
   flex: 1;
+}
+.overview-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  container-type: inline-size;
 }
 .panel {
   padding: 18px 24px 0;

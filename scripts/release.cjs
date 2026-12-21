@@ -71,7 +71,18 @@ function stage(input, out) {
     'config.ts',
   ])
   // Never follow a local link or put editor files, dotfiles or credentials in the upload.
-  const extensions = new Set(['.js', '.ts', '.json', '.wxss', '.wxml', '.wxs', '.svg', '.png', '.wav'])
+  const extensions = new Set([
+    '.js',
+    '.ts',
+    '.json',
+    '.wxss',
+    '.wxml',
+    '.wxs',
+    '.svg',
+    '.png',
+    '.jpg',
+    '.wav',
+  ])
   fs.cpSync(clientRoot, client, {
     recursive: true,
     filter(file) {

@@ -5,6 +5,7 @@
   "backgroundColor": "#ffffff",
   "backgroundColorTop": "#ffce1f",
   "usingComponents": {
+    "holiday-scene": "/components/holiday-scene/index",
     "nav-bar": "/components/nav-bar/index",
     "status-strip": "/components/status-strip/index",
     "offer-card": "/components/offer-card/index",

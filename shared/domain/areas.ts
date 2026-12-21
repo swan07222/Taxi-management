@@ -142,9 +142,12 @@ export function plausible(from: [number, number, number], p: Point, at: number) 
 }
 // Add a point when the car has moved enough to matter; thin the middle when the route is full.
 // An implausible jump is dropped: the route, and the running distance built from it, stay put.
+// So is a report stamped before the last point: two reports racing for the order lock can commit
+// out of order, and an older point would make the route run backwards in time.
 export function extend(track: Track, p: Point, at: number, minMeters = 25): Track {
   const last = track[track.length - 1]
   if (last) {
+    if (at < last[2]) return track
     const moved = distance({ longitude: last[0], latitude: last[1] }, p)
     if (moved < minMeters) return track
     if (!plausible(last, p, at)) return track

@@ -1,4 +1,8 @@
 <page-meta page-style="{{font}}"/>
+<template name="city">
+ <image class="shift-sky" src="/assets/skyline.svg" mode="scaleToFill"/>
+ <image class="shift-car" src="/assets/taxi.svg" mode="aspectFit"/>
+</template>
 <view class="{{theme==='dark'?'theme-dark':''}} workspace">
  <view wx:if="{{!ready}}" class="state">
   <image class="logo" src="/assets/logo.png"/>
@@ -32,8 +36,10 @@
        <view><text class="today-count num">{{today}}</text><text class="muted"> 单</text></view>
       </view>
       <view wx:if="{{!locationOff&&!connection}}" class="shift-scene grow" aria-hidden="true">
-       <image class="shift-sky" src="/assets/skyline.svg" mode="scaleToFill"/>
-       <image class="shift-car" src="/assets/taxi.svg" mode="aspectFit"/>
+       <holiday-scene wx:if="{{phase==='offline'&&theme!=='dark'&&!focus&&!papers&&tone!=='warn'}}" variant="shift" class="offline-art">
+        <template is="city"/>
+       </holiday-scene>
+       <template wx:else is="city"/>
       </view>
      </view>
      <button wx:if="{{papers&&phase==='offline'}}" class="recovery card papers-card" bindtap="profile">

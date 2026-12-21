@@ -22,6 +22,17 @@ test('extend drops a point that implies more than the top speed and keeps plausi
   assert.equal(extend(track, at(0.5), 0).length, 2)
 })
 
+test('extend ignores a duplicate report and one stamped before the last point', () => {
+  const track = extend(extend([], at(0), 0), at(1), 30000)
+  // The same position again adds nothing.
+  assert.equal(extend(track, at(1), 40000), track)
+  // A report that lost the race for the order lock arrives with an older time.
+  assert.equal(extend(track, at(1.5), 20000), track)
+  const next = extend(track, at(2), 60000)
+  assert.equal(next.length, 3)
+  assert.ok(next.every((p, i) => i === 0 || p[2] >= next[i - 1][2]))
+})
+
 function tripRepo(order) {
   const alerts = []
   return {

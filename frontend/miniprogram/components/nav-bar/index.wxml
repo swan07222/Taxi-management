@@ -1,5 +1,8 @@
 <view class="nb-bar row" style="padding-top:{{top}}px;padding-right:{{right}}px">
  <image class="nb-logo {{title==='司机'?'nb-driver-logo':''}}" src="/assets/flower.png" aria-hidden="true"/>
- <text class="nb-name grow ellipsis">{{title}}</text>
+ <view class="row grow">
+  <text class="nb-name ellipsis">{{title}}</text>
+  <view class="grow"><slot name="decoration"/></view>
+ </view>
  <slot name="right"/>
 </view>

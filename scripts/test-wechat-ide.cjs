@@ -26,7 +26,7 @@ function prepare() {
   )
   // DevTools can share storage between projects with the same AppID. Namespace only the
   // disposable copy and disable wholesale clearing. Never reset existing developer data.
-  for (const dir of ['services', 'pages']) {
+  for (const dir of ['services', 'pages', 'components']) {
     for (const file of fs.readdirSync(path.join(app, dir), { recursive: true })) {
       if (!file.endsWith('.ts')) continue
       const target = path.join(app, dir, file)
@@ -122,8 +122,8 @@ async function run(project, port) {
     }
     for (const [index, section] of [
       [1, 'help'],
-      [2, 'feedback'],
-      [3, 'settings'],
+      [3, 'feedback'],
+      [4, 'settings'],
     ]) {
       await tap('.menu', index)
       await screen('account', (s) => s.ready && s.page === section, section)
@@ -149,7 +149,7 @@ async function run(project, port) {
     // The night switch lives in settings.
     await tap('.nav-icon')
     await profile()
-    await tap('.menu', 3)
+    await tap('.menu', 6)
     await screen('account', (s) => s.ready && s.page === 'settings', 'settings')
     await tap('.night-mode')
     await program.navigateBack()
@@ -169,7 +169,7 @@ async function run(project, port) {
     await check((s) => s.sheet && s.phase === 'enRoute', 'confirmation required')
     await tap('.reason-sheet', 0, '.as-confirm')
     await driver('listening')
-    await tap('.btn-outline')
+    await tap('.pickup-actions .btn-outline', 1)
     await driver('offline')
     await swap()
     assert.ok((await rider('closed')).reason)

@@ -3,6 +3,7 @@
   "backgroundColorTop": "#ffce1f",
   "disableScroll": true,
   "usingComponents": {
+    "holiday-scene": "/components/holiday-scene/index",
     "t-button": "/miniprogram_npm/tdesign-miniprogram/button/button",
     "nav-bar": "/components/nav-bar/index",
     "place-row": "/components/place-row/index",

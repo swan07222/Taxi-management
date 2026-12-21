@@ -38,6 +38,8 @@ Page({
     navMode: wx.getStorageSync('nav-mode') || 'map',
     voice: wx.getStorageSync('driver-sound') !== false,
     notify: wx.getStorageSync('notify-off') !== true,
+    holidayEnabled: wx.getStorageSync('holiday-off') !== true,
+    showGreeting: false,
     driverDark: false,
     autoNight: false,
     canSwap: false,
@@ -122,6 +124,7 @@ Page({
     this.setData({
       role,
       driverDark,
+      showGreeting: !s.driverOrder && !s.passengerOrder && !s.driver?.online,
       autoNight: preference === 'auto',
       canSwap: !!simulator || (!s.driverOrder && !s.passengerOrder && !s.driver?.online),
       phone: s.phone,
@@ -164,6 +167,11 @@ Page({
     const voice = !this.data.voice
     wx.setStorageSync('driver-sound', voice)
     this.setData({ voice })
+  },
+  toggleHoliday() {
+    const holidayEnabled = !this.data.holidayEnabled
+    wx.setStorageSync('holiday-off', !holidayEnabled)
+    this.setData({ holidayEnabled })
   },
   toggleNotify() {
     const notify = !this.data.notify

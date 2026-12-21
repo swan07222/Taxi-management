@@ -5,6 +5,7 @@ import { ArrowRightIcon } from 'tdesign-icons-vue-next'
 import { login } from '../api'
 import { busy, run } from '../session'
 import Brand from '../Brand.vue'
+import HolidayScene from '../components/HolidayScene.vue'
 const taxi = './taxi.svg'
 const skyline = './skyline.svg'
 
@@ -28,8 +29,10 @@ function submit() {
     <div class="login-panel">
       <div class="login-brand">
         <Brand />
-        <img class="skyline" :src="skyline" alt="" />
-        <img class="cab" :src="taxi" alt="" />
+        <HolidayScene variant="login">
+          <img class="skyline" :src="skyline" alt="" />
+          <img class="cab" :src="taxi" alt="" />
+        </HolidayScene>
         <div class="checker"></div>
       </div>
       <form @submit.prevent="submit">

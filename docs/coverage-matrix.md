@@ -1,0 +1,71 @@
+# Coverage matrix
+
+Maps each area of the refactoring brief (§3) to the tests that exercise it. Status as of 2026-12-21, Node 24.15, PostgreSQL 16.3 on Windows.
+
+- **Pass**: an automated test asserts the case and it passed in this run.
+- **Manual**: needs WeChat DevTools, a device or staging; see the linked guide.
+- **Gap**: no test found. Listed so it can be scheduled.
+
+`unit` means `npm test` (195 tests). `pg` means `npm run test:postgres` (19 checks). `load` means `npm run test:load`.
+
+| Area | Case | Status | Where |
+| --- | --- | --- | --- |
+| Identity and accounts | Consent required, versions renew without SMS | Pass | integration: *consent and verified SMS…*; journeys: *returning user can renew consent…* |
+| | SMS expiry, five-try lockout, 60 s resend, last-slot race | Pass | integration: *SMS codes expire…*, *consuming a challenge…*; pg: *simultaneous requests for last SMS slot* |
+| | Phone binds once, test number off in production | Pass | integration: *a phone binds to one WeChat account…*, *the test number…* |
+| | Deletion during and after trips, retained bans, stale workers | Pass | integration: *account deletion erases…*, *timer resumes an interrupted deletion…*; dispatch-fixes 1 |
+| | Logout and role switching | Pass | client: *login routes unverified users…*; journeys: *demo booking… role switching* |
+| Driver onboarding | Validation, rejection, resubmission, approval | Pass | journeys: *driver application validates locally…*; security: *driver applications are validated server side*, *administrators approve or reject…* |
+| | Duplicate plates (normalized) | Pass | pg: *normalized plate uniqueness* |
+| | Paper expiry blocks duty, 30-day reminders | Pass | integration: *expired papers block going online…*; admin-scope: *expiring papers view…* |
+| | Vehicle edits wait for review; suspension and reinstatement | Pass | integration: *drivers edit photo and tags…*; pg: *phone masking, suspension reason… reactivation* |
+| | Document upload failure on device | Manual | docs/mini-program-ux.md |
+| Location and eligibility | Radius inclusive, 2,500 m cap, 2499/2500/2501 m | Pass | transitions: *eligibility is inclusive…*; demo: *radius is inclusive…*; pg: *2499, 2500, 2501 metres* |
+| | Offline, paused, busy, suspended drivers excluded | Pass | transitions; integration: *a driver on a break…*; demo: *only available drivers…* |
+| | Permission denial and manual pickup | Pass | journeys: *stale location response…*, *foreground driver can recover…* |
+| | Invalid points | Pass | demo: *rejects invalid points…*; realtime: *viewport… rejects malformed bounds* |
+| Dispatch | One winner, one driver cannot take two, self-accept | Pass | orders: *only one driver wins…*, *one driver cannot grab two…*; transitions: *a passenger cannot accept their own call* |
+| | Idempotent create, one active order per passenger | Pass | orders: *one active order per passenger and idempotent retry*, *delayed booking retries…* |
+| | Cancellation vs acceptance, competing expiry workers | Pass | orders: *cancellation racing acceptance…*; pg: *concurrent expiry of 6000 calls* |
+| | Live offer blocks a second offer; reassignment cooldown | Pass | dispatch-fixes 3; pg: *assignment candidates skip drivers holding a live offer* |
+| | Contention at scale | Pass | load: 1,000 participants per role |
+| Order lifecycle | Every state × event × actor | Pass | transitions: *every state, event and actor follows the transition table* |
+| | Cancellation reasons, riding not cancellable | Pass | transitions; demo; dispatch-fixes 4 |
+| | Lost response, restart, manual rebooking | Pass | journeys: *lost order detail response…*, *expiry requires manual rebooking…*; recovery: *a delayed create reply…* |
+| | Staff closure of overdue trips | Pass | integration: *only authorized staff can release…*; metering: *staff closing an overdue trip…* |
+| Metering and fares | Speed cap, implausible jumps, thinning | Pass | metering: *extend drops a point…*, *running distance never drops…*, *billed distance is capped…* |
+| | Duplicate and out-of-order GPS points | Pass (new) | metering: *extend ignores a duplicate report and one stamped before the last point* |
+| | Free wait, night boundaries and midnight in China time, whole fen | Pass | fare: all tests |
+| | Lines sum to total, staff reductions, extras cap | Pass | fare; metering: *driver extras are capped…* |
+| | Historical fare stable after rule change | Pass | metering: *the fare rule saved at booking…* |
+| | Retry after settlement | Pass | orders: *late completion is scoped to the original driver…* |
+| Safety and privacy | Masked numbers, no real number on failed bind | Pass | dispatch-fixes 5, 5b; orders: *losing driver cannot read contact*, *stale reservations never disclose…* |
+| | Shared trip: owner-only, stable token, hides numbers, expiry | Pass (new) | integration: *a trip share link is owner-only…*; miniprogram-fixes: client share handling |
+| | SOS by either party, never dials in demo | Pass | dispatch-fixes 9; journeys: *simulated SOS never dials…*; miniprogram-fixes: driver emergency button |
+| | Detour, long stop, frequent-cancel alerts | Pass | metering: *a route far longer…*; dispatch-fixes 4 |
+| | Audio, vibration, notification refusal on device | Manual | docs/mini-program-ux.md |
+| Service quality | Rating once, complaint, appeal restores score | Pass | integration: *a metered trip ends with extras, then a rating…* |
+| | Rating pagination with ties | Pass | miniprogram-fixes: *driver ratings load more…*; integration: *history cursor survives… equal timestamps* |
+| | Feedback rate limit | Pass | integration: *feedback rate limit is per account…* |
+| Staff operations | Session expiry, sign-out, lockout | Pass | admin-scope: *signing out ends the session…*, *parallel wrong passwords…*; security: *admin actions reject… expired tokens* |
+| | Area scope on every read and mutation | Pass | admin-scope: first two tests |
+| | Exports masked, audited, stable under inserts | Pass | security: *order lists and exports cannot disclose…*; admin-scope: *every export page is audited…*; integration: *admin exports preserve filters…* |
+| | Role hierarchy, ban confirmation | Pass | admin-scope: *staff accounts and roles…*; integration: *banning needs a second confirmation…* |
+| | Browser smoke of console | Manual | scripts/admin-smoke.cjs (needs Playwright) |
+| Real time and lifecycle | Ticket single use, shutdown during claim | Pass | gateway: both tests |
+| | Disconnect, reconnect, stale offers, hide/show | Pass | recovery: all tests; realtime: *failed watchers back off…* |
+| | Committed PostgreSQL notification over WebSocket | Pass | pg: *committed PostgreSQL notification through authenticated WebSocket* |
+| | Redis outage and polling fallback | Gap | CI starts Redis but no test stops it mid-run |
+| | Network switch on a phone | Manual | device check |
+| UI and packaging | Demo isolation from release, no secrets in package | Pass | package: *isolated production package…*; demo: *demo restricted to development builds* |
+| | Repaints send only changed fields | Pass | client: *repaints send only changed fields* |
+| | Loading, retry, error states | Pass | screens: *a read that never answers…*; journeys: *a failed history request is retryable* |
+| | Small screens, font scaling, contrast, night mode | Manual | docs/mini-program-ux.md |
+| Data protection | Backup restore, grants, role change rechecked | Pass | pg: *pg_dump restore…*, *read and write permissions rechecked…*, *independent service logins…* |
+| | Pool saturation bounded | Pass | pg: *bounded pool rejects excess work…* |
+
+## Open gaps
+
+1. **Redis outage during delivery.** Add a gateway test that drops the Redis client mid-stream and asserts clients fall back to polling without duplicate offers.
+2. **Device-only checks.** Upload failures, audio and vibration, network switching, font scaling and night mode need WeChat DevTools or a phone.
+3. **Business decision.** Whether a staff reduction larger than the fare should be rejected at entry rather than clamped (fare.test currently asserts the clamp keeps lines consistent).

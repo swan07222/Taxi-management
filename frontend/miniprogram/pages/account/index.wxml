@@ -11,6 +11,7 @@
    <view class="grow"><view class="t-xl">{{role==='driver'?driverName:'乘客'}}</view><view class="muted num">{{phone}}</view></view>
    <button wx:if="{{isDriver&&canSwap}}" class="nav-action row" bindtap="swap"><app-icon name="swap" dark="{{driverDark}}" size="18px" color="var(--ink)"/>切换{{role==='driver'?'乘客端':'司机端'}}</button>
   </view>
+  <holiday-scene wx:if="{{showGreeting&&!driverDark}}" variant="profile-greeting"/>
   <view wx:if="{{!driverDark}}" class="taxi-stripe" aria-hidden="true"/>
   <view class="group surface">
    <view wx:if="{{role==='driver'}}" class="menu row between"><text class="t-l num">{{plate}}</text><text class="muted">今日完成 {{count}} 单</text></view>
@@ -29,6 +30,7 @@
  </block>
  <block wx:elif="{{page==='settings'}}">
   <view class="group surface">
+   <button class="menu row between holiday-toggle" bindtap="toggleHoliday"><view>节日装饰</view><text class="{{holidayEnabled?'is-status':'muted'}}">{{holidayEnabled?'已开':'已关'}}</text></button>
    <button wx:if="{{role==='driver'}}" class="menu row between night-mode" bindtap="toggleDark"><text>夜间模式</text><text class="{{driverDark?'is-status':'muted'}}">{{driverDark?'已开':'已关'}}</text></button>
    <button wx:if="{{role==='driver'}}" class="menu row between night-auto" bindtap="toggleNight"><view><view>自动夜间模式</view><view class="t-s muted">19:00 至次日 06:00 · 手动切换后关闭</view></view><text class="{{autoNight?'is-status':'muted'}}">{{autoNight?'已开':'已关'}}</text></button>
    <button wx:if="{{role==='driver'}}" class="menu row between" bindtap="toggleNav"><view><view>导航方式</view><view class="t-s muted">{{navMode==='inapp'?'在小程序内显示路线，偏离后自动重新规划':'打开微信地图，可选择已安装的导航应用'}}</view></view><text class="is-status">{{navMode==='inapp'?'小程序内':'地图应用'}}</text></button>

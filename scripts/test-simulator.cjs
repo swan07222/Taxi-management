@@ -105,6 +105,10 @@ async function tap(p, q) {
   await tick()
 }
 async function main() {
+  // Drive the component with a known festival while keeping booking deadlines on the real clock.
+  const calendar = require(rootPath + '/shared/domain/holidays')
+  const holidayAt = calendar.holidayAt
+  calendar.holidayAt = () => holidayAt(Date.parse('2027-02-06T08:00:00+08:00'))
   let page
   route = '/pages/entry/index'
   async function check(predicate, description) {
@@ -124,7 +128,13 @@ async function main() {
         route = ''
         page = await open(name, Object.fromEntries(url.searchParams))
       }
-      return check(predicate, name + ' ' + state)
+      const data = await check(predicate, name + ' ' + state)
+      if (name === 'passenger' || name === 'driver') {
+        const eligible = state === 'idle' || state === 'offline'
+        const art = page.dom.querySelector('holiday-scene [data-id]')
+        assert.equal(art?.dataset.id, eligible ? 'spring' : undefined, name + ' ' + state)
+      }
+      return data
     },
     check,
     async input(i, value) {
@@ -183,6 +193,10 @@ async function main() {
   await tap(profile, '.nav-action')
   close(profile)
   const settings = await open('account', { page: 'settings' })
+  await tap(settings, '.holiday-toggle')
+  assert.equal(store.get('holiday-off'), true)
+  await tap(settings, '.holiday-toggle')
+  assert.equal(store.get('holiday-off'), false)
   await tap(settings, '.night-mode')
   assert.equal(settings.data.driverDark, true)
   await tap(settings, '.night-mode')
@@ -218,7 +232,14 @@ async function main() {
   const application = await open('apply')
   await tap(application, '.btn-primary')
   assert.equal(application.data.field, 'name')
-  application.setData({ name: '王师傅', plate: '吉H12345', model: '大众捷达' })
+  const { photoKinds, datedKinds } = require(rootPath + '/shared/domain/documents')
+  application.setData({
+    name: '王师傅',
+    plate: '吉H12345',
+    model: '大众捷达',
+    photos: Object.fromEntries(photoKinds.map((kind) => [kind, 'wxfile://fixture-' + kind + '.jpg'])),
+    expiry: Object.fromEntries(datedKinds.map((kind) => [kind, '2099-12-31'])),
+  })
   await tap(application, '.btn-primary')
   assert.equal(application.data.status, 'pending')
   review = 'rejected'

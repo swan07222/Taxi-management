@@ -8,6 +8,7 @@
 </view>
 <view wx:else class="screen">
  <nav-bar class="passenger-header">
+  <holiday-scene slot="decoration" variant="header" wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed&&!connection&&!announcement}}"/>
   <view slot="right" class="row">
    <button class="nav-icon center" aria-label="我的" bindtap="account"><app-icon name="user" size="22px" color="var(--ink)"/></button>
   </view>

@@ -34,6 +34,12 @@ for (const name of domain) {
 }
 for (const file of ['flower.png', 'logo.png', 'skyline.svg', 'taxi.svg'])
   sync('shared/assets/' + file, clientRoot + 'assets/' + file)
+// Presentation only. Neither API needs the festival schedule or its artwork.
+sync('shared/domain/holidays.ts', clientRoot + 'shared/domain/holidays.ts')
+for (const file of fs.readdirSync('shared/assets/holidays')) {
+  if (/^[a-z-]+\.jpg$/.test(file))
+    sync('shared/assets/holidays/' + file, clientRoot + 'assets/holidays/' + file)
+}
 
 const compiled = '.test-build/strict/'
 for (const unit of ['orders', 'admin']) {

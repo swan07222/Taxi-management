@@ -3,6 +3,8 @@
 //   listening <-> paused (休息: on duty, location still reported, no calls)
 import { codeOf, message, now, request, toast, watchOffers, watchOrder } from '../../services/api'
 import { active, cellsAround, distance } from '../../shared/domain/dispatch'
+import { endedNotice, offRoute, openOffers, phaseOf, restedSince } from './rules'
+import type { Phase } from './rules'
 import type { Detail, Offer, Session } from '../../shared/contracts/orders'
 import { DutyTracker, position } from '../../services/location'
 import { Alerts, announce } from '../../services/alerts'
@@ -13,7 +15,7 @@ import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
 import { present } from './view'
 import type { Place } from '../../shared/domain/dispatch'
 
-export type Phase = 'offline' | 'listening' | 'paused' | 'enRoute' | 'waiting' | 'riding'
+export type { Phase } from './rules'
 export interface View {
   render(data: Record<string, unknown>): void
   leave(url: string): void
@@ -78,18 +80,11 @@ export class DriverController {
     return !!this.session?.driver?.online
   }
   get phase(): Phase {
-    if (this.order && active(this.order))
-      return this.order.status === 'riding'
-        ? 'riding'
-        : this.order.status === 'arrived'
-          ? 'waiting'
-          : 'enRoute'
-    if (!this.online) return 'offline'
-    return this.session?.driver?.paused ? 'paused' : 'listening'
+    return phaseOf(this.order, this.online, !!this.session?.driver?.paused)
   }
   private tick() {
     if (this.phase !== 'listening') return
-    const fresh = this.offers.filter((o) => o.expiresAt > now())
+    const fresh = openOffers(this.offers, now())
     if (fresh.length < this.offers.length) {
       this.offers = fresh
       if (this.spotlight && !fresh.some((o) => o.id === this.spotlight)) {
@@ -281,13 +276,7 @@ export class DriverController {
         const o = await request('get', { id: this.order.id })
         if (this.epoch.stale(token)) return 1000
         if (!active(o)) {
-          toast(
-            o.cancelBy === 'admin'
-              ? '平台已结束本次叫车'
-              : o.status === 'cancelled'
-                ? '乘客已取消叫车'
-                : '订单已结束',
-          )
+          toast(endedNotice(o))
           this.order = null
           await this.show()
           return 5000
@@ -295,13 +284,8 @@ export class DriverController {
         this.current = this.tracker.get() || this.current
         this.order = o
         this.watchPickup(o)
-        // Off the planned road by more than 300 m: plan again from here.
-        const here = this.current
-        if (
-          o.status === 'riding' &&
-          here &&
-          (!this.route.length || this.route.every((p) => distance(here, { ...p, name: '' }) > 300))
-        )
+        // Off the planned road: plan again from here.
+        if (o.status === 'riding' && this.current && offRoute(this.current, this.route))
           void this.reroute(true)
         if (!this.presenceLost) this.connection = ''
         this.paint()
@@ -317,8 +301,7 @@ export class DriverController {
       this.current = p
       // Keep the original response for its socket ticket, but never ring for a
       // call that has already expired by the time we receive the list.
-      const receivedAt = now()
-      this.offers = rows.filter((o) => o.expiresAt > receivedAt)
+      this.offers = openOffers(rows, now())
       this.updatedAt = Date.now()
       this.connection = ''
       const fresh = this.alerts.offers(
@@ -375,9 +358,9 @@ export class DriverController {
     const paused = this.phase !== 'paused'
     if (!paused) this.alerts.prepare()
     await request('pause', { paused })
-    // A break of 20 minutes or more restarts the fatigue reminder.
+    // A long enough break restarts the fatigue reminder.
     if (paused) wx.setStorageSync(pauseKey, Date.now())
-    else if (Date.now() - (wx.getStorageSync(pauseKey) || 0) >= 20 * 60000) this.startDuty(Date.now())
+    else if (restedSince(wx.getStorageSync(pauseKey), Date.now())) this.startDuty(Date.now())
     this.clearOffers()
     if (paused) this.closeFeed()
     if (this.visible) await this.show()

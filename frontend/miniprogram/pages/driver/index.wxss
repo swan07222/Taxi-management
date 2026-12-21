@@ -49,6 +49,10 @@
   height: 15vh;
   max-height: 164px;
 }
+.offline-art {
+  display: block;
+  height: 100%;
+}
 .shift-sky {
   position: absolute;
   bottom: 0;

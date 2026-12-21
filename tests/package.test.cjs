@@ -22,6 +22,7 @@ test('standalone services and Mini Program use the current shared sources', () =
     'domain/dispatch.ts',
     'domain/vehicle.ts',
     'domain/documents.ts',
+    'domain/holidays.ts',
   ])
     same('shared/' + source, 'frontend/miniprogram/shared/' + source)
   for (const name of ['orders', 'admin']) {
@@ -131,7 +132,8 @@ test('isolated production package has no simulator, credentials or sample map', 
   assert.ok(manifest.requiredPrivateInfos.includes('startLocationUpdateBackground'))
   assert.equal(manifest.plugins.WechatSI.provider, 'wx069ba97219f66d99')
   assert.ok(read('config.ts').includes('"voice":true'))
-  for (const file of ['logo.png', 'flower.png', 'taxi.svg', 'skyline.svg'])
+  const holidays = fs.readdirSync('shared/assets/holidays').map((name) => 'holidays/' + name)
+  for (const file of ['logo.png', 'flower.png', 'taxi.svg', 'skyline.svg', ...holidays])
     assert.deepEqual(
       fs.readFileSync(path.join(root, 'assets', file)),
       fs.readFileSync('shared/assets/' + file),

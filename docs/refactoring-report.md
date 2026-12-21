@@ -39,7 +39,20 @@ Final run: `npm run verify` passes with 141 tests; `npm run test:load` passes.
 
 ## Not done
 
-Not run: PostgreSQL integration, PostGIS, Redis, WeChat DevTools and device checks, production preflight, advisory scan. The full coverage matrix and the Mini Program, admin and gateway performance profiling in the brief are untested and not started. Decide whether a negative staff adjustment beyond the fare should instead be rejected at entry; this change only keeps the breakdown consistent.
+Not run: PostGIS, Redis, WeChat DevTools and device checks, production preflight. Decide whether a negative staff adjustment beyond the fare should instead be rejected at entry; this change only keeps the breakdown consistent.
+
+## Follow-up, 2026-12-21
+
+- **PostgreSQL integration now runs locally.** PostgreSQL 16.3 is installed at the Windows default path; `npm run test:postgres` passes all 19 checks.
+- **Coverage matrix:** [coverage-matrix.md](coverage-matrix.md) maps every area of the brief to its tests. Open gaps: a Redis outage test, device-only checks and the staff adjustment decision.
+- **Fix: out-of-order route points.** Two location reports racing for the order lock could commit with the earlier server time last, adding a point that runs backwards in time. `extend` in `shared/domain/areas.ts` now drops a point stamped before the last one. Regression test in `tests/metering.test.cjs`.
+- **New test: trip share links.** Owner-only, a stable token on retry, no phone numbers or route in the shared view, and rejection after expiry (`tests/integration.test.cjs`).
+- **Driver page rules extracted.** Phase, ended-trip notice, off-route check, open offers and the break rule moved from `pages/driver/controller.ts` into `pages/driver/rules.ts` with `tests/driver-rules.test.cjs`. No behaviour change. `orders/service.js` already delegates to about 30 modules and was left as is.
+- **Dependency audit.** Root, Mini Program and gateway: no findings. Admin console: Vue pinned 3.5.18 → 3.5.48 fixes the high-severity `@vue/server-renderer` advisory; 6 moderate findings remain in `write-excel-file`'s zip chain and need its major upgrade (2 → 4). Both cloud functions: 12 findings (2 critical, `request` and `form-data`) all come from `wx-server-sdk` 3.x and need the major upgrade to 4.x, which must be tested against CloudBase in staging.
+- **Performance baseline:** [performance-baseline.md](performance-baseline.md). Largest cheap win: `assets/call.wav` is uncompressed PCM, 27% of the 682 kB release package.
+- **Housekeeping:** removed 77 stale `check-*` temp folders that interrupted test runs left in `.test-build/`.
+
+Final run: `npm run verify` passes with 195 tests; `npm run test:load` and `npm run test:postgres` pass.
 
 ## Rollout
 

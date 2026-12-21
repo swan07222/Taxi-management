@@ -2,6 +2,7 @@
 const { chromium } = require('playwright')
 const path = require('node:path')
 const assert = require('node:assert/strict')
+const { actionsFor, builtin, sections } = require('../backend/cloudfunctions/admin/operations')
 async function main() {
   const browser = await chromium.launch({
     headless: true,
@@ -36,9 +37,7 @@ async function main() {
         const data = {
           login: {
             token: 'fixture',
-            permissions: require('../backend/cloudfunctions/admin/operations').permissions({
-              staffRole: input.username === 'viewer' ? 'viewer' : 'owner',
-            }),
+            permissions: actionsFor(input.username === 'viewer' ? builtin.viewer : sections),
           },
           dashboard: {
             pending: 1,
@@ -58,6 +57,7 @@ async function main() {
             acceptanceSeconds: 18,
           },
           pendingCount: { pending: 1 },
+          driverDetail: { expiry: {} },
           drivers: {
             items: [
               {
@@ -90,7 +90,7 @@ async function main() {
             serviceCity: '测试市',
             announcement: '',
           },
-          orderDetail: { ...row, canResolve: true, passengerPhone: '138****0000' },
+          orderDetail: { ...row, canResolve: true, fareLines: [], adjustments: [], sensitive: null },
         }[input.action] || {
           items: ['orders', 'exportOrders'].includes(input.action) ? [row] : [],
           more: false,
@@ -104,6 +104,7 @@ async function main() {
         ),
       })
     })
+    await page.clock.setFixedTime(new Date('2027-02-04T10:00:00+08:00'))
     await page.goto('https://fixture.test/')
     await page.getByPlaceholder('请输入账号').waitFor()
     const images = page.locator('img')
@@ -113,6 +114,27 @@ async function main() {
     const arrow = await page.locator('button[type=submit] .t-icon-arrow-right').boundingBox()
     assert.ok(arrow && button && arrow.x > button.x + button.width * 0.7, 'login arrow clears the label')
     await page.screenshot({ path: '.test-build/login.png' })
+    // A missing illustration must restore the ordinary login screen.
+    await page.route('**/holidays/eve.jpg', (route) => route.abort())
+    await page.clock.setFixedTime(new Date('2027-02-05T10:00:00+08:00'))
+    const failed = page.waitForEvent('requestfailed', (req) => req.url().endsWith('/holidays/eve.jpg'))
+    await page.evaluate(() => document.dispatchEvent(new globalThis.Event('visibilitychange')))
+    await failed
+    await page.locator('.login-brand .cab').waitFor()
+    await page.clock.setFixedTime(new Date('2027-02-06T10:00:00+08:00'))
+    await page.evaluate(() => document.dispatchEvent(new globalThis.Event('visibilitychange')))
+    async function checkScene(view) {
+      const art = page.locator('.festival-' + view + ' img[src$="/spring.jpg"]')
+      await art.waitFor()
+      await art.evaluate((image) => image.decode())
+      await page.screenshot({ path: '.test-build/holiday-' + view + '.png' })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await art.waitFor()
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+      await page.screenshot({ path: '.test-build/holiday-' + view + '-mobile.png' })
+      await page.setViewportSize({ width: 1280, height: 800 })
+    }
+    await checkScene('login')
     await page.getByPlaceholder('请输入账号').fill('staff')
     await page.getByPlaceholder('请输入密码').fill('local-only')
     const click = (label) => page.getByRole('button', { name: label, exact: true }).click()
@@ -124,15 +146,17 @@ async function main() {
     await page.getByText('92.5%', { exact: true }).waitFor()
     await page.getByText('42 秒', { exact: true }).waitFor()
     assert.ok(actions.includes('dashboard'))
+    await checkScene('dashboard')
     await page.screenshot({ path: '.test-build/dashboard.png' })
     await page.getByRole('link', { name: /接驾超时待核实/ }).click()
-    await page.getByLabel('订单状态').waitFor()
-    assert.equal(await page.getByLabel('订单状态').inputValue(), 'overdue')
+    const status = page.getByRole('combobox', { name: '订单状态' })
+    await status.waitFor()
+    assert.equal(await status.inputValue(), 'overdue')
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('link', { name: '叫车订单', exact: true }).click()
     await page.waitForURL('**/#/orders')
     await page.locator('td[data-label="上车点"]').waitFor()
-    assert.equal(await page.getByLabel('订单状态').inputValue(), '')
+    assert.equal(await status.inputValue(), '')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
     await page.setViewportSize({ width: 1280, height: 800 })
     await go('实时调度')
@@ -167,6 +191,7 @@ async function main() {
     assert.ok(actions.includes('resolvePickup'))
     const download = page.waitForEvent('download')
     await click('导出筛选结果')
+    await click('导出 Excel')
     const file = await download
     assert.ok(file.suggestedFilename().endsWith('.xlsx'))
     await file.saveAs('.test-build/export.xlsx')

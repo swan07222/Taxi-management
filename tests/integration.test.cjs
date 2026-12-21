@@ -953,3 +953,32 @@ test('banning needs a second confirmation, blacklists the phone and plate, and r
   await assert.rejects(handleAdmin(db, night, { action: 'drivers', filter: {} }), /无权/)
   await assert.rejects(handleAdmin(db, night, { action: 'exportOrders', filter: {} }), /无权/)
 })
+
+test('a trip share link is owner-only, stable, hides numbers and stops working when it expires', async () => {
+  const { call, tables, verify, becomeDriver } = fixture()
+  await verify('p', passengerPhone)
+  await verify('x', '13700000000')
+  await becomeDriver('d', driverPhone)
+  await call('d', 'duty', { online: true, location: Place })
+  const { id } = await call('p', 'create', { pickup: Place, requestId: 'share-trip-1' })
+  // Nothing to share until a driver has accepted.
+  await assert.rejects(call('p', 'share', { id }), { code: 'STATE_CHANGED' })
+  await call('d', 'accept', { id, location: Place })
+  // Only the passenger of the order can share it.
+  await assert.rejects(call('x', 'share', { id }), { code: 'INVALID' })
+  const { token } = await call('p', 'share', { id })
+  assert.match(token, /^[A-Za-z0-9_-]{16,64}$/)
+  // A retried tap returns the same link instead of invalidating the one already sent.
+  assert.equal((await call('p', 'share', { id })).token, token)
+  const view = await call('x', 'shared', { token })
+  assert.equal(view.status, 'accepted')
+  assert.match(view.driver, /师傅$/)
+  const text = JSON.stringify(view)
+  for (const phone of [passengerPhone, driverPhone]) assert.ok(!text.includes(phone))
+  assert.ok(!('route' in view))
+  await assert.rejects(call('x', 'shared', { token: 'A'.repeat(24) }), { code: 'STATE_CHANGED' })
+  tables.orders[id].shareUntil = Date.now() - 1
+  await assert.rejects(call('x', 'shared', { token }), { code: 'STATE_CHANGED' })
+  // Sharing again after expiry issues a fresh link.
+  assert.notEqual((await call('p', 'share', { id })).token, token)
+})
