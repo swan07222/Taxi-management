@@ -7,6 +7,12 @@ export function dayStart(now: number) {
 }
 
 export const leaseMs = 60000
+// How far a sent location may be from the last report and still count as the driver's own: the
+// tracker reports every ~10 s or 150 m, so at road speed the car is far past it. The cap keeps a
+// spoofed position from moving the driver across town.
+export function driftMeters(lastSeenAt: number, now: number) {
+  return Math.min(1000, Math.max(250, (Math.max(0, now - lastSeenAt) / 1000) * 35))
+}
 // The driver form can submit one amount for every configured extra reason.
 export const maxDictionaryItems = 20
 export const reviewAfter = 30 * 60000
@@ -58,12 +64,15 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
         v.subscriptions.length <= 3 &&
         v.subscriptions.every((e) => ['accepted', 'arrived', 'closed'].includes(e as string)))) &&
     (v.note === undefined || text(v.note, 60)),
-  get: hasId,
+  get: (v) =>
+    hasId(v) &&
+    (v.routeAfter === undefined || (Number.isSafeInteger(v.routeAfter) && (v.routeAfter as number) >= 0)),
   accept: (v) => hasId(v) && hasLocation(v),
   arrive: (v) => hasId(v) && (v.location === undefined || hasLocation(v)),
   board: hasId,
   complete: (v) =>
     hasId(v) &&
+    (v.location === undefined || hasLocation(v)) &&
     (v.extras === undefined || (Array.isArray(v.extras) && v.extras.length <= maxDictionaryItems)),
   cancel: (v) => hasId(v) && (v.reason === undefined || text(v.reason, 40)),
   decline: (v) => hasId(v) && text(v.reason, 40),

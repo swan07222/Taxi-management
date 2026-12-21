@@ -9,7 +9,7 @@
  <map wx:if="{{trip.location}}" class="share-map" latitude="{{trip.location.latitude}}" longitude="{{trip.location.longitude}}" markers="{{markers}}" scale="15" aria-label="车辆位置"/>
  <view class="section surface">
   <view class="t-xl">{{status}}</view>
-  <view wx:if="{{stale}}" class="problem" role="alert">{{stale}}</view>
+  <view wx:if="{{stale}}" class="problem" aria-role="alert">{{stale}}</view>
   <view wx:if="{{updated}}" class="muted t-s">车辆位置更新于 {{updated}}</view>
   <view class="row between vehicle"><plate-badge plate="{{trip.plate}}"/><text class="muted">{{trip.model}} {{trip.driver}}</text></view>
   <view class="data-line"><view class="muted t-s">上车地点</view><view class="t-l">{{trip.pickup}}</view></view>

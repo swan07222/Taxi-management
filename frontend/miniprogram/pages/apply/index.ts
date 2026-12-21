@@ -1,8 +1,15 @@
 import { message, request } from '../../services/api'
 import { signIn, switchRole } from '../../services/session'
-import { typeScale } from '../../services/display'
+import { isDark, pageStyle, syncTheme } from '../../services/display'
 import { vehicle } from '../../shared/domain/vehicle'
-import { photoKinds, datedKinds, photoLabels, dateLabels, seatsInput } from '../../shared/domain/documents'
+import {
+  photoKinds,
+  datedKinds,
+  photoLabels,
+  dateLabels,
+  seatsInput,
+  today,
+} from '../../shared/domain/documents'
 import { uploadAll } from '../../services/upload'
 import type { ApplicationView } from '../../shared/contracts/orders'
 
@@ -12,6 +19,10 @@ const uploaded: Record<string, string> = {}
 // The earlier application fills the form once; later shows (such as after picking a photo) keep edits.
 let filled = false
 
+// A driver record that exists but is not usable: only staff can restore it.
+function stopped(status: string | undefined) {
+  return status === 'disabled' || status === 'active'
+}
 const errors = {
   name: '请填写真实姓名，至少两个字',
   plate: '请检查车牌号，例如吉H12345',
@@ -19,7 +30,8 @@ const errors = {
 }
 Page({
   data: {
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     ready: false,
     status: '',
     reason: '',
@@ -43,6 +55,7 @@ Page({
     filled = false
   },
   onShow() {
+    syncTheme(this)
     void this.refresh()
   },
   async refresh() {
@@ -54,7 +67,11 @@ Page({
       this.setData({
         ready: true,
         phone: s.phone,
-        status: s.driver ? 'approved' : s.application?.status || '',
+        status: s.driver
+          ? 'approved'
+          : stopped(s.application?.status)
+            ? 'disabled'
+            : s.application?.status || '',
         reason: s.application?.reason || '',
         plate: s.driver?.plate || this.data.plate,
         name: s.driver?.name || this.data.name,
@@ -74,6 +91,8 @@ Page({
     } catch {
       return // The form still works without the earlier answers.
     }
+    // Staff stopped this driver: a new application would be refused after uploading every photo.
+    if (stopped(a.status)) return this.setData({ status: 'disabled' })
     const areas = a.areas || []
     const update: Record<string, unknown> = {
       areas,
@@ -117,6 +136,9 @@ Page({
   seat(e: WechatMiniprogram.PickerChange) {
     this.setData({ seats: this.data.seatOptions[Number(e.detail.value)] || 5 })
   },
+  service() {
+    wx.navigateTo({ url: '/pages/help/index' })
+  },
   drive() {
     switchRole('driver')
   },
@@ -134,6 +156,11 @@ Page({
     const missingDate = datedKinds.find((k) => !this.data.expiry[k])
     if (missingDate)
       return this.setData({ field: missingDate, error: '请选择' + dateLabels[missingDate] + '有效期' })
+    // Dates kept from an earlier application may have passed since; catch that before uploading.
+    const day = today(Date.now())
+    const pastDate = datedKinds.find((k) => this.data.expiry[k] < day)
+    if (pastDate)
+      return this.setData({ field: pastDate, error: dateLabels[pastDate] + '已过期，请重新选择有效期' })
     const areas = this.data.areas
     const area = areas[this.data.areaIndex]
     if (areas.length && !area) return this.setData({ field: 'area', error: '请选择服务区域' })

@@ -18,7 +18,10 @@
 }
 .help .group { overflow: hidden; }
 .help .menu { width: 100%; }
-.faq .row { gap: 10px; }
+.faq .row { gap: 12px; font-size: var(--fs-s); min-height: 38px; }
 .answer { background: var(--canvas); border-radius: var(--r-s); padding: 12px; }
 .appeal-text { padding: 12px; font-size: var(--fs-m); }
 .faq .btn-text { color: var(--info); }
+.ticket-warn { color: var(--warn); font-weight: 600; }
+.ticket-done { color: var(--success); font-weight: 600; }
+.ticket-muted { color: var(--ink-2); }

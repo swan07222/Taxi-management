@@ -32,7 +32,7 @@ for (const name of domain) {
   if (imported.has(name)) sync('shared/domain/' + name + '.ts', target)
   else fs.rmSync(target, { force: true })
 }
-for (const file of ['flower.png', 'logo.png', 'skyline.svg', 'taxi.svg'])
+for (const file of ['driver.png', 'flower.png', 'logo.png', 'skyline.svg', 'taxi.svg'])
   sync('shared/assets/' + file, clientRoot + 'assets/' + file)
 // The Mini Program tracks its own optimized JPEGs. Never replace them with the website originals.
 sync('shared/domain/holidays.ts', clientRoot + 'shared/domain/holidays.ts')

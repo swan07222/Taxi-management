@@ -1,5 +1,16 @@
 # 金达莱出行 · Mini Program design review
-## Audit
+## Current interface
+
+The nine Mini Program pages cover sign-in, passenger booking, driver work, applications, accounts, vehicle profiles, help, driver scores and shared trips. Day and night use the flower logo and yellow primary action.
+
+- The passenger map keeps the pickup pin at the native camera centre. The card shows the pickup, optional destination and extra options. The raised taxi button submits the request.
+- During matching, the clock uses the order deadline. Sliding or tapping the cancellation label opens confirmation. Emergency help remains available during matching and on the map.
+- The driver dock opens the current shift, history, service score and profile. Its central action starts, pauses or resumes a shift. Ending a shift stays separate from accepting an offer.
+- The admin profile contains the theme controls. The dashboard requests vehicle locations only for operators with dispatch access. Without a street map it shows a labelled diagram of relative locations. The dispatch list header opens the position filters.
+
+For the current implementation, run the checks below and test the native map, capsule placement, safe areas, enlarged text, slider and keyboard on a phone. Earlier gallery images and measurements below describe previous iterations.
+
+## Earlier audit
 The five registered pages are entry, passenger, driver, application and account. The old combined index page is absent. The app already owns SMS login, server eligibility, the driver feed, audio alerts and a local simulator. The console and cloud contracts stay outside this change.
 | Journey | Observed problem | Decision |
 | --- | --- | --- |

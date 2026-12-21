@@ -58,7 +58,7 @@ module.exports = async function booking({ screen, input, tap, check, destination
   await check((s) => s.finishing, 'fare confirmation visible')
   await tap('.finish-panel .btn-primary')
   await driver('listening')
-  await tap('.pickup-actions .btn-outline', 1)
+  await tap('.stop-duty')
   await driver('offline')
   await swap()
   await rider('done')

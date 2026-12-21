@@ -1,4 +1,5 @@
 {
+  "timeout": 20,
   "permissions": { "openapi": ["subscribeMessage.send"] },
   "triggers": [{ "name": "expireOrders", "type": "timer", "config": "0 * * * * * *" }]
 }

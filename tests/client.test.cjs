@@ -115,7 +115,6 @@ test('passenger picks up the map point, calls after subscription refusal, watche
     await c['refresh']()
     assert.equal(view.phase, 'matched')
     assert.equal(view.plate, '吉H12345')
-    assert.equal(view.step, 0)
     assert.equal(closed, 0)
     active = { ...active, status: 'arrived' }
     listener.onChange()
@@ -262,7 +261,7 @@ test('every icon the screens use is bundled', () => {
       for (const [tag] of fs.readFileSync(file, 'utf8').matchAll(/<app-icon\b[^>]*>/g)) {
         const names = choices(tag.match(/name="([^"]+)"/)[1])
         const colors = choices(tag.match(/color="([^"]+)"/)?.[1] || 'ink')
-        for (const dark of /\bdark=/.test(tag) ? [false, true] : [false]) {
+        for (const dark of [false, true]) {
           for (let i = 0; i < Math.max(names.length, colors.length); i++) {
             const icon = src(names[i] || names[0], colors[i] || colors[0], dark)
             assert.ok(icon, file + ' missing variant for ' + tag)

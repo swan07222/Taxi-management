@@ -27,7 +27,7 @@
   border-radius: 50%;
 }
 .as-selected {
-  border: 6px solid var(--ink);
+  border: 6px solid var(--action);
 }
 .as-confirm {
   background: var(--danger);

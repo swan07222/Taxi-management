@@ -399,7 +399,7 @@ test('only confirmed GPS permission denial offers settings, never an address loo
   await c.locate()
   assert.equal(data.locationDenied, false)
   const template = require('node:fs').readFileSync('frontend/miniprogram/pages/passenger/index.wxml', 'utf8')
-  assert.match(template, /<button wx:if="{{locationDenied}}"[^>]*bindtap="settings"/)
+  assert.match(template, /<button wx:(?:el)?if="{{locationDenied}}"[^>]*bindtap="settings"/)
   assert.match(template, /<button wx:elif="{{locationOff}}"[^>]*bindtap="locate"/)
 })
 
@@ -537,10 +537,18 @@ test('a search with no configured radius makes no distance claim', () => {
 
 test('the passenger map always offers SOS and requires a choice before alerting or dialling', async (t) => {
   const template = require('node:fs').readFileSync('frontend/miniprogram/pages/passenger/index.wxml', 'utf8')
-  const buttons = template.match(/<button\b[^>]*bindtap="sos"[^>]*>紧急求助<\/button>/g)
-  assert.equal(buttons?.length, 1)
-  assert.match(buttons[0], /aria-label="紧急求助"/)
-  assert.doesNotMatch(buttons[0], /wx:if|wx:elif|hidden|disabled/)
+  // The full-screen search replaces the tray. Both branches must offer SOS.
+  const search = template.indexOf('<block wx:if="{{phase===\'calling\'}}">')
+  const tray = template.indexOf('<view wx:else class="tray ')
+  assert.ok(search >= 0 && tray > search)
+  for (const branch of [template.slice(search, tray), template.slice(tray)]) {
+    const buttons = branch.match(
+      /<button\b[^>]*bindtap="sos"[^>]*>(?:<app-icon [^>]*\/>)?紧急求助<\/button>/g,
+    )
+    assert.equal(buttons?.length, 1)
+    assert.match(buttons[0], /aria-label="紧急求助"/)
+    assert.doesNotMatch(buttons[0], /wx:if|wx:elif|hidden|disabled/)
+  }
 
   const sent = []
   const dialled = []
@@ -802,7 +810,7 @@ test('the cancel prompt shows the free window, then warns once it has passed', (
   const { cancelNotice } = require('../.test-build/pages/passenger/view')
   const at = Date.now()
   assert.match(cancelNotice({ ...ride('a'), freeCancelUntil: at + 83000 }, at), /免费取消剩余 1:23/)
-  assert.match(cancelNotice({ ...ride('a'), freeCancelUntil: at - 1 }, at), /可能计入你的取消记录/)
+  assert.match(cancelNotice({ ...ride('a'), freeCancelUntil: at - 1 }, at), /可能计入您的取消记录/)
 })
 
 test('arriving sends the freshest driver position with the request', async (t) => {

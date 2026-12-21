@@ -2,8 +2,8 @@
   display: inline-block;
   background: var(--plate);
   color: var(--on-plate);
-  padding: 4px 12px;
-  font-size: var(--fs-xl);
+  padding: 5px 9px;
+  font-size: var(--fs-l);
   box-shadow: inset 0 0 0 2px var(--plate), inset 0 0 0 3px rgba(255,255,255,.85);
   font-weight: 750;
   letter-spacing: 1px;

@@ -1,0 +1,26 @@
+<view class="td-dock row" aria-role="tablist">
+ <button class="td-tab {{active==='home'?'td-on':''}}" aria-role="tab" aria-selected="{{active==='home'}}" data-to="home" bindtap="go">
+  <app-icon class="td-symbol" wx:if="{{active==='home'}}" name="home" size="21px" color="var(--ink)"/>
+  <app-icon class="td-symbol" wx:else name="home" size="21px" color="var(--ink-3)"/>
+  <text>{{driver?'工作台':'首页'}}</text>
+ </button>
+ <button class="td-tab {{active==='trips'?'td-on':''}}" aria-role="tab" aria-selected="{{active==='trips'}}" data-to="trips" bindtap="go">
+  <app-icon class="td-symbol" wx:if="{{active==='trips'}}" name="time" size="21px" color="var(--ink)"/>
+  <app-icon class="td-symbol" wx:else name="time" size="21px" color="var(--ink-3)"/>
+  <text>{{driver?'记录':'行程'}}</text>
+ </button>
+ <view wx:if="{{action}}" class="td-primary"><slot/><text class="td-action-text">{{action}}</text></view>
+ <button wx:else class="td-primary" data-to="home" bindtap="go"><view class="orb center"><app-icon name="taxi" size="30px" color="var(--on-accent)"/></view><text class="td-action-text">{{driver?'工作台':'去叫车'}}</text></button>
+ <button class="td-tab {{active==='service'?'td-on':''}}" aria-role="tab" aria-selected="{{active==='service'}}" data-to="service" bindtap="go">
+  <app-icon class="td-symbol" wx:if="{{driver&&active==='service'}}" name="star" size="21px"/>
+  <app-icon class="td-symbol" wx:elif="{{driver}}" name="star" size="21px" color="var(--ink-3)"/>
+  <app-icon class="td-symbol" wx:elif="{{active==='service'}}" name="feedback" size="21px"/>
+  <app-icon class="td-symbol" wx:else name="feedback" size="21px" color="var(--ink-3)"/>
+  <text>{{driver?'服务分':'客服'}}</text>
+ </button>
+ <button class="td-tab {{active==='me'?'td-on':''}}" aria-role="tab" aria-selected="{{active==='me'}}" data-to="me" bindtap="go">
+  <app-icon class="td-symbol" wx:if="{{active==='me'}}" name="user" size="21px" color="var(--ink)"/>
+  <app-icon class="td-symbol" wx:else name="user" size="21px" color="var(--ink-3)"/>
+  <text>我的</text>
+ </button>
+</view>

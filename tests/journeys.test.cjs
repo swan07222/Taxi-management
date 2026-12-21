@@ -373,7 +373,8 @@ test('lost order detail response keeps submitted ticket and recovers without cre
     }
     await p.c.actions.run(() => p.c.call(), p.c.failed)
     assert.equal(p.data.phase, 'calling')
-    assert.ok(p.data.connection)
+    // The booking exists: a lost follow-up read is left to the poller, not shown as a failure.
+    assert.equal(p.data.connection, '')
     api.request = original
     await p.c.refresh()
     assert.equal(p.data.connection, '')

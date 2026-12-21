@@ -6,6 +6,8 @@
     "sos-dialog": "/components/sos-dialog/index",
     "holiday-scene": "/components/holiday-scene/index",
     "t-button": "/miniprogram_npm/tdesign-miniprogram/button/button",
+    "tab-dock": "/components/tab-dock/index",
+    "slide-cancel": "/components/slide-cancel/index",
     "nav-bar": "/components/nav-bar/index",
     "place-row": "/components/place-row/index",
     "plate-badge": "/components/plate-badge/index",

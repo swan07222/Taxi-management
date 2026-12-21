@@ -1,19 +1,116 @@
+/* Day palette (default) and night palette. Components only use these variables; the old names
+   (--taxi, --pressed, --muted, --tint, --link) are kept as aliases. theme.ts sets data-theme. */
 :root {
-  --taxi: #ffce1f;
-  --pressed: #eab709;
-  --ink: #19232c;
-  --navy: #17222e;
-  --link: #28538b;
-  --success: #14654b;
-  --muted: #59697b;
-  --line: #e6eaef;
-  --border: #d2dae3;
-  --canvas: #f4f6f8;
-  --tint: #fff5cb;
+  color-scheme: light;
+  --canvas: #f4f6f9;
+  --surface: #ffffff;
+  --raised: #f6f8fa;
+  --ink: #141922;
+  --ink-2: #485363;
+  --ink-3: #687383;
+  --line: #edf0f4;
+  --border: #e1e5eb;
+  --accent: #ffce1f;
+  --accent-down: #e6b800;
+  --on-accent: #16160f;
+  --accent-tint: #fff5c8;
+  --accent-ink: #16160f;
+  --success: #087343;
+  --success-tint: #dcf5e7;
+  --warn: #925000;
   --danger: #b62e31;
-  --radius: 14px;
-  --bar: 64px;
-  --rail: 196px;
+  --danger-tint: #fff0ee;
+  --on-danger: #ffffff;
+  --info: #22548c;
+  --info-tint: #e4eefa;
+  --shadow: 0 3px 16px rgb(37 53 75 / 2%);
+  --shadow-pop: 0 24px 64px rgba(22, 22, 15, 0.18);
+  --radius-s: 12px;
+  --radius-l: 22px;
+  --select-bg: var(--accent-tint);
+  --map-bg: #f1f3f5;
+  --map-grid: #e5e9ed;
+  /* Dispatch point kinds (shared with the SVG sketch, the list and the street map). */
+  --k-free: #107349;
+  --k-busy: #3a59bb;
+  --k-paused: #6f6f68;
+  --k-pending: #c33519;
+  --k-accepted: #823c9f;
+  --k-arrived: #355367;
+  --k-riding: #7044a4;
+  --on-kind: #ffffff;
+  /* Aliases for older rules. */
+  --taxi: var(--accent);
+  --pressed: var(--accent-down);
+  --muted: var(--ink-3);
+  --tint: var(--accent-tint);
+  --link: var(--info);
+  --radius: var(--radius-l);
+  --bar: 78px;
+  --rail: 217px;
+  /* TDesign follows the same palette. */
+  --td-brand-color: var(--accent);
+  --td-brand-color-hover: var(--accent-down);
+  --td-brand-color-active: var(--accent-down);
+  --td-brand-color-focus: var(--accent-tint);
+  --td-brand-color-light: var(--accent-tint);
+  --td-brand-color-light-hover: var(--accent-tint);
+  --td-error-color: var(--danger);
+  --td-success-color: var(--success);
+  --td-bg-color-page: var(--canvas);
+  --td-bg-color-container: var(--surface);
+  --td-bg-color-container-hover: var(--raised);
+  --td-bg-color-container-active: var(--raised);
+  --td-bg-color-secondarycontainer: var(--raised);
+  --td-bg-color-component: var(--raised);
+  --td-bg-color-specialcomponent: var(--surface);
+  --td-text-color-primary: var(--ink);
+  --td-text-color-secondary: var(--ink-2);
+  --td-text-color-placeholder: var(--ink-3);
+  --td-text-color-disabled: var(--ink-3);
+  --td-component-border: var(--border);
+  --td-component-stroke: var(--line);
+  --td-border-level-1-color: var(--line);
+  --td-border-level-2-color: var(--border);
+  --td-radius-default: 12px;
+  --td-radius-medium: 12px;
+  --td-radius-large: 16px;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0c0c0e;
+  --surface: #1a1a1d;
+  --raised: #232326;
+  --ink: #f5f5f2;
+  --ink-2: #c9c9c4;
+  --ink-3: #a1a19b;
+  --line: #2a2a2e;
+  --border: #44444a;
+  --accent: #ffd23f;
+  --accent-down: #e6b800;
+  --on-accent: #16160f;
+  --accent-tint: #3a3213;
+  --accent-ink: #ffd23f;
+  --success: #7adcad;
+  --success-tint: #16342a;
+  --warn: #ffd093;
+  --danger: #ff9994;
+  --danger-tint: #3b1f21;
+  --on-danger: #16160f;
+  --info: #97c9ff;
+  --info-tint: #1b2b40;
+  --shadow: none;
+  --shadow-pop: none;
+  --map-bg: #141416;
+  --map-grid: #26262a;
+  --k-free: #7adcad;
+  --k-busy: #97c9ff;
+  --k-paused: #a1a19b;
+  --k-pending: #ff9994;
+  --k-accepted: #e0b3f5;
+  --k-arrived: #9cc0d6;
+  --k-riding: #c9aff2;
+  --on-kind: #16160f;
 }
 * {
   box-sizing: border-box;
@@ -30,15 +127,6 @@ body {
     'Microsoft YaHei',
     sans-serif;
   font-variant-numeric: tabular-nums;
-  --td-brand-color: var(--ink);
-  --td-brand-color-hover: var(--link);
-  --td-brand-color-active: #111;
-  --td-brand-color-focus: var(--tint);
-  --td-brand-color-light: var(--tint);
-  --td-radius-default: 8px;
-  --td-component-border: var(--border);
-  --td-text-color-primary: var(--ink);
-  --td-text-color-secondary: var(--muted);
 }
 h1,
 h2,
@@ -47,16 +135,16 @@ p {
 }
 h1 {
   font-size: 26px;
-  line-height: 1.35;
+  line-height: 1.3;
   letter-spacing: -0.5px;
 }
 h2 {
-  font-size: 18px;
+  font-size: 17px;
 }
 p,
 dt,
 small {
-  color: var(--muted);
+  color: var(--ink-3);
 }
 small {
   display: block;
@@ -79,6 +167,11 @@ button {
   border: 0;
   padding: 0;
 }
+/* Decorative SVGs must leave the whole hit area to the enclosing control. */
+button .t-icon[aria-hidden='true'],
+a .t-icon[aria-hidden='true'] {
+  pointer-events: none;
+}
 button:disabled {
   opacity: 0.55;
   cursor: default;
@@ -92,27 +185,33 @@ button:not(.t-button):enabled:hover {
   text-underline-offset: 4px;
 }
 button.t-button {
-  min-height: 38px;
-  padding-inline: 17px;
-  border-radius: 8px;
+  min-height: 44px;
+  padding-inline: 22px;
+  border-radius: 999px;
   font-weight: 600;
 }
 button.t-button--theme-primary.t-button--variant-base {
-  background: var(--taxi);
-  border-color: var(--taxi);
-  color: var(--ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 button.t-button--theme-primary.t-button--variant-base:enabled:hover {
-  background: var(--pressed);
-  border-color: var(--pressed);
+  background: var(--accent-down);
+  border-color: var(--accent-down);
+}
+button.t-button--theme-danger.t-button--variant-base {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-danger);
 }
 button.t-button--variant-outline {
   border-color: var(--border);
   color: var(--ink);
-  background: white;
+  background: var(--surface);
 }
 button.t-button--variant-outline:enabled:hover {
   border-color: var(--ink);
+  background: var(--raised);
 }
 label {
   display: grid;
@@ -125,11 +224,11 @@ select,
 textarea {
   min-width: 0;
   max-width: 100%;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
-  padding: 8px 12px;
-  border-radius: 8px;
-  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--radius-s);
+  min-height: 44px;
   font-weight: 400;
   font-size: 14px;
 }
@@ -148,7 +247,23 @@ input:not(.t-input__inner):focus,
 select:focus,
 textarea:focus {
   border-color: var(--ink);
-  outline: 3px solid var(--tint);
+  outline: 3px solid var(--accent-tint);
+}
+.t-input {
+  height: 44px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  border-color: var(--border);
+}
+.t-input__inner {
+  color: var(--ink);
+}
+.t-input:hover,
+.t-input--focused {
+  border-color: var(--ink);
+}
+.t-input--focused {
+  box-shadow: 0 0 0 3px var(--accent-tint);
 }
 .layout {
   display: grid;
@@ -157,15 +272,15 @@ textarea:focus {
   min-height: 100vh;
 }
 .mast {
-  grid-column: 1 / -1;
-  background: white;
-  box-shadow: 0 1px 0 var(--line);
+  grid-column: 2;
+  background: var(--canvas);
   position: sticky;
   top: 0;
   z-index: 4;
   display: flex;
   align-items: center;
-  padding-right: 28px;
+  gap: 4px;
+  padding-inline: 30px;
 }
 .identity,
 .logout,
@@ -181,73 +296,158 @@ nav a {
   letter-spacing: 0.4px;
 }
 .identity img {
-  background: white;
+  background: var(--surface);
   padding: 3px;
   border-radius: 50%;
 }
-.mast-label {
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--muted);
-  margin-left: 22px;
+.notifications,
+.operator .t-icon {
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  font-size: 18px;
+}
+.notifications {
+  position: relative;
+  margin-inline: 12px;
+}
+.notifications i {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  background: var(--danger);
+  border-radius: 50%;
+}
+.mast .logout:not(.operator) {
+  min-width: 40px;
+  justify-content: center;
+}
+.mast .operator .t-icon {
+  background: var(--accent-tint);
+  padding: 9px;
+  width: 37px;
+  height: 37px;
+  border-radius: 13px;
+  color: var(--accent-ink);
+}
+.operator span {
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.operator::before {
+  content: '';
+  width: 1px;
+  height: 24px;
+  background: var(--border);
+  margin-right: 8px;
 }
 .mast-gap {
   flex: 1;
 }
 .logout {
   min-height: 44px;
-  margin-left: 20px;
+  padding-inline: 6px;
   font-size: 14px;
   font-weight: 600;
   gap: 7px;
+  border-radius: 999px;
+}
+.logout:enabled:hover {
+  background: var(--surface);
 }
 .logout .t-icon {
   font-size: 18px;
 }
 .mast .identity {
-  width: var(--rail);
-  height: 100%;
-  padding-left: 17px;
-  background: var(--navy);
-  color: white;
-  gap: 8px;
+  display: none;
+}
+nav .identity {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+  height: 84px;
+  padding-left: 6px;
+  font-size: 18px;
+}
+nav .identity img {
+  padding: 0;
+}
+
+.theme-switch {
+  display: inline-flex;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.theme-switch button {
+  min-height: 42px;
+  min-width: 44px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 999px;
+  color: var(--ink-2);
+}
+.theme-switch button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.theme-switch button:enabled:hover {
+  text-decoration: none;
 }
 nav {
-  background: var(--navy);
-  scrollbar-color: #526070 var(--navy);
-  padding: 8px 12px 18px;
+  grid-column: 1;
+  grid-row: 1 / 3;
+  background: var(--surface);
+  scroll-padding-top: 84px;
+  scrollbar-color: var(--border) transparent;
+  scrollbar-width: thin;
+  padding: 0 16px 18px;
   position: sticky;
-  top: var(--bar);
-  height: calc(100vh - var(--bar));
+  top: 0;
+  height: 100vh;
   overflow: auto;
 }
 nav a {
-  color: #dce4ed;
+  color: var(--ink-2);
   text-decoration: none;
-  gap: 11px;
-  padding: 9px 13px;
-  margin-bottom: 2px;
-  border-radius: 8px;
+  gap: 13px;
+  min-height: 39px;
+  padding: 8px 14px;
+  margin-bottom: 3px;
+  border-radius: 14px;
+  font-weight: 550;
 }
 .rail-label {
-  margin: 16px 13px 4px;
-  font-size: 12px;
+  margin: 18px 14px 6px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: #9fb0c3;
+  color: var(--ink-3);
 }
 .rail-label:first-child {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 nav .t-icon {
-  font-size: 17px;
+  font-size: 18px;
 }
 nav a:hover {
-  background: #2d3b4b;
+  background: var(--raised);
+  color: var(--ink);
 }
 nav a.selected {
-  background: var(--taxi);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 700;
 }
 .badge {
@@ -256,26 +456,32 @@ nav a.selected {
     600 12px/20px system-ui,
     sans-serif;
   background: var(--danger);
-  color: white;
+  color: var(--on-danger);
   border-radius: 10px;
   padding: 0 6px;
   min-width: 20px;
   text-align: center;
 }
+nav [href$='/applications'] .badge {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+}
 .badge.quiet {
-  background: #e7edf6;
+  background: var(--raised);
   color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 a.sos-banner {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 0 0 20px;
-  padding: 12px 16px;
-  border-radius: 8px;
-  background: #ffedeb;
-  color: #a3262e;
-  font-weight: 650;
+  padding: 14px 20px;
+  border-radius: 16px;
+  background: var(--danger-tint);
+  border: 2px solid var(--danger);
+  color: var(--danger);
+  font-weight: 700;
   text-decoration: none;
 }
 a.sos-banner .t-icon {
@@ -286,8 +492,13 @@ a.sos-banner:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.work > header > .t-button {
+  min-width: auto;
+  min-height: 40px;
+  padding-inline: 18px;
+}
 .work {
-  padding: 20px clamp(18px, 2vw, 36px) 40px;
+  padding: 10px 30px 40px;
   min-width: 0;
   width: 100%;
   max-width: 1610px;
@@ -303,26 +514,27 @@ footer {
 }
 header {
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 header p {
-  font-size: 14px;
+  font-size: 12px;
   margin-top: 5px;
 }
 .card,
 dialog {
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 20px;
-  box-shadow: 0 2px 5px #24395205;
+  background: var(--surface);
+  color: var(--ink);
+  border: 0;
+  border-radius: var(--radius-l);
+  padding: 24px;
+  box-shadow: var(--shadow);
 }
 .records {
   padding: 0;
-  overflow-x: auto;
+  overflow-x: clip;
 }
 .records .tools {
-  padding: 18px 20px;
+  padding: 20px 24px;
 }
 .records .tools input {
   flex: 1 1 140px;
@@ -335,28 +547,50 @@ table {
 td,
 th {
   text-align: left;
-  padding: 13px 12px;
+  padding: 14px 12px;
   border-bottom: 1px solid var(--line);
   max-width: 340px;
   overflow-wrap: anywhere;
 }
 th {
-  background: #f5f7fa;
-  color: #526176;
-  font-size: 14px;
+  background: var(--raised);
+  color: var(--ink-3);
+  font-size: 12px;
   white-space: nowrap;
   font-weight: 600;
 }
+.records thead th {
+  position: sticky;
+  top: var(--bar);
+  z-index: 1;
+}
+.records thead th:first-child {
+  border-radius: 10px 0 0 10px;
+}
+.records thead th:last-child {
+  border-radius: 0 10px 10px 0;
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
 td:first-child,
 th:first-child {
-  padding-left: 22px;
+  padding-left: 24px;
 }
 td:last-child,
 th:last-child {
-  padding-right: 22px;
+  padding-right: 24px;
 }
 tbody tr:hover {
-  background: #f7faff;
+  background: var(--raised);
+}
+tbody tr.flag {
+  background: var(--danger-tint);
+}
+tbody tr.selected,
+tbody tr[aria-selected='true'] {
+  background: var(--select-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 td.actions {
   white-space: nowrap;
@@ -371,14 +605,15 @@ footer button,
 dialog form button:not(.t-button) {
   font-size: 14px;
   font-weight: 550;
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: var(--canvas);
+  padding: 6px 14px;
+  min-height: 38px;
+  border-radius: 999px;
+  background: var(--raised);
   border: 1px solid var(--line);
 }
 .actions button:first-child {
-  color: var(--link);
-  background: #edf4fe;
+  color: var(--info);
+  background: var(--info-tint);
   border-color: transparent;
 }
 .actions button + button {
@@ -388,7 +623,7 @@ dialog form button:not(.t-button) {
 .actions button.danger,
 dialog form button.danger {
   color: var(--danger);
-  background: #fff2ef;
+  background: var(--danger-tint);
 }
 .empty {
   text-align: center;
@@ -396,7 +631,7 @@ dialog form button.danger {
 }
 footer {
   justify-content: flex-end;
-  padding: 16px 20px;
+  padding: 16px 24px;
   font-size: 14px;
 }
 dialog {
@@ -404,8 +639,9 @@ dialog {
   color: inherit;
   max-height: 90dvh;
 }
+/* The scrim sits outside the themed tree in some browsers, so it keeps a literal colour. */
 dialog::backdrop {
-  background: #12273f66;
+  background: #0c0c0e99;
 }
 dialog header {
   border-bottom: 1px solid var(--line);
@@ -432,10 +668,19 @@ dd {
 .settings {
   max-width: 720px;
 }
-[role='alert']:not(.sos-notice) {
+[role='alert']:not(.sos-notice, .sos-alert) {
   margin: 12px 0;
   padding: 12px 16px;
-  background: #fff0e1;
-  color: #8c370b;
-  border-radius: 8px;
+  background: var(--accent-tint);
+  color: var(--warn);
+  border-radius: var(--radius-s);
+}
+.sos-alert {
+  margin: 12px 0;
+  padding: 14px 20px;
+  background: var(--danger-tint);
+  border: 2px solid var(--danger);
+  color: var(--danger);
+  font-weight: 650;
+  border-radius: 16px;
 }

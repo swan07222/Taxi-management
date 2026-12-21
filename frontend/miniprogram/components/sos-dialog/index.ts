@@ -18,6 +18,10 @@ Component({
         if (!this.data.closed) this.setData({ address })
       })
     },
+    // Removed without a choice (for example the page closed it): a late address must not repaint it.
+    detached() {
+      this.data.closed = true
+    },
   },
   methods: {
     decide(e: WechatMiniprogram.TouchEvent) {

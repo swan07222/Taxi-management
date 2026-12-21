@@ -17,9 +17,9 @@ test('a read that never answers fails with a retryable error', async () => {
 test('the waiting screen counts down once and empties its bar with it', () => {
   const at = Date.now()
   const half = passenger.waitingTimes({ createdAt: at - 60000, expiresAt: at + 60000 })
-  assert.deepEqual(half, { remaining: '1:00', progress: 50, checking: false })
+  assert.deepEqual(half, { remaining: '1:00', checking: false })
   const over = passenger.waitingTimes({ createdAt: at - 120000, expiresAt: at - 1000 })
-  assert.deepEqual(over, { remaining: '0:00', progress: 0, checking: true })
+  assert.deepEqual(over, { remaining: '0:00', checking: true })
 })
 const shown = (extra) =>
   driver.present({
@@ -84,6 +84,19 @@ test('an incoming call maps the pickup, and the driver once they are apart', () 
   assert.equal(apart.points.length, 2)
   assert.equal(shown({ spotlight: '' }).focusMap, null)
 })
+test('the driver dashboard shows units and distinguishes unavailable totals from zero', () => {
+  const partial = shown()
+  assert.equal(partial.radius, '2.5 公里')
+  assert.equal(partial.todayFare, '—')
+  assert.equal(partial.todayKm, '—')
+  const totals = shown({ session: { ...session, driver: { dailyFare: 12650, dailyMeters: 42825 } } })
+  assert.equal(totals.todayFare, '126.50')
+  assert.equal(totals.todayKm, '42.8')
+  const zero = shown({ session: { ...session, driver: { dailyFare: 0, dailyMeters: 0 } } })
+  assert.equal(zero.todayFare, '0.00')
+  assert.equal(zero.todayKm, '0.0')
+})
+
 test('the daily count moves out of the status line only while off duty', () => {
   assert.doesNotMatch(shown({ phase: 'offline' }).meta, /今日完成/)
   assert.match(shown().meta, /今日完成 3 单/)

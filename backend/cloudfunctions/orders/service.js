@@ -2,7 +2,7 @@
 // Booking and the order lifecycle: create, the read view and the state transitions.
 // All repository calls in one invocation use the same transaction.
 // No data from the simulator, client identity, price or clock is trusted.
-const { leaseMs, tripReviewAfter, dayStart } = require('./contracts')
+const { leaseMs, tripReviewAfter, dayStart, driftMeters } = require('./contracts')
 const {
   change,
   active,
@@ -18,9 +18,9 @@ const { requireTerms } = require('./terms')
 const { check } = require('./errors')
 const { roadFactor, adjustmentInput, driverExtras, maxExtraTotal } = require('./fare')
 const { cancelFault, passengerDefaults } = require('./quality')
-const { risk } = require('./areas')
+const { risk, maxSpeed, jumpSlackMeters } = require('./areas')
 const { rulesAt, rulesFor, options } = require('./config')
-const { settle, ruleOf } = require('./trips')
+const { settle, ruleOf, lastLeg } = require('./trips')
 const { bumpDriver, bumpPassenger, raise } = require('./scores')
 const { assignNext } = require('./assign')
 const { place, decode, driverView, result, recent, finish, expire, bookingSettings } = require('./model')
@@ -132,7 +132,7 @@ async function handle(repo, uid, input, clock = Date.now) {
     if (handedBack?.redispatch && handedBack.reason === input.reason) return result(o)
   }
   const party = await partyOf(repo, uid, user, o, action)
-  if (action === 'get') return view(repo, o, party, clock())
+  if (action === 'get') return view(repo, o, party, clock(), input.routeAfter)
   return transition(repo, uid, user, o, party, input, clock)
 }
 // Who is asking: the passenger who booked, or a driver (any driver may try to accept a call;
@@ -156,11 +156,16 @@ async function partyOf(repo, uid, user, o, action) {
 }
 
 // The position 已到达 is checked against: the location sent with the request when it agrees with the
-// last report, otherwise the last report while it is fresh.
+// last report, otherwise the last report while it is fresh. Without a fresh report the sent location
+// counts only if the car could have driven there since the last report.
 function arrivalPlace(presence, location, now) {
-  const fresh =
-    presence?.location && presence.lastSeenAt >= now - leaseMs ? place(presence.location, '司机位置') : null
-  if (location && validPlace(location) && (!fresh || distance(fresh, location) < 1000)) return location
+  const last = presence?.location ? place(presence.location, '司机位置') : null
+  const fresh = last && presence.lastSeenAt >= now - leaseMs ? last : null
+  if (location && validPlace(location)) {
+    if (fresh) return distance(fresh, location) < 1000 ? location : fresh
+    const reach = (Math.max(0, now - (presence?.lastSeenAt || now)) / 1000) * maxSpeed + jumpSlackMeters
+    if (last && distance(last, location) <= reach + 1000) return location
+  }
   return fresh
 }
 const changedFields = [
@@ -176,13 +181,18 @@ const changedFields = [
   'reason',
 ]
 // Only a new acceptance needs to read booking settings and check assignment ownership.
-async function acceptanceRadius(repo, user, o, driver, papers, location, clock) {
+async function acceptanceRadius(repo, user, o, driver, papers, location, clock, seenAt = 0) {
   requireTerms(user)
+  const start = clock()
   if (location && driver) {
-    check(validPlace(location) && distance(driver.place, location) < 250, '请更新司机定位', 'OUT_OF_RANGE')
+    check(
+      validPlace(location) && distance(driver.place, location) < driftMeters(seenAt || start, start),
+      '请更新司机定位',
+      'OUT_OF_RANGE',
+    )
     driver.place = location
   }
-  const settings = o.expiresAt > clock() ? await bookingSettings(repo) : null
+  const settings = o.expiresAt > start ? await bookingSettings(repo) : null
   if (settings && driver) {
     const { dispatch } = await rulesFor(repo, settings, o.areaId)
     if (dispatch.mode === 'assign')
@@ -208,15 +218,18 @@ async function transition(repo, uid, user, o, { owner, driver, presence, papers 
   check(!owner || action === 'cancel')
   const accepting = action === 'accept' && o.status === 'pending'
   const radiusMeters = accepting
-    ? await acceptanceRadius(repo, user, o, driver, papers, input.location, clock)
+    ? await acceptanceRadius(repo, user, o, driver, papers, input.location, clock, presence?.lastSeenAt)
     : 0
   const cancelReasons = action === 'cancel' && !owner ? (await options(repo)).cancelReasons : undefined
   // Acquiring order, driver and presence locks can outlast either deadline.
   const now = clock()
   if (action === 'arrive' && driver && o.status === 'accepted')
     driver.place = arrivalPlace(presence, input.location, now)
-  if (action === 'complete' && o.status === 'riding')
+  if (action === 'complete' && o.status === 'riding') {
     check(o.boardedAt > now - tripReviewAfter, '行程已超时，请联系客服结束行程', 'STATE_CHANGED')
+    // Only a position the car could have reached since the last report extends the route.
+    if (driver && validPlace(input.location)) driver.dropOff = input.location
+  }
   if (
     action === 'cancel' &&
     !owner &&
@@ -257,7 +270,12 @@ async function transitionPatch(repo, o, next, owner, driver, extras, now) {
     next.driverStalled = await stalled(repo, o, now)
     changes.driverStalled = next.driverStalled
   }
-  if (next.status === 'completed') Object.assign(changes, await settlement(repo, o, next, extras, now))
+  if (next.status === 'completed') {
+    // The driver's position at drop-off closes the metered route. Without it, the last report does.
+    const leg = lastLeg(o, driver?.dropOff, now)
+    if (leg) Object.assign(changes, leg)
+    Object.assign(changes, await settlement(repo, o, leg ? { ...next, ...leg } : next, extras, now))
+  }
   if (next.status === 'cancelled') changes.fault = await faultOf(repo, next)
   // Commit the delivery request with the reservation, before any external calls.
   const event = noticeOf(o, next, owner)

@@ -12,6 +12,7 @@
     "offer-card": "/components/offer-card/index",
     "call-takeover": "/components/call-takeover/index",
     "action-sheet": "/components/action-sheet/index",
-    "app-icon": "/components/app-icon/index"
+    "app-icon": "/components/app-icon/index",
+    "tab-dock": "/components/tab-dock/index"
   }
 }

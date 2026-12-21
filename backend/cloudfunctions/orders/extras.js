@@ -10,6 +10,7 @@ const { leaseMs } = require('./contracts')
 const { place } = require('./model')
 const { raise } = require('./scores')
 const privacy = require('./privacy')
+const throttle = require('./throttle')
 
 // Masked contact after drop-off, for lost items. Only the passenger may call; the driver may not
 // reach a former passenger.
@@ -128,8 +129,12 @@ async function share(db, uid, input) {
   })
 }
 // What a contact the passenger shared with may see: no phone numbers, no route history.
+// The share token is the permission: family members open the link without binding a phone, so no
+// user record is needed. A WeChat identity still is, and an account staff have closed stays closed.
 async function shared(db, uid, input) {
-  await member(db, uid)
+  check(typeof uid === 'string' && uid.length > 0, '账号不可用，请联系客服', 'UNAUTHENTICATED')
+  const viewer = await db.read('users', uid)
+  check(!viewer || viewer.status === 'active', '账号不可用，请联系客服', 'UNAUTHENTICATED')
   return db.runTransaction(
     async (tx) => {
       const now = Date.now()
@@ -158,9 +163,11 @@ async function shared(db, uid, input) {
     { readOnly: true },
   )
 }
-// Request: { action: 'sos', id?: orderId, location?: Place }. Either party of the order may raise
+// Request: { action: 'sos', id?: orderId, incidentId?, location?: Place }. Either party of the order may raise
 // it: the passenger of their own order, or the driver assigned to an open order. Without a usable
 // order the alert still records who raised it and where.
+const sosPerWindow = 5,
+  sosWindowMs = 10 * 60000
 async function sos(db, uid, input) {
   const id = typeof input.orderId === 'string' && !input.id ? input.orderId : input.id
   check(
@@ -173,21 +180,20 @@ async function sos(db, uid, input) {
     // The key stays private and survives erasure to suppress late replays.
     const user = await member(repo, uid)
     const where = validPlace(input.location) ? repo.point(input.location) : null
+    // Older clients send no incident ID: their alerts are not merged, but still count to the cap.
     const sosKey = input.incidentId
       ? createHash('sha256')
           .update(JSON.stringify([uid, input.incidentId]))
           .digest('hex')
       : null
-    if (sosKey) {
-      const [existing] = await repo.find('alerts', { sosKey }, { fields: ['_id'], limit: 1 })
-      if (existing) {
-        // Lock against a concurrent claim, resolution or account cleanup.
-        const row = await repo.read('alerts', existing._id)
-        if (input.freshFix && where && !row.handled && !row.locationErased && row.locationVersion < 2) {
-          await repo.update('alerts', row._id, { location: where, locationVersion: 2 })
-        }
-        return { received: true, reporter: row.reporter }
+    const [existing] = sosKey ? await repo.find('alerts', { sosKey }, { fields: ['_id'], limit: 1 }) : []
+    if (existing) {
+      // Lock against a concurrent claim, resolution or account cleanup.
+      const row = await repo.read('alerts', existing._id)
+      if (input.freshFix && where && !row.handled && !row.locationErased && row.locationVersion < 2) {
+        await repo.update('alerts', row._id, { location: where, locationVersion: 2 })
       }
+      return { received: true, reporter: row.reporter }
     }
     const driver = user.driverId ? await repo.read('drivers', user.driverId) : null
     const driverId = driver?.boundOpenid === uid ? driver._id : ''
@@ -197,6 +203,19 @@ async function sos(db, uid, input) {
     else if (order && driverId && order.driverId === driverId && active(order)) reporter = 'driver'
     else order = null
     if (!reporter) reporter = driverId && user.role === 'driver' ? 'driver' : 'passenger'
+    // Retries of one incident are merged above. Separate incidents are capped, so a looping or
+    // hostile client cannot flood the staff queue; the page still offers the 110 call.
+    const recent = await repo.find(
+      'alerts',
+      {
+        kind: 'sos',
+        reporter,
+        ...(reporter === 'driver' ? { driverId } : { passengerOpenid: uid }),
+        createdAt: repo.command.gt(now - sosWindowMs),
+      },
+      { fields: ['_id'], limit: sosPerWindow },
+    )
+    check(recent.length < sosPerWindow, '求助已多次发送，紧急情况请直接拨打 110', 'RATE_LIMITED')
     await raise(repo, {
       sosKey,
       location: where,
@@ -216,7 +235,11 @@ async function sos(db, uid, input) {
 }
 async function nickname(db, uid, input) {
   const value = String(input.nickname || '').trim()
-  check(value.length <= 20 && !/\d{5,}/.test(value), '昵称最多 20 个字，不能包含手机号', 'INVALID')
+  // Same rule as the account page: full-width digits and separators cannot hide a phone number.
+  const digits = value
+    .replace(/[\uff10-\uff19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\s\-_.·\u3000\uff0d\u2014]/g, '')
+  check(value.length <= 20 && !/\d{5,}/.test(digits), '称呼最多 20 个字，不能包含手机号', 'INVALID')
   return transact(db, async (repo) => {
     await member(repo, uid)
     await repo.update('users', uid, { nickname: value })
@@ -226,7 +249,16 @@ async function nickname(db, uid, input) {
 async function spots(db, uid, input) {
   await member(db, uid)
   check(validPlace(input.location), '参数不正确', 'INVALID')
-  const rows = await db.find('spots', { enabled: true, kind: 'pickup' }, { limit: 300 })
+  // Only spots in a box around the caller, so a city with many spots still finds the nearest.
+  const { latitude, longitude } = input.location
+  const lat = 1500 / 111195,
+    lon = lat / Math.max(0.01, Math.cos((latitude * Math.PI) / 180))
+  const box = { west: longitude - lon, south: latitude - lat, east: longitude + lon, north: latitude + lat }
+  const rows = await db.find(
+    'spots',
+    { enabled: true, kind: 'pickup', location: db.command.within(box) },
+    { limit: 300 },
+  )
   return rows
     .map((row) => ({ row, meters: distance(input.location, place(row.location, row.name)) }))
     .filter((x) => x.meters <= 1500)
@@ -292,6 +324,7 @@ function directions(from, to, key) {
     req.on('error', reject)
   })
 }
+const routeLimitMeters = 100000
 async function route(db, uid, input) {
   await member(db, uid)
   check(validPlace(input.from) && validPlace(input.to), '参数不正确', 'INVALID')
@@ -300,7 +333,9 @@ async function route(db, uid, input) {
     meters: Math.round(distance(input.from, input.to)),
   }
   const key = process.env.TENCENT_MAP_KEY
-  if (!key) return straight
+  // Trips in this service are local: a far destination gets the straight line, not a paid lookup.
+  if (!key || straight.meters > routeLimitMeters) return straight
+  await throttle.shared(db, 'route:' + uid, 20, 60000)
   try {
     return await directions(input.from, input.to, key)
   } catch {

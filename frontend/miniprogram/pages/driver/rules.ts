@@ -34,18 +34,31 @@ export const restMinutes = 20
 export function restedSince(pausedAt: number, now: number) {
   return now - (pausedAt || 0) >= restMinutes * 60000
 }
+// The hint above the cancel reasons names only the reasons that really hand the call back.
+export function cancelHint(options: string[], handBack: string[]) {
+  const named = handBack.filter((r) => options.includes(r))
+  return (
+    '请选择原因，取消后将通知乘客。' + (named.length ? named.join('或') + '时，这单会转给其他司机。' : '')
+  )
+}
 // What the page does when a refresh fails. `outdated` means the driver moved while the request ran,
 // so the error belongs to an older position and is ignored.
+// `papers` means a paper expired during the shift; `moving` means the server's last stored position
+// lags the live one (a fast car between reports), so the offers are kept and asked for again shortly.
 export type Failure =
   | { kind: 'reassigned' }
   | { kind: 'ignore' }
+  | { kind: 'papers' }
+  | { kind: 'moving' }
   | { kind: 'show'; retry: boolean; leave: '' | '/pages/entry/index' | '/pages/passenger/index' }
 export function refreshFailure(
   code: string,
   state: { hasOrder: boolean; listening: boolean; outdated: boolean },
 ): Failure {
   if (state.hasOrder && code === 'FORBIDDEN') return { kind: 'reassigned' }
+  if (code === 'PAPERS_EXPIRED') return { kind: 'papers' }
   if (state.listening && state.outdated) return { kind: 'ignore' }
+  if (state.listening && !state.hasOrder && code === 'OUT_OF_RANGE') return { kind: 'moving' }
   return {
     kind: 'show',
     retry: code === 'STATE_CHANGED',

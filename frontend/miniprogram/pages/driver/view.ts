@@ -42,8 +42,13 @@ export function present(input: {
   dutyHours?: number
   gpsAt?: number
   pausedAt?: number
+  // A paper expired during the shift: the server refuses calls until it is updated.
+  papersExpired?: boolean
+  // WeChat location permission is off, as opposed to a slow or missing GPS fix.
+  locationDenied?: boolean
 }) {
   const { session, phase, order, offers, spotlight, current, updatedAt, connection, now } = input
+  const expired = !!input.papersExpired || !!session.driver?.papers?.expired.length
   const seconds = updatedAt ? Math.floor((Date.now() - updatedAt) / 1000) : -1
   const stale = seconds > 45
   const separate = order && current && distance(current, order.pickup) > 25
@@ -73,22 +78,26 @@ export function present(input: {
       ),
     ),
     urgent: deadline(o) - now <= 30000,
-    estimate: o.estimate ? meters(o.estimate.meters) + ' · 约 ' + yuan(o.estimate.fare) + ' 元' : '',
+    estimate: o.estimate ? meters(o.estimate.meters) + ' · 约 ¥' + yuan(o.estimate.fare) : '',
     note: o.note || '',
     // Assigned calls read 接单 and can be declined; open calls are grabbed.
     assigned: !!o.assignedUntil && o.assignedUntil > now,
   }))
   const called = offers.find((o) => o.id === spotlight && deadline(o) > now)
   const at = called?.location && { ...called.location, name: called.pickup }
+  // Calls stop for expired papers, not for a lost connection, so the line says so.
+  const blocked = !!input.papersExpired && phase === 'listening'
   const status = input.locationOff
-    ? { tone: 'warn', text: '定位中断' }
+    ? { tone: 'warn', text: input.locationDenied ? '定位未授权' : '定位中断' }
     : phase === 'offline'
       ? { tone: 'idle', text: '已收车' }
       : phase === 'paused'
         ? { tone: 'idle', text: '休息中' }
-        : connection
-          ? { tone: 'warn', text: '正在重连' }
-          : { tone: 'live', text: '正在听单' }
+        : blocked
+          ? { tone: 'warn', text: '证照已过期' }
+          : connection
+            ? { tone: 'warn', text: '正在重连' }
+            : { tone: 'live', text: '正在听单' }
   return {
     phase,
     ...status,
@@ -99,11 +108,11 @@ export function present(input: {
       (phase === 'offline' || phase === 'paused'
         ? ''
         : ' · 今日完成 ' + (session.driver?.count || 0) + ' 单'),
-    daily:
-      session.driver?.dailyFare != null && session.driver.dailyMeters != null
-        ? '今日车费 ' + yuan(session.driver.dailyFare) + ' 元 · ' + meters(session.driver.dailyMeters)
-        : '今日车费和里程暂不可用',
+    todayFare: session.driver?.dailyFare == null ? '—' : yuan(session.driver.dailyFare),
+    todayKm: session.driver?.dailyMeters == null ? '—' : (session.driver.dailyMeters / 1000).toFixed(1),
+    radius: meters(session.radius),
     gps: input.gpsAt ? '最近定位 ' + new Date(input.gpsAt).toTimeString().slice(0, 8) : '等待定位更新',
+    gpsWaiting: !input.gpsAt,
     rest: input.pausedAt
       ? '已休息 ' +
         Math.max(0, Math.floor((Date.now() - input.pausedAt) / 60000)) +
@@ -112,7 +121,7 @@ export function present(input: {
         ' 分钟'
       : '',
     today: session.driver?.count || 0,
-    papers: session.driver?.papers?.expired.length
+    papers: expired
       ? '证照已过期，更新并通过审核后才能接单'
       : session.driver?.papers?.expiring.length
         ? '证照即将到期，请及时更新'
@@ -123,11 +132,22 @@ export function present(input: {
         ? {
             latitude: current.latitude,
             longitude: current.longitude,
-            markers: [{ id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 }],
+            markers: [
+              {
+                id: 2,
+                ...current,
+                iconPath: '/assets/driver.png',
+                width: 25,
+                height: 44,
+                anchor: { x: 0.5, y: 0.5 },
+              },
+            ],
           }
         : null,
+    // On duty with expired papers: the papers card and a 收车 action replace the reconnect prompt.
+    papersExpired: !!input.papersExpired && (phase === 'listening' || phase === 'paused'),
     note:
-      phase !== 'listening' || connection || input.locationOff
+      phase !== 'listening' || connection || input.locationOff || blocked
         ? ''
         : stale
           ? '正在刷新…'
@@ -136,6 +156,7 @@ export function present(input: {
             : '请保持本页打开，锁屏可能错过叫车',
     connection,
     locationOff: input.locationOff,
+    locationDenied: !!input.locationDenied,
     offers: cards,
     focus: cards.find((c) => c.id === spotlight) || null,
     // Kept apart from `focus`, whose countdown changes every second, so the map is not redrawn with it.
@@ -146,7 +167,16 @@ export function present(input: {
           markers: [
             { id: 1, ...at, iconPath: '/assets/pickup.png', width: 28, height: 35 },
             ...(current && distance(current, at) > 25
-              ? [{ id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 }]
+              ? [
+                  {
+                    id: 2,
+                    ...current,
+                    iconPath: '/assets/driver.png',
+                    width: 25,
+                    height: 44,
+                    anchor: { x: 0.5, y: 0.5 },
+                  },
+                ]
               : []),
           ],
           points: current && distance(current, at) > 25 ? cameraBounds(at, current) : [],
@@ -159,7 +189,18 @@ export function present(input: {
     pickupMarkers: order
       ? [
           { id: 1, ...order.pickup, iconPath: '/assets/pickup.png', width: 28, height: 35 },
-          ...(separate ? [{ id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 }] : []),
+          ...(separate
+            ? [
+                {
+                  id: 2,
+                  ...current,
+                  iconPath: '/assets/driver.png',
+                  width: 25,
+                  height: 44,
+                  anchor: { x: 0.5, y: 0.5 },
+                },
+              ]
+            : []),
         ]
       : [],
     pickupBounds: separate ? cameraBounds(order.pickup, current) : [],
@@ -170,16 +211,21 @@ export function present(input: {
     passengerNote: order?.note || '',
     // From boarding on, the metered trip; before that the estimate for the passenger's destination.
     trip: order?.trip ? receipt(order.trip) : null,
-    estimate: order?.estimate
-      ? meters(order.estimate.meters) + ' · 约 ' + yuan(order.estimate.fare) + ' 元'
-      : '',
+    estimate: order?.estimate ? meters(order.estimate.meters) + ' · 约 ¥' + yuan(order.estimate.fare) : '',
     tripMap:
       phase === 'riding' && current
         ? {
             latitude: current.latitude,
             longitude: current.longitude,
             markers: [
-              { id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 },
+              {
+                id: 2,
+                ...current,
+                iconPath: '/assets/driver.png',
+                width: 25,
+                height: 44,
+                anchor: { x: 0.5, y: 0.5 },
+              },
               ...(order?.destination
                 ? [{ id: 3, ...order.destination, iconPath: '/assets/pickup.png', width: 28, height: 35 }]
                 : []),

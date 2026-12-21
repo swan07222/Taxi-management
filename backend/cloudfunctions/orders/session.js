@@ -130,10 +130,14 @@ async function login(db, uid) {
     'NOT_CONFIGURED',
   )
   let application = null
-  if (!driver && user.applicationId) {
-    const record = await repo.read('drivers', user.applicationId)
+  const recordId = user.driverId || user.applicationId
+  if (!driver && recordId) {
+    const record = await repo.read('drivers', recordId)
     if (record && (record.status === 'pending' || record.status === 'rejected'))
       application = { status: record.status, reason: record.reason || '' }
+    // Staff stopped this driver: the account page offers no new application.
+    else if (record && (record.status === 'disabled' || record.status === 'banned'))
+      application = { status: 'disabled', reason: record.reason || '' }
   }
   let activeId = user.activeOrderId || ''
   if (activeId) {

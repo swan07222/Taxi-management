@@ -27,6 +27,10 @@ export const places: Place[] = [
 export const radius = dispatchRadius(Number.MAX_SAFE_INTEGER)
 // v3: the demo driver starts off duty, so a fresh login lands on the passenger page.
 const key = 'jdl-demo-v3'
+// The one masked number of the demo account, on the account page and the driver profile alike.
+export const demoPhone = '139****1234'
+// Saved lists the demo keeps: enough for every screen, bounded in local storage.
+export const demoListLimit = 50
 const passenger = 'demo-rider'
 interface DemoState {
   verified: boolean
@@ -40,6 +44,8 @@ interface DemoState {
   pickup: Place
   destination: Place | null
   feedback: string[]
+  // When feedback was sent in the last minute, for the same limit as the server.
+  feedbackTimes?: number[]
   // On duty but taking a break.
   paused?: boolean
   // Driver profile extras. Older saved demos lack it and get the defaults below.
@@ -95,7 +101,7 @@ function initial(): DemoState {
       name: '王师傅',
       plate: '吉H·12345',
       model: '大众捷达',
-      phone: '138****6789',
+      phone: demoPhone,
       place: { ...places[1] },
       enabled: true,
       online: false,
@@ -130,7 +136,23 @@ export function call() {
   const now = Date.now()
   const o = newOrder('test-' + now, passenger, state.pickup, state.destination, now, timeoutOf(state))
   state.orders = [o, ...state.orders.slice(0, 99)]
-  save(state)
+  save(prune(state))
+}
+// Drop per-order extras of orders no longer kept, and cap the saved lists.
+export function prune(state: DemoState): DemoState {
+  const kept = new Set(state.orders.map((o) => o.id))
+  const only = <T>(map: Record<string, T> | undefined) =>
+    map && Object.fromEntries(Object.entries(map).filter(([id]) => kept.has(id)))
+  return {
+    ...state,
+    notes: only(state.notes),
+    extras: only(state.extras),
+    redispatched: only(state.redispatched),
+    excluded: only(state.excluded),
+    feedback: state.feedback.slice(0, demoListLimit),
+    ratings: state.ratings?.slice(0, demoListLimit),
+    tickets: state.tickets?.slice(0, demoListLimit),
+  }
 }
 function timeoutOf(s: DemoState) {
   return s.timeout && s.timeout > 0 ? s.timeout : defaultTimeout

@@ -1,7 +1,7 @@
 <view class="sos-backdrop center">
  <view class="sos-panel" aria-role="dialog" aria-label="确认紧急求助">
   <view class="t-xl">确认紧急求助？</view>
-  <view wx:if="{{preview}}" class="sos-warning wrap-text" role="alert">演示模式：不会通知平台，也不会拨号。</view>
+  <view wx:if="{{preview}}" class="sos-warning wrap-text" aria-role="alert">演示模式：不会通知平台，也不会拨号。</view>
   <view class="sos-location">
    <view class="muted t-s">当前位置</view>
    <view class="wrap-text">{{address}}</view>

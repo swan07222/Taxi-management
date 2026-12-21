@@ -234,7 +234,12 @@ defineExpose({ show })
           height="200"
           aria-label="行程轨迹"
         >
-          <polyline :points="outline(detail.sensitive.route)" fill="none" stroke="#16160f" stroke-width="2" />
+          <polyline
+            :points="outline(detail.sensitive.route)"
+            fill="none"
+            stroke="var(--ink)"
+            stroke-width="2"
+          />
         </svg>
         <p v-else class="note">没有记录到轨迹</p>
         <p v-if="detail.sensitive.privacyNumber">隐私号：{{ detail.sensitive.privacyNumber }}</p>
@@ -310,7 +315,7 @@ defineExpose({ show })
 }
 .dispatch-tools button.danger {
   color: var(--danger);
-  background: #fff2ef;
+  background: var(--danger-tint);
 }
 .dispatch-tools .tools {
   margin-bottom: 12px;

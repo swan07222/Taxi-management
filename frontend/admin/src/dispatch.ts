@@ -125,30 +125,41 @@ export function loadMap(key: string) {
   })
   return loading
 }
+// CSS variables (base.css) so the list, legend and sketch follow the day/night theme.
 export const colors: Record<Kind, string> = {
-  free: '#107349',
-  busy: '#3a59bb',
-  paused: '#83837b',
-  pending: '#c33519',
-  accepted: '#823c9f',
-  arrived: '#355367',
-  riding: '#7044a4',
+  free: 'var(--k-free)',
+  busy: 'var(--k-busy)',
+  paused: 'var(--k-paused)',
+  pending: 'var(--k-pending)',
+  accepted: 'var(--k-accepted)',
+  arrived: 'var(--k-arrived)',
+  riding: 'var(--k-riding)',
+}
+// The map renders markers from a data URI, which cannot see CSS variables: read the current values.
+function resolved(color: string) {
+  const name = /^var\((--[a-z-]+)\)$/.exec(color)?.[1]
+  return name ? getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#6f6f68' : color
 }
 export function streetMap(api: SDK, el: HTMLElement, first: Point, select: (i: number) => void) {
   const map = new api.Map(el, { center: new api.LatLng(first.latitude, first.longitude), zoom: 14 })
   const styles = Object.fromEntries(
-    Object.entries(colors).map(([kind, color]) => {
+    Object.entries(colors).map(([kind, name]) => {
+      const color = resolved(name)
+      const edge = resolved('var(--surface)')
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26"><circle cx="13" cy="13" r="11" fill="' +
         color +
-        '" stroke="white" stroke-width="3"/></svg>'
+        '" stroke="' +
+        edge +
+        '" stroke-width="3"/></svg>'
       return [
         kind,
         new api.MarkerStyle({
-          width: 26,
-          height: 26,
-          anchor: { x: 13, y: 13 },
-          src: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
+          width: kind === 'free' ? 22 : 26,
+          height: kind === 'free' ? 39 : 26,
+          anchor: kind === 'free' ? { x: 11, y: 19 } : { x: 13, y: 13 },
+          src:
+            kind === 'free' ? './driver.png' : 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
         }),
       ]
     }),

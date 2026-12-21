@@ -30,7 +30,8 @@ export interface Session {
     // Staff stopped offers to this driver.
     dispatchOff?: boolean
   }
-  application: null | { status: 'pending' | 'rejected'; reason: string }
+  // 'disabled': staff stopped this driver, so no new application is offered.
+  application: null | { status: 'pending' | 'rejected' | 'disabled'; reason: string }
   passengerOrder: string
   driverOrder: string
   radius: number
@@ -54,7 +55,8 @@ export interface Trip {
   seconds: number
   waitSeconds: number
   fare: Fare
-  // The recorded route, [longitude, latitude, time], for the people in the car only.
+  // The recorded route, [longitude, latitude, time], for the people in the car only. Sent only when
+  // the read asks with `routeAfter`, and then only the points recorded after that time.
   route?: [number, number, number][]
 }
 export interface Detail extends Ticket {
@@ -251,11 +253,12 @@ export interface Operations {
     },
     Ticket,
   ]
-  get: [{ id: string }, Detail]
+  get: [{ id: string; routeAfter?: number }, Detail]
   accept: [{ id: string; location: Place }, Ticket]
   arrive: [{ id: string; location?: Place }, Ticket]
   board: [{ id: string }, Ticket]
-  complete: [{ id: string; extras?: { amount: number; reason: string }[] }, Ticket]
+  // `location`, the driver's position at drop-off, closes the metered route.
+  complete: [{ id: string; location?: Place; extras?: { amount: number; reason: string }[] }, Ticket]
   cancel: [{ id: string; reason?: string }, Ticket]
   decline: [{ id: string; reason: string }, { declined: true }]
   contact: [{ id: string }, { phone: string; masked: boolean }]

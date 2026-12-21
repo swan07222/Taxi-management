@@ -1,7 +1,6 @@
 <view class="papers-grid">
  <view wx:for="{{kinds}}" wx:key="*this" class="paper-tile {{invalid===item?'invalid':''}}" data-kind="{{item}}" bindtap="pick" aria-role="button" aria-label="{{photos[item]?'更换':'上传'}}{{photoLabels[item]}}">
-  <image wx:if="{{photos[item]&&photos[item]!=='uploaded'}}" class="paper-image" src="{{photos[item]}}" mode="aspectFill"/>
-  <view wx:elif="{{photos[item]==='uploaded'}}" class="paper-empty done">已上传，点按更换</view>
+  <image wx:if="{{photos[item]}}" class="paper-image" src="{{photos[item]}}" mode="aspectFill"/>
   <view wx:else class="paper-empty">+ 拍照或选择</view>
   <view class="paper-label">{{photoLabels[item]}}</view>
  </view>

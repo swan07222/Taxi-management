@@ -2,7 +2,7 @@
 // 指派 mode: the server offers each call to one driver at a time, best ranked first. A driver who
 // declines or does not answer in time is skipped and the call passes to the next one.
 const { leaseMs } = require('./contracts')
-const { dispatchRadius, canOffer } = require('./dispatch')
+const { dispatchRadius, canOffer, distance } = require('./dispatch')
 const { rank } = require('./areas')
 const { check } = require('./errors')
 const { dispatchTransaction } = require('./notifications')
@@ -187,6 +187,18 @@ async function decline(db, uid, input, cloud = undefined) {
     if (await repo.read('declines', key)) return { declined: true }
     check(order.status === 'pending' && order.expiresAt > now, '这单已结束', 'STATE_CHANGED')
     const assigned = order.assignedTo === d._id
+    // Only a call this driver could have been offered: their assignment, or one near their last
+    // report. Declines exclude the driver from the next round, so other calls are left alone.
+    if (!assigned) {
+      const live = await repo.read('driverPresence', d._id)
+      const settings = await repo.read('settings', 'default')
+      const reach = dispatchRadius(settings?.radiusMeters) + 1000
+      const near =
+        live?.location &&
+        live.lastSeenAt >= now - leaseMs &&
+        distance(order.pickup, { ...live.location, name: '' }) <= reach
+      if (!near) return { declined: true }
+    }
     await repo.set('declines', key, {
       orderId: order.id,
       driverId: d._id,

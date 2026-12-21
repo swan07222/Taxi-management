@@ -15,6 +15,7 @@ const relations = new Set([
   'smsCodes',
   'smsPhones',
   'smsBudget',
+  'rateLimits',
   'declines',
   'ratings',
   'tickets',

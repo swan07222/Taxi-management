@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
+  SearchIcon,
   ChatBubbleIcon,
   ControlPlatformIcon,
   DashboardIcon,
@@ -36,6 +37,17 @@ import {
   signOut,
   sos,
 } from './session'
+import { currentPreference, setPreference, type Preference } from './theme'
+const themeChoices: [Preference, string][] = [
+  ['auto', '自动'],
+  ['light', '日间'],
+  ['dark', '夜间'],
+]
+const preference = ref<Preference>(currentPreference())
+function choose(value: Preference) {
+  preference.value = value
+  setPreference(value)
+}
 const menus = computed(() => Object.entries(sections).filter(([key]) => can(key)) as [Section, string][])
 const directory = ref<HTMLDialogElement>()
 const profile = ref<HTMLDialogElement>()
@@ -43,10 +55,10 @@ const search = ref(''),
   category = ref('')
 const groups = [
   ['运营', 'dashboard', 'dispatch'],
-  ['人员', 'applications', 'drivers', 'passengers'],
+  ['人员管理', 'applications', 'drivers', 'passengers'],
   ['订单与客服', 'orders', 'tickets', 'alerts', 'feedback'],
-  ['业务配置', 'rules', 'areas', 'announcements', 'settings'],
-  ['系统', 'staff', 'system', 'logs'],
+  ['平台配置', 'rules', 'areas', 'announcements', 'settings'],
+  ['系统管理', 'staff', 'system', 'logs'],
 ]
 // The first visible link of each group carries the group's heading in the side rail.
 const railLabels = computed(
@@ -173,17 +185,31 @@ onUnmounted(() => {
   <div v-if="shell" class="layout">
     <div class="mast">
       <Brand />
-      <span class="mast-label">运营管理后台</span>
+      <button class="find-menu" aria-label="菜单与搜索" @click="openDirectory">
+        <SearchIcon aria-hidden="true" /><span>{{
+          can('orders') && can('drivers') ? '搜索菜单、订单或司机' : '菜单与搜索'
+        }}</span>
+      </button>
       <span class="mast-gap"></span>
+      <small v-if="can('alerts')" class="live-status">{{
+        connected ? '求助实时连接正常' : '求助提醒每 5 秒轮询'
+      }}</small>
+      <router-link
+        v-if="can('alerts')"
+        to="/alerts"
+        class="notifications"
+        :aria-label="menuLabel('alerts', '异常提醒')"
+        ><NotificationIcon aria-hidden="true" /><i v-if="counts?.alerts || sos"
+      /></router-link>
       <button class="logout operator" aria-label="管理员资料" @click="profile?.showModal()">
         <UserIcon aria-hidden="true" /><span>{{ username || '管理员资料' }}</span>
       </button>
-      <button :disabled="busy" class="logout" @click="signOut">
-        <LogoutIcon aria-hidden="true" />退出登录
+      <button aria-label="退出登录" title="退出登录" :disabled="busy" class="logout" @click="signOut">
+        <LogoutIcon aria-hidden="true" />
       </button>
     </div>
     <nav aria-label="后台导航">
-      <button class="find-menu" @click="openDirectory">菜单与搜索</button>
+      <Brand />
       <div class="links" ref="navigation">
         <template v-for="[key, text] in menus" :key="key">
           <div v-if="railLabels.has(key)" class="rail-label" aria-hidden="true">
@@ -213,6 +239,18 @@ onUnmounted(() => {
       </header>
       <div class="operator-id">
         <UserIcon aria-hidden="true" /><strong>{{ username }}</strong>
+      </div>
+      <h3>界面主题</h3>
+      <div class="theme-switch" role="group" aria-label="界面主题">
+        <button
+          v-for="[value, label] in themeChoices"
+          :key="value"
+          type="button"
+          :aria-pressed="preference === value"
+          @click="choose(value)"
+        >
+          {{ label }}
+        </button>
       </div>
       <h3>可用功能</h3>
       <div class="access-list">
@@ -257,9 +295,6 @@ onUnmounted(() => {
       </template>
     </dialog>
     <main class="work">
-      <small v-if="can('alerts')" class="live-status">{{
-        connected ? '求助实时连接正常' : '求助提醒每 5 秒轮询'
-      }}</small>
       <p v-if="countFailed" role="alert">
         {{ counts ? '待处理数量更新失败，显示上次结果' : '暂时无法获取待处理数量' }}
         <button type="button" @click="poll">重试</button>

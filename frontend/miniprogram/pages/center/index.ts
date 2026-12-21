@@ -1,20 +1,27 @@
 // 司机个人中心: service score, orders taken, completion and acceptance rates, recent ratings.
-import { typeScale } from '../../services/display'
+import { isDark, pageStyle, syncTheme } from '../../services/display'
 import { request, message, toast } from '../../services/api'
 import type { DriverCenter, RatingView } from '../../shared/contracts/orders'
 
 const day = (ms: number) => new Date(ms + 8 * 3600000).toISOString().slice(5, 10)
 const page = 20
-type Shown = RatingView & { day: string; starText: string }
+type Shown = Omit<RatingView, 'tags'> & { tags: string; day: string; starText: string }
 // The server's ids ("createdAt-rank") are stable, so the last row is the cursor for the next page.
 const shown = (rows: RatingView[]): Shown[] =>
-  rows.map((r) => ({ ...r, day: day(r.createdAt), starText: '★'.repeat(r.stars) }))
+  rows.map((r) => ({
+    ...r,
+    // An array would print with ASCII commas in WXML.
+    tags: (r.tags || []).join('、'),
+    day: day(r.createdAt),
+    starText: '★'.repeat(r.stars),
+  }))
 let loadingMore = false
 // Bumped by every full reload so a late "more" page is not appended to a newer list.
 let generation = 0
 Page({
   data: {
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     ready: false,
     error: '',
     stats: null as DriverCenter | null,
@@ -24,6 +31,7 @@ Page({
     loadingMore: false,
   },
   onShow() {
+    syncTheme(this)
     void this.load()
   },
   async load() {

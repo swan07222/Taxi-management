@@ -11,7 +11,7 @@
 .avatar {
   width: 56px;
   height: 56px;
-  border-radius: 50%;
+  border-radius: 18px;
   flex: none;
 }
 .avatar-empty {
@@ -46,6 +46,7 @@
   font-size: var(--fs-s);
   line-height: 1.4;
 }
+.tag { border-radius: var(--pill); }
 .tag.on {
   background: var(--brand-tint);
   color: var(--brand);

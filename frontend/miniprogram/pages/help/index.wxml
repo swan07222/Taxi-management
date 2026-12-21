@@ -5,22 +5,23 @@
  <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
  <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
-<view wx:else class="help">
+<view wx:else class="help {{driver?'':'tab-page'}}">
+ <view wx:if="{{error}}" class="menu row" aria-role="alert"><text class="grow problem">{{error}}</text><button class="btn-text" bindtap="load">重试</button></view>
  <view class="group surface">
   <view class="menu t-l">常见问题</view>
   <view wx:for="{{faq}}" wx:key="q" class="faq" aria-role="button" aria-expanded="{{open===index}}" data-i="{{index}}" bindtap="toggle">
-   <view class="row between"><text class="grow">{{item.q}}</text><text class="muted" aria-hidden="true">{{open===index?'收起':'展开'}}</text></view>
+   <view class="row between"><view class="tile"><app-icon name="help" size="19px"/></view><text class="grow">{{item.q}}</text><text class="muted" aria-hidden="true">{{open===index?'收起':'展开'}}</text></view>
    <view wx:if="{{open===index}}" class="muted t-s wrap-text answer">{{item.a}}</view>
   </view>
   <view wx:if="{{!faq.length}}" class="menu muted">暂无常见问题</view>
  </view>
  <view class="group surface" wx:if="{{hotline}}">
-  <button class="menu row" bindtap="callHotline"><app-icon name="call" size="22px" color="var(--ink)"/><text class="grow">客服电话</text><text class="num muted">{{hotline}}</text></button>
+  <button class="menu row" bindtap="callHotline"><view class="tile"><app-icon name="call" size="20px" color="var(--ink)"/></view><text class="grow">客服电话</text><text class="num muted">{{hotline}}</text></button>
  </view>
  <view class="group surface">
   <view class="menu t-l">我的投诉与申诉</view>
   <view wx:for="{{tickets}}" wx:key="id" class="faq">
-   <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="is-status">{{item.status}}</text></view>
+   <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="ticket-{{item.tone}}">{{item.status}}</text></view>
    <view>{{item.title}}</view>
    <view class="muted t-s wrap-text">{{item.content}}</view>
    <view wx:if="{{item.result}}" class="t-s wrap-text">处理结果：{{item.result}}</view>
@@ -31,6 +32,7 @@
    </view>
   </view>
   <view wx:if="{{ticketsError}}" class="menu row"><text class="grow problem">{{ticketsError}}</text><button class="btn-text" bindtap="load">重试</button></view>
-  <view wx:elif="{{!tickets.length}}" class="menu muted">暂无记录。行程结束后可在订单页投诉。</view>
+  <view wx:elif="{{!tickets.length}}" class="menu muted">{{driver?'暂无投诉或申诉记录。':'暂无记录。行程结束后可在订单页投诉。'}}</view>
  </view>
+ <tab-dock wx:if="{{!driver}}" class="ride-dock" active="service"/>
 </view>

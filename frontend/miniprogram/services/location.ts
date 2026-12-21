@@ -48,7 +48,9 @@ export async function choose(kind: 'pickup' | 'destination' = 'pickup'): Promise
     return list[tapIndex]
   }
   const p = await wx.chooseLocation({})
-  return { name: (p.name || p.address).slice(0, 120), latitude: p.latitude, longitude: p.longitude }
+  // A dropped pin can come back with neither a name nor an address.
+  const name = (p.name || p.address || '').trim() || '地图选点'
+  return { name: name.slice(0, 120), latitude: p.latitude, longitude: p.longitude }
 }
 // Reporting continues past the visible driver page in two cases only:
 //   'alert' - a one-time call subscription, until it expires or the server consumes it;

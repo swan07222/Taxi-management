@@ -93,7 +93,7 @@ async function perform(db, uid, input, wechat, sms) {
       return nearby(db, uid, input)
     case 'reverse':
       await member(db, uid)
-      return reverse(input.location)
+      return reverse(input.location, uid, db)
     case 'history':
       return history(db, uid, input)
     case 'feedback':
@@ -131,11 +131,14 @@ async function perform(db, uid, input, wechat, sms) {
       /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean, redispatched?: boolean }} */
       const response = await dispatchTransaction(db, wechat, async (repo) => {
         const result = await handle(repo, uid, input)
-        if ((input.action === 'create' || result.redispatched) && result.status === 'pending')
+        // A read only reports that the call was handed back; the driver cancel already alerted.
+        const handedBack = input.action !== 'get' && result.redispatched
+        if ((input.action === 'create' || handedBack) && result.status === 'pending')
           repo.queueDriverAlert(result.id)
         return result
       })
-      delete response.redispatched
+      // The passenger's read keeps the flag so the page can say the call was handed back.
+      if (input.action !== 'get') delete response.redispatched
       if (response.notify) {
         delete response.notify
         try {

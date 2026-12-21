@@ -61,7 +61,7 @@ function submit() {
 <style scoped>
 .login {
   min-height: 100vh;
-  background: var(--navy);
+  background: var(--canvas);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -70,18 +70,17 @@ function submit() {
   display: grid;
   grid-template-columns: 1fr 1.08fr;
   width: min(100%, 880px);
-  background: white;
-  border-radius: 22px;
+  background: var(--surface);
+  border-radius: var(--radius-l);
   overflow: hidden;
-  box-shadow:
-    0 16px 56px #28230c0a,
-    0 0 0 1px var(--line);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
 }
 .login-brand {
   position: relative;
   isolation: isolate;
   padding: 48px 10%;
-  background: #fff9de;
+  background: var(--accent-tint);
 }
 .identity {
   font-size: 27px;
@@ -114,6 +113,7 @@ h1 {
   position: relative;
   margin-top: 12px;
   height: 48px;
+  border-radius: 999px;
   font-size: 18px;
   font-weight: 700;
 }

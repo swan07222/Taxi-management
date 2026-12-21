@@ -1,5 +1,5 @@
 // @ts-check
-const { leaseMs } = require('./contracts')
+const { leaseMs, driftMeters } = require('./contracts')
 const { validPlace, distance, dispatchRadius } = require('./dispatch')
 const { place, decode } = require('./model')
 const { requireTerms } = require('./terms')
@@ -60,8 +60,14 @@ async function duty(db, uid, { online, location }, cloud = undefined) {
 }
 async function report(db, uid, location) {
   check(validPlace(location), '无法定位', 'INVALID')
+  // Order actions lock the order before the driver. Lock a running trip first here too, so a report
+  // cannot deadlock with a passenger cancel. The unlocked reads only say which order to lock.
+  const known = await db.read('users', uid)
+  const ahead = known?.driverId ? (await db.read('drivers', known.driverId))?.activeOrderId || '' : ''
   return transact(db, async (repo, now) => {
-    const d = await driverFor(repo, uid, await repo.read('users', uid))
+    const user = await repo.read('users', uid)
+    const early = ahead ? await repo.read('orders', ahead) : null
+    const d = await driverFor(repo, uid, user)
     check(d.online, '请重新开始接单', 'STATE_CHANGED')
     const live = await repo.read('driverPresence', d._id)
     const patch = presenceUpdate(live || {}, location, now, repo.point, !live)
@@ -76,7 +82,7 @@ async function report(db, uid, location) {
     else if (Object.keys(patch).length) await repo.update('driverPresence', d._id, patch)
     // A running trip records its route from the same reports.
     if (d.activeOrderId) {
-      const row = await repo.read('orders', d.activeOrderId)
+      const row = d.activeOrderId === ahead ? early : await repo.read('orders', d.activeOrderId)
       if (row?.driverId === d._id) await record(repo, decode(row), location, now)
     }
     const tired = await fatigue(repo, d, now)
@@ -113,7 +119,11 @@ async function nearby(db, uid, { action, location }) {
     '请刷新接单状态',
     'STATE_CHANGED',
   )
-  check(live.location && distance(location, place(live.location, '')) < 250, '请更新司机定位', 'OUT_OF_RANGE')
+  check(
+    live.location && distance(location, place(live.location, '')) < driftMeters(live.lastSeenAt, now),
+    '请更新司机定位',
+    'OUT_OF_RANGE',
+  )
   // On a break, or with offers stopped by staff, the driver keeps reporting location but gets no calls.
   if (d.paused || d.dispatchEnabled === false) return []
   const mode = dispatchRules(settings, null).mode

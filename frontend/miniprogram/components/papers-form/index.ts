@@ -5,7 +5,7 @@ import { choosePhoto } from '../../services/upload'
 Component({
   options: { styleIsolation: 'apply-shared' },
   properties: {
-    photos: { type: Object, value: {} }, // kind -> local path or '已上传'
+    photos: { type: Object, value: {} }, // kind -> local path or cloud file ID
     expiry: { type: Object, value: {} }, // kind -> YYYY-MM-DD
     kinds: { type: Array, value: [...photoKinds] },
     dates: { type: Array, value: [...datedKinds] },
@@ -16,6 +16,13 @@ Component({
   lifetimes: {
     attached() {
       this.setData({ start: today(Date.now()) })
+    },
+  },
+  // A form left open overnight must not offer yesterday.
+  pageLifetimes: {
+    show() {
+      const start = today(Date.now())
+      if (start !== this.data.start) this.setData({ start })
     },
   },
   methods: {

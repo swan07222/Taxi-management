@@ -1,5 +1,5 @@
 import { now, simulator } from '../../services/api'
-import { typeScale } from '../../services/display'
+import { isDark, pageStyle, syncTheme } from '../../services/display'
 import { PassengerController } from './controller'
 import { cancelNotice } from './view'
 import { changes } from '../../services/task'
@@ -9,15 +9,22 @@ import { passengerCancelReasons, passengerLateReason } from '../../shared/domain
 import { toast } from '../../services/api'
 
 const shareTitle = '我正在乘坐金达莱出行，点击查看行程'
-// The map runs this far under the panel's rounded top, and always keeps this much in sight.
-const overlap = 26,
-  minMap = 120
-// A drag on the panel handle longer than this opens or closes it; a shorter one is a tap.
+// The map fills the whole screen under the panels. Its working centre (where the pin sits and
+// what getCenterLocation reads) moves up into the uncovered part. WeChat allows 0.25 to 0.75.
+const minCenter = 0.25,
+  maxCenter = 0.5,
+  // Room kept around both trip markers, above the floating bar and beside the screen edges.
+  framePad = { top: 110, side: 56, aboveSheet: 36 },
+  // A passenger who pans the trip map keeps their view this long before it re-frames.
+  panHold = 15000
 let ride: PassengerController
+let pannedAt = 0,
+  framed = ''
 Page({
   // Strings the first render binds into components, so they never receive null before the first paint.
   data: {
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     localPreview: !!simulator,
     ready: false,
     sosOpen: false,
@@ -34,11 +41,17 @@ Page({
     // The note for the driver stays behind a link until the passenger asks for it.
     spots: [] as string[],
     noteOpen: false,
+    // One-shot keyboard focus: true only right after 给司机捎句话 is tapped.
+    noteFocus: false,
     noted: false,
+    lookupFailed: false,
+    sentNote: '',
     // The panel over the map: closed shows the stops and the call button, open adds the extras.
     sheetOpen: false,
     doneMore: false,
-    mapBottom: 0,
+    // Pin position as a share of the map height; matches the map's centre offset.
+    centerY: 50,
+    points: [] as { latitude: number; longitude: number }[],
     ratingTags,
     complaintCategories,
     stars: 5,
@@ -55,15 +68,19 @@ Page({
         if (!Object.keys(diff).length) return
         // The extras belong to booking; every other step starts with the panel closed.
         if (diff.phase && this.data.sheetOpen) diff.sheetOpen = false
-        if (diff.phase) diff.doneMore = false
-        // The panel changes height as calling starts, which moves the middle of the map where the
-        // pulse is drawn. Bring the pickup back under it once the new layout is on screen.
-        this.setData(diff, () => this.fitMap(diff.phase === 'calling'))
+        if (diff.phase) {
+          diff.doneMore = false
+          diff.noteFocus = false
+          framed = ''
+        }
+        // Recenter on the booked pickup once the waiting screen has replaced the picker.
+        this.setData(diff, () => this.fitMap(diff.phase === 'calling', 'points' in diff))
       },
       leave: (url) => wx.reLaunch({ url }),
     })
   },
   onShow() {
+    syncTheme(this)
     void ride.show()
   },
   onHide() {
@@ -74,13 +91,15 @@ Page({
     ride.hide()
   },
   onResize() {
-    this.fitMap(false)
+    framed = ''
+    this.fitMap(false, true)
   },
-  // End the map just under the closed panel, so the pin in the map's centre is never hidden.
-  // An open panel covers more of the map for a while; the map keeps its size underneath.
-  fitMap(focus: boolean) {
+  // The map always fills the screen. In booking, move the map's centre (and the pin with it)
+  // to the middle of the part the panel leaves uncovered. On the trip map, frame the pickup,
+  // the taxi and the passenger inside that same uncovered part.
+  fitMap(focus: boolean, reframe = false) {
     const done = () => focus && this.focusPickup()
-    if (!this.data.ready || this.data.sheetOpen) return done()
+    if (!this.data.ready || this.data.sheetOpen || this.data.phase === 'calling') return done()
     wx.createSelectorQuery()
       .in(this)
       .select('.stage')
@@ -89,11 +108,42 @@ Page({
       .boundingClientRect()
       .exec((res: (WechatMiniprogram.BoundingClientRectCallbackResult | null)[]) => {
         const [stage, sheet] = res
-        if (!stage || !sheet) return done()
-        const bottom = Math.round(Math.max(0, Math.min(sheet.height - overlap, stage.height - minMap)))
-        if (Math.abs(bottom - this.data.mapBottom) < 2) return done()
-        this.setData({ mapBottom: bottom }, done)
+        if (!stage || !sheet || !stage.height) return done()
+        const visible = Math.max(0, sheet.top - stage.top)
+        if (this.data.points.length) {
+          if (reframe) this.frameTrip(stage.height - visible)
+          return done()
+        }
+        const share = Math.min(maxCenter, Math.max(minCenter, visible / 2 / stage.height))
+        const centerY = Math.round(share * 1000) / 10
+        if (Math.abs(centerY - this.data.centerY) < 0.5) return done()
+        const apply = () => this.setData({ centerY }, done)
+        const map = wx.createMapContext('map', this) as WechatMiniprogram.MapContext & {
+          setCenterOffset?: (o: { offset: number[]; success?: () => void; fail?: () => void }) => void
+        }
+        // Older clients without setCenterOffset keep the pin at the true centre.
+        if (!map.setCenterOffset) return done()
+        map.setCenterOffset({ offset: [0.5, share], success: apply, fail: done })
       })
+  },
+  // Fit the trip markers above the panel. Skipped while the passenger is looking around.
+  frameTrip(covered: number) {
+    const points = this.data.points
+    const key = JSON.stringify(points) + covered
+    if (!points.length || key === framed || Date.now() - pannedAt < panHold) return
+    framed = key
+    wx.createMapContext('trip-map', this).includePoints({
+      points,
+      padding: [framePad.top, framePad.side, Math.round(covered + framePad.aboveSheet), framePad.side],
+    })
+  },
+  tripRegion(e: { type: string; causedBy?: string; detail?: { type?: string; causedBy?: string } }) {
+    const kind = e.detail?.type || e.type
+    const cause = e.detail?.causedBy || e.causedBy
+    if (kind === 'begin' && (!cause || ['gesture', 'drag', 'scale'].includes(cause))) pannedAt = Date.now()
+  },
+  retryLookup() {
+    void ride.retryLookup()
   },
   toggleMore() {
     this.setData({ doneMore: !this.data.doneMore })
@@ -103,7 +153,7 @@ Page({
   },
   openSheet(open: boolean) {
     if (open === this.data.sheetOpen || this.data.phase !== 'idle') return
-    this.setData({ sheetOpen: open }, () => this.fitMap(false))
+    this.setData({ sheetOpen: open, ...(open ? {} : { noteFocus: false }) }, () => this.fitMap(false))
   },
   retry() {
     void ride.show()
@@ -161,7 +211,7 @@ Page({
     void ride.actions.run(() => ride.again(), ride.failed)
   },
   home() {
-    this.setData({ noteOpen: false, note: '' })
+    this.setData({ noteOpen: false, noteFocus: false, note: '' })
     ride.home()
   },
   // 取消叫车: what it costs first, then why. Backing out of either step keeps the booking.
@@ -195,7 +245,7 @@ Page({
   },
   sos() {
     if (this.data.noteOpen) wx.hideKeyboard?.()
-    this.setData({ sosOpen: true })
+    this.setData({ sosOpen: true, noteFocus: false })
   },
   decideSos(e: WechatMiniprogram.CustomEvent<SosDecision>) {
     if (!this.data.sosOpen) return
@@ -204,7 +254,10 @@ Page({
     if (e.detail.choice !== 'cancel') return emergency(() => current.sos(e.detail.location), e.detail.choice)
   },
   openNote() {
-    this.setData({ noteOpen: true })
+    this.setData({ noteOpen: true, noteFocus: true })
+  },
+  noteBlur() {
+    if (this.data.noteFocus) this.setData({ noteFocus: false })
   },
   noteInput(e: WechatMiniprogram.Input) {
     ride.note = e.detail.value
@@ -221,10 +274,9 @@ Page({
   },
   tag(e: WechatMiniprogram.TouchEvent) {
     const t = String(e.currentTarget.dataset.t)
-    const picked = this.data.picked.includes(t)
-      ? this.data.picked.filter((x) => x !== t)
-      : [...this.data.picked, t]
-    this.setData({ picked: picked.slice(0, maxRatingTags) })
+    if (this.data.picked.includes(t)) return this.setData({ picked: this.data.picked.filter((x) => x !== t) })
+    if (this.data.picked.length >= maxRatingTags) return toast('最多选 ' + maxRatingTags + ' 个标签')
+    this.setData({ picked: [...this.data.picked, t] })
   },
   commentInput(e: WechatMiniprogram.Input) {
     this.setData({ comment: e.detail.value })
@@ -237,7 +289,18 @@ Page({
     this.setData({ complaining: true, category: '', complaint: '' })
   },
   noop() {},
-  closeComplaint() {
+  // Tapping outside the sheet must not silently throw away what was typed.
+  async closeComplaint() {
+    if (this.data.busy) return
+    if (this.data.complaint.trim()) {
+      const { confirm } = await wx.showModal({
+        title: '放弃投诉？',
+        content: '已填写的内容不会保存。',
+        confirmText: '放弃',
+        cancelText: '继续填写',
+      })
+      if (!confirm) return
+    }
     this.setData({ complaining: false })
   },
   pickCategory(e: WechatMiniprogram.TouchEvent) {

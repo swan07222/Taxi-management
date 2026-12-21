@@ -239,7 +239,7 @@ img,
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--ink-3, #888);
+  color: var(--ink-3);
 }
 figcaption {
   font-size: 14px;
@@ -258,7 +258,7 @@ figcaption {
   color: var(--danger);
 }
 .hint {
-  color: var(--ink-3, #777);
+  color: var(--ink-3);
   font-size: 14px;
 }
 .changes {

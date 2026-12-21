@@ -1,0 +1,8 @@
+<view class="sc-track {{disabled?'sc-off':''}}">
+ <movable-area class="sc-area">
+  <movable-view class="sc-thumb" direction="horizontal" x="{{x}}" damping="60" friction="20" disabled="{{disabled}}" bindchange="move" bindtouchend="release">
+   <app-icon name="close" size="19px" color="var(--ink-2)"/>
+  </movable-view>
+ </movable-area>
+ <button class="sc-text" disabled="{{disabled}}" aria-label="取消叫车，需确认" bindtap="confirm"><app-icon name="chevron-right" size="14px"/>{{disabled?busy:label}}</button>
+</view>

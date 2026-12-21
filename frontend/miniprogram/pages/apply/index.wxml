@@ -19,6 +19,13 @@
  <button wx:else class="btn btn-outline" disabled="{{refreshing}}" bindtap="refresh">{{refreshing?'正在查询…':'刷新审核状态'}}</button>
  <button class="btn-text" bindtap="back">返回</button>
 </view>
+<view wx:elif="{{status==='disabled'}}" class="review surface enter">
+ <view class="t-s muted">司机申请</view>
+ <view class="t-xxl">司机资格已停用</view>
+ <view class="muted">您的司机账号已被平台停用，暂时不能重新申请。如有疑问请联系客服。</view>
+ <button class="btn btn-primary btn-xl" bindtap="service">联系客服</button>
+ <button class="btn-text" bindtap="back">返回</button>
+</view>
 <view wx:else class="application">
  <view wx:if="{{status==='rejected'}}" class="rejection wrap-text">
   <view class="t-l">请修改后重新提交</view>

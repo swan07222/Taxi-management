@@ -115,7 +115,7 @@ defineExpose({ edit })
         />
       </label>
       <svg v-if="preview" viewBox="0 0 200 200" width="160" height="160" aria-label="边界预览">
-        <polygon :points="preview" fill="#ffd10033" stroke="#16160f" stroke-width="2" />
+        <polygon :points="preview" class="preview" />
       </svg>
       <label class="checks"><input v-model="area.enabled" type="checkbox" />启用</label>
       <template v-if="area.kind !== 'blocked'">
@@ -137,3 +137,11 @@ defineExpose({ edit })
     </form>
   </dialog>
 </template>
+<style scoped>
+.preview {
+  fill: var(--accent);
+  fill-opacity: 0.2;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+</style>

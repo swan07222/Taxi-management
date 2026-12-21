@@ -2,7 +2,7 @@
 // The metered part of a booking: boarding to drop-off. The driver's location reports build the
 // route; the fare comes from the distance driven, the time and the waiting time at the pickup.
 const { computeFare, fareRuleInput, roadFactor } = require('./fare')
-const { appendLeg, trackMeters, driven, tripMeasure, risk, stoppedSince } = require('./areas')
+const { appendLeg, trackMeters, driven, tripMeasure, risk, stoppedSince, plausible } = require('./areas')
 const { raise } = require('./scores')
 
 const routeOf = (order) => (Array.isArray(order.route) ? order.route : [])
@@ -22,11 +22,32 @@ function liveFare(order, rule, now) {
     Array.isArray(order.adjustments) ? order.adjustments : [],
   )
 }
+// The first report of a trip measures from the pickup, where boarding was confirmed, so the
+// distance driven before that report is charged too. A pickup the car could not have left from in
+// the time since boarding starts the route at the report instead.
+function firstLeg(order, location, now) {
+  const p = order.pickup
+  if (!p || !(order.boardedAt <= now)) return appendLeg([], location, now)
+  const start = /** @type {[number, number, number]} */ ([p.longitude, p.latitude, order.boardedAt])
+  const leg = appendLeg([start], location, now)
+  if (leg) return leg
+  // Still at the pickup: start there, so a long stop counts from boarding.
+  if (plausible(start, location, now)) return { route: [start], meters: 0 }
+  return appendLeg([], location, now)
+}
+// At drop-off: the leg from the last recorded point to where the driver confirmed it. Returns the
+// route and distance to save, or null when there is no plausible new leg.
+function lastLeg(order, location, now) {
+  if (!location || order.status !== 'riding') return null
+  const route = routeOf(order)
+  const leg = route.length ? appendLeg(route, location, now, 1) : firstLeg(order, location, now)
+  return leg && leg.meters > 0 ? { route: leg.route, tripMeters: driven(order) + leg.meters } : null
+}
 // Called from the driver's location report while a trip is running. The order row is locked.
 async function record(repo, order, location, now) {
   if (order.status !== 'riding') return
   const route = routeOf(order)
-  const leg = appendLeg(route, location, now)
+  const leg = route.length ? appendLeg(route, location, now) : firstLeg(order, location, now)
   const patch = {}
   if (leg) {
     patch.route = leg.route
@@ -132,4 +153,4 @@ async function watchTrips(db, transact) {
   }
   return { silentTrips: raised }
 }
-module.exports = { measure, liveFare, record, settle, fatigue, ruleOf, watchTrips }
+module.exports = { measure, liveFare, record, settle, fatigue, ruleOf, watchTrips, lastLeg }

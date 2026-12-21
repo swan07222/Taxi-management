@@ -1,52 +1,11 @@
-/* Two rows in one card on the panel: where to be picked up, then where to go. */
-.pr-pickup {
-  border-bottom: 1px solid var(--line);
-}
-.pr-button {
-  width: 100%;
-  min-height: 56px;
-  gap: 12px;
-  padding: 8px 0;
-  color: var(--ink);
-}
-.pr-pressed {
-  background: var(--canvas);
-}
-/* Reserve room for the change action when a landmark wraps. */
-.pr-text {
-  min-width: 0;
-}
-.pr-address {
-  font-size: var(--fs-xl);
-  font-weight: 800;
-  line-height: 1.35;
-}
-.pr-change {
-  flex: none;
-  color: var(--ink-2);
-}
-.pr-prompt {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.pr-value {
-  font-size: calc(var(--fs-l) + 1px);
-  font-weight: 700;
-  min-width: 0;
-  max-width: 100%;
-}
-.pr-clear {
-  flex: none;
-  width: 44px;
-  height: 44px;
-}
-@media (max-width: 360px), (max-height: 680px) {
-  .pr-button { min-height: 48px; gap: 8px; padding: 4px 0; }
-}
-.pr-empty { font-size: var(--fs-l); font-weight: 400; color: var(--ink-3); }
-.pr-address {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
+.pr-row { position: relative; }
+.pr-button { min-height: 62px; padding: 8px 0; gap: 13px; }
+.pr-pressed { background: var(--pressed); }
+.pr-label { font-size: calc(var(--fs-s) - 2px); }
+.pr-address { font-size: calc(var(--fs-m) + 1px); font-weight: 650; line-height: 1.4; margin-top: 3px; }
+.pr-clear { width: 44px; min-height: 44px; }
+.pr-last::before { content: ''; position: absolute; top: 0; left: 27px; right: 0; border-top: 1px dashed var(--border); }
+.pr-first::after, .pr-last::after { content: ''; position: absolute; left: 6px; border-left: 1px dashed var(--ink-3); height: calc(50% - 8px); pointer-events: none; }
+.pr-first::after { bottom: 0; }
+.pr-last::after { top: 0; }
+@media (max-height: 650px) { .pr-button { min-height: 50px; padding: 4px 0; } }

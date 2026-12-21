@@ -5,8 +5,9 @@
  <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
  <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
-<view wx:else class="center-page">
- <view class="score surface">
+<view wx:else class="center-page tab-page">
+ <view class="score surface {{dark?'score-night':''}}">
+  <image class="score-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
   <view class="muted">服务分</view>
   <view class="score-value num">{{stats.score}}</view>
   <view class="muted t-s">评价 {{stats.rating||'—'}} 分 · {{stats.ratingCount}} 条</view>
@@ -31,10 +32,11 @@
   <view class="menu t-l">乘客评价</view>
   <view wx:for="{{ratings}}" wx:key="id" class="rule">
    <view class="row between"><text class="star">{{item.starText}}</text><text class="muted t-s num">{{item.day}}</text></view>
-   <view wx:if="{{item.tags.length}}" class="t-s">{{item.tags}}</view>
+   <view wx:if="{{item.tags}}" class="t-s">{{item.tags}}</view>
    <view wx:if="{{item.comment}}" class="muted t-s wrap-text">{{item.comment}}</view>
   </view>
   <view wx:if="{{!ratings.length}}" class="menu muted">暂无评价</view>
   <button wx:if="{{more}}" class="btn-text" disabled="{{loadingMore}}" bindtap="more">{{loadingMore?'正在加载…':'加载更多'}}</button>
  </view>
+ <tab-dock driver class="ride-dock" active="service"/>
 </view>

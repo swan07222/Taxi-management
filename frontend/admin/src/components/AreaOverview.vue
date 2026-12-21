@@ -87,8 +87,8 @@ svg {
   height: clamp(168px, 24vw, 310px);
   border-radius: 10px;
   background:
-    radial-gradient(#d5dfeb 1px, transparent 1px) 0 0/16px 16px,
-    #f5f8fb;
+    radial-gradient(var(--map-grid) 1px, transparent 1px) 0 0/16px 16px,
+    var(--map-bg);
 }
 polygon,
 circle {
@@ -106,7 +106,7 @@ circle {
   color: var(--success);
 }
 .key {
-  color: #966100;
+  color: var(--warn);
 }
 .blocked {
   color: var(--danger);

@@ -3,10 +3,10 @@
 //   listening <-> paused (休息: on duty, location still reported, no calls)
 import { codeOf, message, now, request, toast, watchOffers, watchOrder } from '../../services/api'
 import { active, cellsAround, distance } from '../../shared/domain/dispatch'
-import { endedNotice, offRoute, openOffers, phaseOf, refreshFailure, restedSince } from './rules'
+import { deadline, endedNotice, offRoute, openOffers, phaseOf, refreshFailure, restedSince } from './rules'
 import type { Phase } from './rules'
 import type { Detail, Offer, Session } from '../../shared/contracts/orders'
-import { DutyTracker, position } from '../../services/location'
+import { DutyTracker, locationDenied, position } from '../../services/location'
 import { Alerts, announce } from '../../services/alerts'
 import { call, sendSos } from '../../services/device'
 import { signIn } from '../../services/session'
@@ -23,6 +23,8 @@ export interface View {
 
 const dutyKey = 'driver-duty-since'
 const pauseKey = 'driver-paused-at'
+// A remembered position older than this is not sent as the driver's place.
+const freshFix = 30000
 function storedDuty() {
   const since = wx.getStorageSync(dutyKey)
   return typeof since === 'number' && since > 0 ? since : 0
@@ -32,8 +34,11 @@ export class DriverController {
   order: Detail | null = null
   readonly actions: Actions
   private offers: Offer[] = []
+  // The offers were dropped for a lost connection, a lost fix or a reload, not because a call ended.
+  offersCleared = false
   private spotlight = ''
-  private current: Place | null = null
+  private here: Place | null = null
+  private hereAt = 0
   private gpsAt = 0
   private pausedAt = Number(wx.getStorageSync(pauseKey)) || 0
   private updatedAt = 0
@@ -43,6 +48,8 @@ export class DriverController {
   alertUntil = 0
   private connection = ''
   private locationOff = false
+  private locationDenied = false
+  private papersExpired = false
   private positionRevision = 0
   private presenceLost = false
   private route: { latitude: number; longitude: number }[] = []
@@ -85,12 +92,21 @@ export class DriverController {
   get phase(): Phase {
     return phaseOf(this.order, this.online, !!this.session?.driver?.paused)
   }
+  // The last known position, stamped with when it was learned.
+  private get current() {
+    return this.here
+  }
+  private set current(point: Place | null) {
+    this.here = point
+    this.hereAt = point ? Date.now() : 0
+  }
   private tick() {
     if (this.phase === 'paused') return this.paint()
     if (this.phase !== 'listening') return
     const fresh = openOffers(this.offers, now())
     if (fresh.length < this.offers.length) {
       this.offers = fresh
+      this.offersCleared = false
       if (this.spotlight && !fresh.some((o) => o.id === this.spotlight)) {
         this.spotlight = ''
         this.alerts.quiet()
@@ -115,6 +131,8 @@ export class DriverController {
         updatedAt: this.updatedAt,
         connection: this.connection,
         locationOff: this.locationOff,
+        locationDenied: this.locationDenied,
+        papersExpired: this.papersExpired,
         sound: this.alerts.sound,
         firstRun: !this.guided,
         polling: !this.feed.active && !!this.updatedAt,
@@ -140,13 +158,17 @@ export class DriverController {
       if (!s.driver) return this.view.leave('/pages/passenger/index')
       const restored = s.driverOrder ? await request('get', { id: s.driverOrder }) : null
       if (this.epoch.stale(token)) return
+      const previous = this.order
       this.session = s
       if (!s.driver.online || s.driverOrder) this.alertUntil = 0
       this.order = restored
-      if (!restored || restored.status !== 'riding') this.dropRoute()
+      // Keep a planned route while the same trip is in the same step; any change plans again.
+      if (!restored || previous?.id !== restored.id || previous.status !== restored.status) this.dropRoute()
+      this.papersExpired = !!s.driver.papers?.expired.length
       this.dutySince = storedDuty()
       if (s.driver.online && !this.dutySince) this.startDuty(Date.now())
       if (!s.driver.online) this.startDuty(0)
+      this.syncPause(!!s.driver.online && !!s.driver.paused)
       this.network.ready()
       this.connection = ''
       this.current = null
@@ -162,9 +184,23 @@ export class DriverController {
       if (this.online) await this.track()
     } catch (e) {
       if (this.epoch.stale(token)) return
-      this.view.render({ ready: false, error: message(e) })
+      if (this.session) {
+        // Once loaded, keep the shift or trip on screen, with its emergency button, and say what failed.
+        this.connection = message(e)
+        this.view.render({ ready: true, error: '' })
+        this.paint()
+        this.poller.start()
+        if (this.online) void this.track()
+      } else this.view.render({ ready: false, error: message(e) })
       if (['NETWORK', 'INTERNAL', 'FORBIDDEN'].includes(codeOf(e))) this.network.retry()
     }
+  }
+  // The break clock starts when the break does, even one taken on another phone or before a reinstall.
+  private syncPause(paused: boolean) {
+    const at = paused ? this.pausedAt || Date.now() : 0
+    if (at === this.pausedAt) return
+    this.pausedAt = at
+    wx.setStorageSync(pauseKey, at)
   }
   hide(keepLocation = false) {
     this.visible = false
@@ -177,6 +213,7 @@ export class DriverController {
     this.network.stop()
   }
   private clearOffers() {
+    this.offersCleared = true
     this.offers = []
     this.spotlight = ''
     this.updatedAt = 0
@@ -198,11 +235,19 @@ export class DriverController {
     this.hide()
     this.alerts.stop()
   }
+  // Tells a refused permission apart from a slow or missing fix, then repaints.
+  private async checkPermission(token: number) {
+    const denied = await locationDenied()
+    if (this.epoch.stale(token) || !this.locationOff || denied === this.locationDenied) return
+    this.locationDenied = denied
+    this.paint()
+  }
   private lostPosition(error: unknown) {
     this.positionRevision++
     this.presenceLost = true
     this.locationOff = !codeOf(error)
     this.connection = this.locationOff ? '' : message(error)
+    if (this.locationOff) void this.checkPermission(this.epoch.current)
     if (this.phase === 'listening') {
       this.closeFeed()
       this.clearOffers()
@@ -222,24 +267,29 @@ export class DriverController {
         (point) => {
           if (this.epoch.stale(token)) return
           const moved = !this.current || distance(this.current, point) >= 30
+          // Only a report that restores presence clears the message the lost presence left;
+          // an unrelated server error stays until the next refresh answers.
+          const recovered = this.presenceLost
           this.gpsAt = Date.now()
           this.current = point
-          if (!moved && !this.locationOff && !this.connection) this.paint()
           if (moved) this.positionRevision++
           this.presenceLost = false
-          if (moved || this.locationOff || this.connection) {
+          if (moved || this.locationOff || recovered) {
             this.locationOff = false
-            this.connection = ''
+            this.locationDenied = false
+            if (recovered) this.connection = ''
             this.paint()
             this.poller.soon()
-          }
+          } else this.paint()
         },
       )
       if (this.epoch.stale(token)) return
       const point = this.tracker.get() || (await position(true))
       if (this.epoch.stale(token)) return
       this.current = point
+      this.gpsAt = Date.now()
       this.locationOff = false
+      this.locationDenied = false
       this.paint()
       this.poller.soon()
     } catch (e) {
@@ -250,11 +300,15 @@ export class DriverController {
   openSettings() {
     wx.openSetting({
       success: ({ authSetting }) => {
-        if (authSetting['scope.userLocation']) {
+        if (!authSetting['scope.userLocation']) return
+        this.locationDenied = false
+        // Coming back from the settings page runs onShow, which already restarts tracking.
+        // Restart here only if that has not cleared the problem.
+        if (!this.online) {
           this.locationOff = false
           this.paint()
-          if (this.online) void this.show()
-        }
+        } else if (this.visible && this.locationOff) void this.show()
+        else this.paint()
       },
     })
   }
@@ -302,6 +356,16 @@ export class DriverController {
         return 1000
       }
       if (failure.kind === 'ignore') return 1000
+      // The server's stored position trails a fast car: keep the list and ask again shortly.
+      if (failure.kind === 'moving') return 5000
+      if (failure.kind === 'papers') {
+        this.papersExpired = true
+        this.connection = ''
+        this.closeFeed()
+        this.clearOffers()
+        this.paint()
+        return 60000
+      }
       this.connection = message(e)
       this.clearOffers()
       this.paint()
@@ -319,7 +383,8 @@ export class DriverController {
       await this.show()
       return 5000
     }
-    this.current = this.tracker.get() || this.current
+    const recent = this.tracker.recent()
+    if (recent) this.current = recent
     this.order = o
     this.watchPickup(o)
     // Off the planned road: plan again from here.
@@ -330,16 +395,18 @@ export class DriverController {
   }
   private async refreshOffers(token: number, revision: number) {
     if (!this.online || this.phase === 'paused') return 60000
+    if (this.papersExpired) return 60000
     if (this.locationOff || this.presenceLost) return 5000
     const p = this.tracker.get() || this.current
     if (!p) return 3000
     const rows = await request('nearby', { location: p })
     if (this.epoch.stale(token)) return 1000
     if (revision !== this.positionRevision || this.presenceLost || this.locationOff) return 1000
-    this.current = p
+    if (p !== this.current) this.current = p
     // Keep the original response for its socket ticket, but never ring for a
     // call that has already expired by the time we receive the list.
     this.offers = openOffers(rows, now())
+    this.offersCleared = false
     this.updatedAt = Date.now()
     this.connection = ''
     const fresh = this.alerts.offers(
@@ -358,6 +425,8 @@ export class DriverController {
   async duty() {
     const token = this.epoch.current
     const online = !this.online
+    // Expired papers are refused by the server anyway: say so before waiting for a GPS fix.
+    if (online && this.papersExpired) return toast('证照已过期，请先在司机资料中更新')
     // Still inside the driver's tap: unlock audio for later alerts.
     if (online) this.alerts.prepare()
     this.updatedAt = 0
@@ -368,9 +437,12 @@ export class DriverController {
         location = await position(true)
         if (this.epoch.stale(token)) return
         this.locationOff = false
+        this.locationDenied = false
       } catch {
         if (this.epoch.stale(token)) return
         this.locationOff = true
+        this.locationDenied = await locationDenied()
+        if (this.epoch.stale(token)) return
         this.paint()
         return
       }
@@ -393,7 +465,7 @@ export class DriverController {
     if (paused) {
       this.pausedAt = Date.now()
       wx.setStorageSync(pauseKey, this.pausedAt)
-    } else if (restedSince(wx.getStorageSync(pauseKey), Date.now())) this.startDuty(Date.now())
+    } else if (restedSince(this.pausedAt, Date.now())) this.startDuty(Date.now())
     this.clearOffers()
     if (paused) this.closeFeed()
     if (this.visible) await this.show()
@@ -409,8 +481,10 @@ export class DriverController {
       if (this.epoch.stale(token)) return
       this.locationOff = true
       this.clearOffers()
+      this.locationDenied = await locationDenied()
+      if (this.epoch.stale(token)) return
       this.paint()
-      return
+      return toast(this.locationDenied ? '请开启定位后再接单' : '暂时无法定位，请稍后重试')
     }
     if (this.epoch.stale(token)) return
     if (offer?.assignedUntil && (!this.assigned(id) || offer.assignedUntil <= now())) {
@@ -424,16 +498,34 @@ export class DriverController {
     if (ticket.status === 'expired') toast('这单已超时，已刷新附近叫车')
     if (this.visible) await this.show()
   }
+  // The newest position for 已到达: a live fix, one learned in the last half minute, or a new one.
+  // Without any, the server falls back to the last reported position, never to an old one from here.
+  private async arrivalFix() {
+    const known = this.current && Date.now() - this.hereAt < freshFix ? this.current : undefined
+    return this.tracker.recent() || known || (await position(true).catch(() => null))
+  }
   async advance(action: 'arrive' | 'board' | 'complete', extras: { amount: number; reason: string }[] = []) {
     if (!this.order) return
     const id = this.order.id
     let ticket
     if (action === 'arrive') {
       // The server accepts 已到达 only near the pickup, so it needs the freshest fix there is.
-      const location = this.tracker.get() || this.current || (await position(true).catch(() => null))
+      const location = await this.arrivalFix()
       if (this.order?.id !== id) return
       ticket = await request('arrive', location ? { id, location } : { id })
-    } else ticket = await request(action, action === 'complete' ? { id, extras } : { id })
+    } else {
+      // The drop-off closes the trip's route. Use a fix already at hand: ending the trip never waits for GPS.
+      const known = this.current && Date.now() - this.hereAt < freshFix ? this.current : undefined
+      const location = action === 'complete' ? this.tracker.recent() || known : undefined
+      const input = action === 'complete' ? (location ? { id, extras, location } : { id, extras }) : { id }
+      ticket = await request(action, input).catch(async (e) => {
+        // 结束行程 may have been saved even though its reply was lost: check before reporting a failure.
+        if (action !== 'complete' || codeOf(e) !== 'NETWORK') throw e
+        const saved = await request('get', { id }).catch(() => null)
+        if (saved?.status !== 'completed') throw e
+        return saved
+      })
+    }
     if (ticket.status === 'completed') {
       this.lastCompleted = id
       this.view.render({ lastId: id, summary: null, showReceipt: true })
@@ -459,6 +551,11 @@ export class DriverController {
   assigned(id: string) {
     return openOffers(this.offers, now()).some((o) => o.id === id && !!o.assignedUntil)
   }
+  // When the answer window of a listed call closes, or 0 if it is not listed.
+  deadlineOf(id: string) {
+    const offer = this.offers.find((o) => o.id === id)
+    return offer ? deadline(offer) : 0
+  }
   async decline(id: string, reason: string) {
     this.alerts.quiet()
     await request('decline', { id, reason })
@@ -470,8 +567,12 @@ export class DriverController {
   // Calls go through the platform's masked number when one is configured.
   async contact() {
     if (!this.order) return
+    const token = this.epoch.current
     const { phone, masked } = await request('contact', { id: this.order.id })
-    if (masked) toast('已为你分配隐私号，通话可能被录音')
+    // The driver left the page while the number was looked up: do not open the dialler elsewhere.
+    if (this.epoch.stale(token) || !this.visible) return
+    if (!phone) return toast('暂时无法获取乘客电话，请稍后重试')
+    if (masked) toast('已为您分配隐私号，通话可能被录音')
     call(phone)
   }
   // Draws the road route to the destination; asked again when the driver leaves it.
@@ -517,6 +618,11 @@ export class DriverController {
     this.order = null
     if (this.visible) await this.show()
   }
+  // Any tap on the page while on duty: create the alert player inside a gesture, as iOS requires,
+  // also when the shift was restored after a restart rather than started with 开始接单.
+  prepareAudio() {
+    if (this.online) this.alerts.prepare()
+  }
   silence() {
     this.alerts.quiet()
   }
@@ -535,9 +641,11 @@ export class DriverController {
     this.paint()
   }
   failed = async (e: unknown) => {
-    if (!this.visible) return
     const code = codeOf(e)
-    if (code === 'ORDER_TAKEN') toast('其他司机已接单')
+    if (code === 'PAPERS_EXPIRED') this.papersExpired = true
+    if (!this.visible) return
+    // The server sends the same code when the passenger cancelled or the call expired.
+    if (code === 'ORDER_TAKEN') toast('这单已被其他司机接走或已结束')
     else toast(message(e))
     if (code === 'DRIVER_REVOKED') return this.view.leave('/pages/passenger/index')
     this.spotlight = ''

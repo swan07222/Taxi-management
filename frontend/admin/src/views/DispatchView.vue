@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ArrowRightIcon, RefreshIcon, ControlPlatformIcon } from 'tdesign-icons-vue-next'
 import { can, api, loggedIn } from '../api'
 import { beijingTime as time } from '../columns'
 import { signOut } from '../session'
@@ -28,6 +29,7 @@ const street = ref<HTMLElement>(),
   mapError = ref(false)
 const scoped = ref(false)
 const groupPoints = ref(true)
+const filtersOpen = ref(false)
 const rawPoints = computed(
   () => data.value?.points.filter((p) => !filter.value || p.kind === filter.value) ?? [],
 )
@@ -124,20 +126,18 @@ onUnmounted(() => {
     <button class="area-filter" v-if="ready" :disabled="loading" @click="zoomQuery">
       {{ scoped ? '恢复全区' : '仅查当前地图范围' }}
     </button>
-    <t-button variant="outline" :loading="loading" @click="refresh">刷新</t-button>
+    <t-button variant="outline" :loading="loading" @click="refresh"
+      ><RefreshIcon v-if="!loading" aria-hidden="true" />刷新</t-button
+    >
+    <router-link v-if="can('alerts')" class="alerts-link" to="/alerts"
+      >查看异常提醒<ArrowRightIcon aria-hidden="true"
+    /></router-link>
   </header>
-  <div v-if="can('alerts') || can('orders')" class="tools">
-    <strong>待核实</strong>
-    <router-link v-if="can('orders')" to="/orders?status=overdue">接驾超时</router-link>
-    <router-link v-if="can('alerts')" to="/alerts?kind=silent">定位中断</router-link>
-    <router-link v-if="can('alerts')" to="/alerts?kind=longStop">长时间停留</router-link>
-    <router-link v-if="can('alerts')" to="/alerts?kind=sos">紧急求助</router-link>
-  </div>
   <p v-if="error" role="alert">暂时无法更新位置，已隐藏旧数据。请检查网络或重新刷新。</p>
   <p v-if="scoped && !points.length && !error">当前地图范围内暂无位置，请移动地图后刷新。</p>
   <p v-if="data?.truncated">仅展示最近更新的 99 台车辆和最新的 99 个进行中订单。</p>
   <p v-if="data?.missing">有 {{ data.missing }} 个位置不可用。</p>
-  <div class="tools legend" role="group" aria-label="筛选位置">
+  <div v-show="filtersOpen" id="point-filters" class="tools legend" role="group" aria-label="筛选位置">
     <button v-if="rawPoints.length > 30" :aria-pressed="groupPoints" @click="groupPoints = !groupPoints">
       {{ groupPoints ? '展开查看' : '合并相邻位置' }}
     </button>
@@ -152,8 +152,8 @@ onUnmounted(() => {
       {{ data?.points.filter((p) => p.kind === k).length ?? 0 }}
     </button>
   </div>
-  <section class="board card">
-    <div class="viewport">
+  <section class="board">
+    <div class="viewport card">
       <div v-show="ready && (points.length || scoped)" ref="street" class="street"></div>
       <button v-if="ready && points.length" class="reset" @click="map?.fit(points)">查看全部位置</button>
       <div v-if="!points.length && !scoped" class="empty">
@@ -166,15 +166,88 @@ onUnmounted(() => {
         <DispatchSketch :points="points" :plotted="plotted" :selected="selected" @choose="choose" />
       </template>
     </div>
-    <DispatchList
-      :points="points"
-      :selected="selected"
-      :disconnected="data?.disconnected ?? []"
-      @choose="choose"
-    />
+    <div class="card point-list">
+      <div class="list-head">
+        <h2>车辆与订单</h2>
+        <button
+          aria-controls="point-filters"
+          :aria-expanded="filtersOpen"
+          @click="filtersOpen = !filtersOpen"
+        >
+          <ControlPlatformIcon aria-hidden="true" />{{ filter ? labels[filter] : '筛选' }}
+        </button>
+      </div>
+      <DispatchList
+        :points="points"
+        :selected="selected"
+        :disconnected="data?.disconnected ?? []"
+        @choose="choose"
+      />
+    </div>
   </section>
+  <div v-if="can('alerts') || can('orders')" class="tools card checks">
+    <strong>待核实</strong>
+    <router-link v-if="can('orders')" to="/orders?status=overdue">接驾超时</router-link>
+    <router-link v-if="can('alerts')" to="/alerts?kind=silent">定位中断</router-link>
+    <router-link v-if="can('alerts')" to="/alerts?kind=longStop">长时间停留</router-link>
+    <router-link v-if="can('alerts')" to="/alerts?kind=sos">紧急求助</router-link>
+  </div>
 </template>
 <style scoped>
+header > div {
+  flex: 1 1 200px;
+}
+header .t-icon {
+  margin-right: 6px;
+}
+.alerts-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  background: var(--accent);
+  color: var(--on-accent);
+  padding-inline: 18px;
+  border-radius: 999px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.alerts-link .t-icon {
+  margin-right: 0;
+}
+.checks {
+  margin-top: 18px;
+  padding: 16px 24px;
+}
+.list-head,
+.list-head button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.list-head {
+  padding: 16px 22px 0;
+}
+.list-head h2 {
+  margin: 0;
+}
+.list-head button {
+  color: var(--ink-2);
+  font-size: 13px;
+  min-height: 40px;
+}
+.list-head button[aria-expanded='true'] {
+  color: var(--accent-ink);
+  background: var(--accent-tint);
+  border-radius: 20px;
+  padding-inline: 12px;
+}
+.board .point-list {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
 .legend {
   margin: 0 0 16px;
   gap: 8px;
@@ -182,9 +255,10 @@ onUnmounted(() => {
 .legend button,
 .reset,
 .area-filter {
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 999px;
+  min-height: 44px;
   padding: 8px 13px;
   font-size: 14px;
 }
@@ -192,6 +266,7 @@ onUnmounted(() => {
   border-color: var(--taxi);
   background: var(--taxi);
   font-weight: 650;
+  color: var(--on-accent);
 }
 i {
   display: inline-block;
@@ -202,14 +277,17 @@ i {
 }
 .board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(250px, 23vw, 340px);
+  grid-template-columns: minmax(0, 1fr) clamp(265px, 23vw, 315px);
+  gap: 18px;
   padding: 0;
   overflow: hidden;
 }
-.viewport {
+.viewport.card {
+  border-radius: var(--radius-l);
+  padding: 0;
   position: relative;
   min-height: clamp(420px, 60vh, 760px);
-  background: #eef2f6;
+  background: var(--map-bg);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -227,19 +305,20 @@ i {
   top: 12px;
   left: 12px;
   padding: 6px 10px;
-  background: white;
-  border-radius: 6px;
+  background: var(--surface);
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line);
   font-size: 14px;
 }
 .caption {
   pointer-events: none;
 }
 @media (max-width: 980px) {
-  .board.card {
+  .board {
     grid-template-columns: minmax(0, 1fr);
     padding: 0;
   }
-  .viewport {
+  .viewport.card {
     min-height: clamp(250px, 50vw, 400px);
   }
   .legend button {

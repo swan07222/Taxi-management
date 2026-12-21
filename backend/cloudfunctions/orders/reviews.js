@@ -143,7 +143,9 @@ async function appeal(db, uid, input) {
     const parent = await repo.read('tickets', input.ticketId)
     check(parent?.driverId === d._id && parent.kind === 'complaint', '投诉记录不存在', 'INVALID')
     check(parent.status === 'resolved' && parent.fault === 'driver', '该投诉无需申诉', 'STATE_CHANGED')
-    const existing = repo.find ? await repo.find('tickets', { parentId: parent._id }, { limit: 1 }) : []
+    const existing = repo.find
+      ? await repo.find('tickets', { kind: 'appeal', parentId: parent._id }, { limit: 1 })
+      : []
     if (existing[0]) return { ticketId: existing[0]._id }
     const areaId = parent.areaId || d.areaId
     const ticketId = await repo.insert('tickets', {
@@ -174,7 +176,8 @@ function ratingCursor(before) {
   if (before === undefined) return { at: undefined, skip: 0, strict: false }
   // Installed clients send the createdAt of their last row and page strictly older.
   if (typeof before === 'number') return { at: before, skip: 0, strict: true }
-  const match = /^(\d{1,16})-(\d{1,6})$/.exec(String(before?.id ?? ''))
+  // More than a thousand ratings in one millisecond cannot happen; a larger rank only costs a scan.
+  const match = /^(\d{1,16})-(\d{1,3})$/.exec(String(before?.id ?? ''))
   check(match && Number(match[1]) === before.createdAt, '分页参数无效', 'INVALID')
   return { at: before.createdAt, skip: Number(match[2]) + 1, strict: false }
 }

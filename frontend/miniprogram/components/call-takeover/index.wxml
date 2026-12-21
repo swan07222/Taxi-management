@@ -1,13 +1,16 @@
 <view class="ct-focus {{area?'ct-with-map':''}}" bindtouchstart="touch">
- <view class="ct-head row between">
-  <view class="row ct-title">
-   <view class="ct-wave row" aria-hidden="true"><view class="ct-bar"/><view class="ct-bar ct-mid"/><view class="ct-bar ct-tall"/><view class="ct-bar ct-mid"/><view class="ct-bar"/></view>
-   <text class="t-xl">{{offer.assigned?'平台为你指派了订单':'附近有人叫车'}}</text>
-  </view>
-  <text class="t-s muted">{{sound?'':'仅振动 · '}}{{offer.age}}</text>
- </view>
- <scroll-view class="ct-body" scroll-y>
+ <view class="ct-map-area">
   <map wx:if="{{area}}" class="ct-map" latitude="{{area.latitude}}" longitude="{{area.longitude}}" markers="{{area.markers}}" include-points="{{area.points}}" scale="16" enable-scroll="{{false}}" enable-zoom="{{false}}" aria-label="乘客上车地点"/>
+ </view>
+ <view class="ct-panel">
+  <view class="ct-emergency"><slot/></view>
+  <view class="grip"/>
+  <view class="ct-head row between">
+   <text class="t-xl grow">{{offer.assigned?'平台指派订单':'附近有人叫车'}}</text>
+   <view class="row ct-clock {{offer.urgent?'ct-urgent':''}}"><app-icon name="time" size="17px"/><text class="num">{{offer.remaining}}</text></view>
+  </view>
+  <view class="ct-timer" aria-hidden="true"><view class="ct-timer-fill {{offer.urgent?'ct-urgent-fill':''}}" style="width:{{offer.progress}}%"/></view>
+  <view class="ct-body">
   <view class="ct-route">
    <view class="ct-origin">
     <view class="route-stop ct-stop"/>
@@ -20,23 +23,19 @@
    </view>
    <view wx:if="{{offer.destination}}" class="ct-end">
     <view class="route-stop route-end ct-stop"/>
-    <view class="muted">目的地</view>
+    <view class="ct-destination">目的地</view>
     <view class="t-xl ct-to">{{offer.destination}}</view>
    </view>
    <view wx:else class="ct-end muted">目的地未填写，上车后确认</view>
   </view>
   <view wx:if="{{offer.estimate}}" class="ct-extra t-l">全程约 {{offer.estimate}}</view>
   <view wx:if="{{offer.note}}" class="ct-extra muted wrap-text">乘客备注：{{offer.note}}</view>
- </scroll-view>
- <view class="ct-actions">
-  <view class="ct-clock row between">
-   <text class="muted">{{offer.assigned?'剩余应答时间':'剩余抢单时间'}}</text><text class="t-xl num {{offer.urgent?'ct-urgent':''}}">{{offer.remaining}}</text>
+   <view class="ct-caption">{{sound?'':'仅振动 · '}}{{offer.age}} · {{offer.assigned?'请在倒计时结束前应答':'倒计时结束前可抢单'}}</view>
   </view>
-  <view class="ct-timer" aria-hidden="true"><view class="ct-timer-fill {{offer.urgent?'ct-urgent-fill':''}}" style="width:{{offer.progress}}%"/></view>
   <view class="ct-choice row">
    <button wx:if="{{offer.assigned}}" class="btn btn-outline ct-later" disabled="{{busy}}" bindtap="decline">拒单</button>
-   <button wx:else class="btn btn-outline ct-later" disabled="{{busy}}" bindtap="dismiss">暂不接，查看全部</button>
-   <button class="btn btn-primary ct-grab" disabled="{{busy}}" aria-label="{{offer.assigned?'接单':'抢单'}}，{{offer.pickup}}，直线 {{offer.distance}}" bindtap="grab">{{busy?'正在接单…':(offer.assigned?'接单':'抢单')}}</button>
+   <button wx:else class="btn btn-outline ct-later" disabled="{{busy}}" bindtap="dismiss">查看全部</button>
+   <button class="btn btn-primary ct-grab" disabled="{{busy}}" aria-label="{{offer.assigned?'接单':'抢单'}}，{{offer.pickup}}，直线 {{offer.distance}}" bindtap="grab">{{busy?'正在接单…':(offer.assigned?'接单':'抢单')}}<app-icon wx:if="{{!busy}}" name="arrow" color="var(--on-accent)" size="19px"/></button>
   </view>
  </view>
 </view>

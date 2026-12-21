@@ -206,7 +206,7 @@ async function main() {
   const order = demo.load().orders[0]
   assert.deepEqual(order.pickup, selected)
   assert.equal(order.destination, null)
-  await tap(done, '.btn-outline')
+  await tap(done.querySelector('.cancel-slider'), '.sc-text')
   assert.equal(done.data.phase, 'closed')
   assert.ok(done.querySelector('.rebook .btn-outline'))
   await tap(done, '.btn-primary')

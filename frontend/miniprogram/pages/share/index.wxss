@@ -1,11 +1,11 @@
 .share-map {
   width: 100%;
-  height: 55vh;
+  height: 51vh;
 }
 .share .section {
-  margin: 0;
+  margin: 12px var(--gutter) var(--safe);
   padding: 20px var(--edge) var(--safe);
-  border-radius: var(--sheet) var(--sheet) 0 0;
+  border-radius: var(--sheet);
 }
 .vehicle {
   margin: 12px 0;

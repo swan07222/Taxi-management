@@ -1,9 +1,10 @@
 import { config } from '../../config'
 import { simulator, subscribe, request, toast, message } from '../../services/api'
-import { driverTheme, paintChrome, typeScale } from '../../services/display'
+import { isDark, pageStyle, syncTheme, themePreference } from '../../services/display'
 import { DriverController } from './controller'
+import { cancelHint } from './rules'
 import { changes } from '../../services/task'
-import { reasons } from '../../shared/domain/dispatch'
+import { reasons, redispatchReasons } from '../../shared/domain/dispatch'
 import { declineReasons } from '../../shared/domain/quality'
 import { adjustmentInput, extraReasons, maxExtraTotal, yuan, type Fare } from '../../shared/domain/fare'
 
@@ -12,7 +13,18 @@ import { emergency, navigate, type SosDecision } from '../../services/device'
 type Tap = WechatMiniprogram.CustomEvent<{ id?: string; index?: number }>
 let duty: DriverController
 let nightTimer: number | undefined
+// False once the page is unloaded, so late replies do not write to a closed page.
+let alive = false
+// The job map's camera: what was last framed, and when the driver last moved the trip map by hand.
+const framePad = { top: 110, side: 56, aboveCard: 36 },
+  panHold = 15000
+let framed = '',
+  pannedAt = 0
+type MapExtras = WechatMiniprogram.MapContext & {
+  setCenterOffset?: (o: { offset: number[]; success?: () => void; fail?: () => void }) => void
+}
 type Theme = 'dark' | 'light'
+const dutyPhases = ['offline', 'listening', 'paused']
 
 function reviewExtras(values: Record<string, string>, fare?: Fare) {
   const extras: { amount: number; reason: string }[] = []
@@ -26,13 +38,13 @@ function reviewExtras(values: Record<string, string>, fare?: Fare) {
       !/^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(text) ||
       !adjustmentInput({ reason, amount }, 'driver', Date.now(), duty?.session?.options?.extraReasons)
     ) {
-      error = reason + '请输入 0.01 至 ' + yuan(maxExtraTotal) + ' 元，最多两位小数'
+      error = reason + '请输入 ¥0.01 至 ¥' + yuan(maxExtraTotal) + '，最多两位小数'
       break
     }
     extras.push({ reason, amount })
     added += amount
   }
-  if (prior + added > maxExtraTotal) error = '附加费合计不能超过 ' + yuan(maxExtraTotal) + ' 元，请修改金额'
+  if (prior + added > maxExtraTotal) error = '附加费合计不能超过 ¥' + yuan(maxExtraTotal) + '，请修改金额'
   const estimate = fare && !error ? yuan(fare.total + added) : ''
   return { extras, added: yuan(added), estimate, error, remaining: yuan(Math.max(0, maxExtraTotal - prior)) }
 }
@@ -42,10 +54,12 @@ Page({
     sosOpen: false,
     error: '',
     busy: false,
-    alertsEnabled: !!config.driverTemplateId && !simulator,
+    // A one-time call alert only works while location keeps reporting with the page closed.
+    alertsEnabled: !!config.driverTemplateId && !simulator && !!config.background,
     phase: 'offline',
     sheet: false,
     reasons,
+    cancelHint: cancelHint(reasons, redispatchReasons),
     declineSheet: false,
     declineReasons,
     declining: '',
@@ -54,10 +68,11 @@ Page({
     review: reviewExtras({}),
     extraReasons,
     extras: {} as Record<string, string>,
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     // The journey tests read this so they never book against a real backend.
     localPreview: !!simulator,
-    theme: 'light' as Theme,
+    theme: (isDark() ? 'dark' : 'light') as Theme,
     // Bound into status-strip before the first paint.
     tone: 'idle',
     text: '',
@@ -69,11 +84,21 @@ Page({
     focusMap: null,
     note: '',
     papers: '',
+    papersExpired: false,
+    locationDenied: false,
+    gpsWaiting: true,
   },
   onLoad() {
+    alive = true
     duty = new DriverController({
       render: (data) => {
+        if (!alive) return
         if (data.phase === 'listening' || data.phase === 'offline') data.sheet = false
+        // A receipt belongs to the trip just finished: a new booking replaces it.
+        if (typeof data.phase === 'string' && !dutyPhases.includes(data.phase) && this.data.showReceipt) {
+          data.showReceipt = false
+          data.summary = null
+        }
         if (data.phase) {
           const id = data.phase === 'riding' ? duty.order?.id || '' : ''
           if (id !== this.data.draftOrder) {
@@ -98,31 +123,88 @@ Page({
         ) {
           data.declineSheet = false
           data.declining = ''
-          toast('指派已结束，请查看最新订单')
+          // A reload or a lost connection empties the list without ending the assignment.
+          if (!duty.offersCleared) toast('指派已结束，请查看最新订单')
         }
         const options = duty.session?.options
-        if (data.phase)
+        if (data.phase) {
+          const cancelReasons = options?.cancelReasons ?? reasons
           Object.assign(data, {
-            reasons: options?.cancelReasons ?? reasons,
+            reasons: cancelReasons,
+            cancelHint: cancelHint(cancelReasons, redispatchReasons),
             declineReasons: options?.declineReasons ?? declineReasons,
             extraReasons: options?.extraReasons ?? extraReasons,
           })
+        }
         const diff = changes(this.data, data)
-        if (Object.keys(diff).length) this.setData(diff)
+        if (!Object.keys(diff).length) return
+        const camera = ['phase', 'tripMap', 'pickupPoint', 'pickupBounds', 'sheet', 'finishing', 'sosOpen']
+        // A map that was hidden and shown again is a new map: frame it afresh.
+        if (['phase', 'sheet', 'sosOpen', 'finishing'].some((k) => k in diff)) framed = ''
+        this.setData(diff, () => camera.some((k) => k in diff) && this.frameJob())
       },
       leave: (url) => wx.reLaunch({ url }),
     })
   },
+  onResize() {
+    framed = ''
+    this.frameJob()
+  },
+  // The trip and pickup maps run under the card: fit the markers into the part above it, or put a
+  // lone marker at the centre of that part.
+  frameJob() {
+    const { phase, tripMap, pickupPoint, pickupBounds } = this.data as unknown as {
+      phase: string
+      tripMap: { points: { latitude: number; longitude: number }[] } | null
+      pickupPoint: unknown
+      pickupBounds: { latitude: number; longitude: number }[]
+    }
+    if (!alive || dutyPhases.includes(phase)) return
+    const riding = phase === 'riding'
+    if (riding ? !tripMap : !pickupPoint) return
+    const id = riding ? 'trip-map' : 'pickup-map'
+    const points = (riding ? tripMap?.points : pickupBounds) || []
+    wx.createSelectorQuery()
+      .in(this)
+      .select('.work-area')
+      .boundingClientRect()
+      .select('.job')
+      .boundingClientRect()
+      .exec((res: (WechatMiniprogram.BoundingClientRectCallbackResult | null)[]) => {
+        const [area, card] = res
+        if (!alive || !area || !card || !area.height) return
+        const covered = Math.max(0, area.bottom - card.top)
+        if (riding && Date.now() - pannedAt < panHold) return
+        const map = wx.createMapContext(id, this) as MapExtras
+        if (points.length > 1) {
+          // Unchanged markers keep the camera where it is.
+          const key = id + JSON.stringify(points) + covered
+          if (key === framed) return
+          framed = key
+          map.includePoints({
+            points,
+            padding: [framePad.top, framePad.side, Math.round(covered + framePad.aboveCard), framePad.side],
+          })
+          return
+        }
+        const share = Math.min(0.5, Math.max(0.25, (area.height - covered) / 2 / area.height))
+        map.setCenterOffset?.({ offset: [0.5, share] })
+      })
+  },
+  jobRegion(e: { type: string; causedBy?: string; detail?: { type?: string; causedBy?: string } }) {
+    const kind = e.detail?.type || e.type
+    const cause = e.detail?.causedBy || e.causedBy
+    if (kind === 'begin' && (!cause || ['gesture', 'drag', 'scale'].includes(cause))) pannedAt = Date.now()
+  },
   onShow() {
     clearInterval(nightTimer)
-    const preference = wx.getStorageSync('driver-theme')
     const apply = () => {
-      const theme = driverTheme(preference)
-      this.setData({ theme })
-      paintChrome(theme === 'dark')
+      const dark = syncTheme(this)
+      if (this.data.theme !== (dark ? 'dark' : 'light')) this.setData({ theme: dark ? 'dark' : 'light' })
     }
     apply()
-    if (preference === 'auto') nightTimer = setInterval(apply, 60000) as unknown as number
+    // The clock decides unless the driver picked a side, so check again while the page stays open.
+    if (themePreference() === 'auto') nightTimer = setInterval(apply, 60000) as unknown as number
     void duty.show()
   },
   onHide() {
@@ -131,29 +213,53 @@ Page({
     duty.leave()
   },
   onUnload() {
+    alive = false
     clearInterval(nightTimer)
     duty.close()
+  },
+  // Any tap on the page: the alert player must be created inside a gesture on iOS.
+  unlock() {
+    duty.prepareAudio()
   },
   retry() {
     void duty.show()
   },
-  async subscribeCall() {
+  // The location card's own retry: start the shift again when offline, otherwise reload.
+  relocate() {
+    if (duty.online) void duty.show()
+    else this.toggleDuty()
+  },
+  subscribeCall() {
     const current = duty
-    if (!(await subscribe(config.driverTemplateId))) return toast('未订阅，保持本页打开可听单')
-    if (current !== duty || !current.online) return
-    try {
-      await request('driverAlert', {})
-      current.alertUntil = Date.now() + 3600000
-      toast('已订阅一次，定位有效时一小时内提醒')
-    } catch (e) {
-      toast(message(e))
-    }
+    // One prompt at a time; wx.requestSubscribeMessage still runs inside this tap.
+    void current.actions.run(async () => {
+      if (!(await subscribe(config.driverTemplateId))) return toast('未订阅，保持本页打开可听单')
+      if (current !== duty || !current.online) return
+      try {
+        await request('driverAlert', {})
+        current.alertUntil = Date.now() + 3600000
+        toast('已订阅一次，定位有效时一小时内提醒')
+      } catch (e) {
+        toast(message(e))
+      }
+    }, current.failed)
   },
   toggleDuty() {
-    void duty.actions.run(async () => {
-      await duty.duty()
-      if (duty.online) duty.finishGuide()
-    }, duty.failed)
+    const current = duty
+    void current.actions.run(async () => {
+      // Ending the shift is one tap away from the call list, so ask first.
+      if (current.online) {
+        const answer = await wx.showModal({
+          title: '确认收车？',
+          content: '收车后将不再收到叫车，可随时重新开始接单。',
+          confirmText: '收车',
+          cancelText: '取消',
+        })
+        if (!answer.confirm || current !== duty || !current.online) return
+      }
+      await current.duty()
+      if (current.online) current.finishGuide()
+    }, current.failed)
   },
   togglePause() {
     void duty.actions.run(() => duty.pause(), duty.failed)
@@ -218,16 +324,16 @@ Page({
       const res = await wx.showModal({
         title: '结束行程',
         content:
-          '确认乘客已到达目的地？本次附加费 ' +
+          '确认乘客已到达目的地？本次附加费 ¥' +
           review.added +
-          ' 元。' +
-          (review.estimate ? '预计合计 ' + review.estimate + ' 元。' : '') +
+          '。' +
+          (review.estimate ? '预计合计 ¥' + review.estimate + '。' : '') +
           '最终车费按实际里程和时长结算。',
         confirmText: '结束行程',
       })
       if (!res.confirm || current !== duty || current.order?.id !== id || current.phase !== 'riding') return
       await current.advance('complete', review.extras)
-      this.setData({ finishing: false, draftOrder: '', extras: {}, review: reviewExtras({}) })
+      if (alive) this.setData({ finishing: false, draftOrder: '', extras: {}, review: reviewExtras({}) })
     }, current.failed)
   },
   decline(e: Tap) {
@@ -275,8 +381,8 @@ Page({
   help() {
     wx.navigateTo({ url: '/pages/help/index' })
   },
-  center() {
-    wx.navigateTo({ url: '/pages/center/index' })
+  jobs() {
+    wx.navigateTo({ url: '/pages/account/index?page=jobs' })
   },
   silence() {
     duty.silence()

@@ -169,7 +169,7 @@ async function run(project, port) {
     await check((s) => s.sheet && s.phase === 'enRoute', 'confirmation required')
     await tap('.reason-sheet', 0, '.as-confirm')
     await driver('listening')
-    await tap('.pickup-actions .btn-outline', 1)
+    await tap('.stop-duty')
     await driver('offline')
     await swap()
     assert.ok((await rider('closed')).reason)

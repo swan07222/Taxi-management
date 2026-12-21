@@ -49,6 +49,8 @@ async function cacheReply(operation, timeoutMs) {
   }
 }
 
+// Cell wakeups within this window reach each driver once.
+const cellMergeMs = 1000
 function gateway(secret, claim, ready = () => true) {
   if (!secret || Buffer.byteLength(secret) < 32) throw Error('Missing REALTIME_SECRET')
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128, perMessageDeflate: false })
@@ -58,6 +60,7 @@ function gateway(secret, claim, ready = () => true) {
   // Upgrades waiting for Redis are no longer HTTP connections and are not yet ws clients.
   const handshakes = new Set()
   let flush
+  const timers = new Map()
   const available = () => !closing && ready()
   const server = createServer((req, res) => {
     const status = req.url === '/health' ? (available() ? 200 : 503) : req.url === '/alive' ? 200 : 404
@@ -70,20 +73,42 @@ function gateway(secret, claim, ready = () => true) {
     if (ws.expires <= Date.now() || ws.bufferedAmount) return ws.terminate()
     ws.send('change')
   }
+  // When an assigned driver's offer lapses, wake the passenger so their read hands the call on.
+  function due(payload) {
+    const split = payload.lastIndexOf(':')
+    const id = payload.slice(0, split),
+      at = Number(payload.slice(split + 1))
+    const wait = at - Date.now() + 500
+    if (split <= 0 || !Number.isFinite(wait) || wait > 600000) return
+    clearTimeout(timers.get(id))
+    timers.delete(id)
+    if (timers.size >= 10000) return
+    const timer = setTimeout(
+      () => {
+        timers.delete(id)
+        notify('order:' + id)
+      },
+      Math.max(0, wait),
+    )
+    timer.unref()
+    timers.set(id, timer)
+  }
   function notify(channel) {
+    if (channel.startsWith('due:')) return closing ? undefined : due(channel.slice(4))
     const group = groups.get(channel)
     if (!group || closing) return
     if (!channel.startsWith('cell:')) {
       for (const ws of group) signal(ws)
       return
     }
-    // An offer refresh reads all watched cells. Merge bursts across cells per driver.
+    // An offer refresh reads all watched cells. Merge bursts across cells per driver: a busy
+    // area changes many offers a second, and each wake costs every listening driver a read.
     for (const ws of group) pending.add(ws)
     flush ??= setTimeout(() => {
       flush = undefined
       for (const ws of pending) signal(ws)
       pending.clear()
-    }, 150)
+    }, cellMergeMs)
   }
   function subscribe(ws, channels, exp) {
     ws.alive = true
@@ -145,6 +170,8 @@ function gateway(secret, claim, ready = () => true) {
     handshakes.clear()
     clearTimeout(flush)
     pending.clear()
+    for (const timer of timers.values()) clearTimeout(timer)
+    timers.clear()
     clearInterval(heartbeat)
     for (const ws of wss.clients) ws.terminate()
     wss.close()

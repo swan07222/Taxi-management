@@ -1,4 +1,17 @@
-import { load, save, places, radius, offers, call, act, today, reset, demoProfile } from './demo'
+import {
+  load,
+  save,
+  places,
+  radius,
+  offers,
+  call,
+  act,
+  today,
+  reset,
+  demoProfile,
+  demoPhone,
+  demoListLimit,
+} from './demo'
 import {
   expiryState,
   photosInput,
@@ -67,7 +80,7 @@ function execute(input: Command): unknown {
       return {
         uid: 'local',
         nickname: s.nickname ?? '张女士',
-        phone: s.verified ? '139****1234' : '',
+        phone: s.verified ? demoPhone : '',
         verified: s.verified,
         application: s.application ? { status: s.application, reason: '' } : null,
         blocked: false,
@@ -100,7 +113,7 @@ function execute(input: Command): unknown {
           ? { contactUntil: order.completedAt + contactWindow }
           : {}),
         driver: order.driverId ? { ...d, location: d.place, rating: 4.9 } : undefined,
-        phone: '139****1234',
+        phone: demoPhone,
         nickname: s.nickname ?? '张女士',
         note: s.notes?.[order.id] || '',
         estimate: estimateOf(order),
@@ -125,7 +138,7 @@ function execute(input: Command): unknown {
       if (!validPhone(input.phone)) fail('请输入正确的手机号', 'INVALID')
       if (input.code !== '123456') fail('验证码不正确', 'CODE_INVALID')
       save({ ...s, verified: true })
-      return { phone: '139****1234' }
+      return { phone: demoPhone }
     case 'apply': {
       const papers = photosInput(input.photos, photoKinds, true)
       if (!papers.photos) fail(papers.error, 'INVALID')
@@ -161,7 +174,7 @@ function execute(input: Command): unknown {
       const p = demoProfile(s)
       return {
         name: d.name,
-        phone: d.phone,
+        phone: demoPhone,
         plate: d.plate,
         model: d.model,
         ...p,
@@ -191,6 +204,14 @@ function execute(input: Command): unknown {
       if (!dates.expiry) fail(dates.error, 'INVALID')
       const pics = photosInput(input.photos || {}, [], true)
       if (!pics.photos) fail(pics.error, 'INVALID')
+      // Like the server: a request must change at least one field.
+      const changed =
+        checked.fields!.plate !== d.plate ||
+        checked.fields!.vehicleModel !== d.model ||
+        (input.seats !== undefined && input.seats !== p.seats) ||
+        Object.keys(pics.photos).length > 0 ||
+        Object.keys(dates.expiry).length > 0
+      if (!changed) fail('资料没有变化', 'INVALID')
       p.pending = {
         plate: input.plate || '',
         model: input.model || '',
@@ -286,7 +307,7 @@ function execute(input: Command): unknown {
       const ratings = [
         { id: 'r' + Date.now(), orderId: input.id, ...r, createdAt: Date.now() },
         ...(s.ratings || []),
-      ]
+      ].slice(0, demoListLimit)
       save({ ...s, ratings })
       return {}
     }
@@ -304,7 +325,7 @@ function execute(input: Command): unknown {
             createdAt: Date.now(),
           },
           ...(s.tickets || []),
-        ],
+        ].slice(0, demoListLimit),
       })
       return { ticketId }
     }
@@ -419,10 +440,18 @@ function execute(input: Command): unknown {
           status: o.status,
           createdAt: o.createdAt,
         }))
-    case 'feedback':
-      s.feedback.unshift(input.content)
+    case 'feedback': {
+      // The server's rules: 1 to 300 characters, at most five a minute.
+      const content = typeof input.content === 'string' ? input.content.trim() : ''
+      if (!content || input.content.length > 300) fail('请输入有效的反馈内容', 'INVALID')
+      const now = Date.now()
+      const recent = (s.feedbackTimes || []).filter((t) => t > now - 60000)
+      if (recent.length >= 5) fail('提交过于频繁，请稍后再试', 'RATE_LIMITED')
+      s.feedback = [content, ...s.feedback].slice(0, demoListLimit)
+      s.feedbackTimes = [...recent, now]
       save(s)
       return {}
+    }
     case 'deleteAccount':
       reset()
       return { deleted: true }

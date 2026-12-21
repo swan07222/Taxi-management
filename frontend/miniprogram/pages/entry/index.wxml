@@ -1,11 +1,8 @@
 <page-meta page-style="{{font}}"/>
 <view wx:if="{{view==='bind'||view==='privacy'}}" class="entry">
- <nav-bar/>
+ <nav-bar class="login-nav"/>
  <view class="entry-panel surface">
-  <view class="entry-scene">
-   <image class="entry-sky" src="/assets/skyline.svg" mode="scaleToFill" aria-hidden="true"/>
-   <image class="entry-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
-  </view>
+  <view class="entry-scene center"><image class="entry-logo" src="/assets/logo.png" mode="aspectFit"/><view class="t-xl">金达莱出行</view></view>
   <view class="entry-intro row between">
    <view class="grow t-xxl">{{view==='privacy'?'使用前请了解':renewal?'协议更新':'绑定手机号'}}</view>
   </view>

@@ -10,6 +10,11 @@ test('failed watchers back off and stale callbacks cannot close a replacement', 
     wakes = 0,
     fail
   t.mock.method(Date, 'now', () => now)
+  // Failure wakeups are spread over the backoff window; run them when they are scheduled.
+  t.mock.method(global, 'setTimeout', (callback) => {
+    callback()
+    return 0
+  })
   const feed = new Subscription()
   const ensure = () =>
     feed.ensure(

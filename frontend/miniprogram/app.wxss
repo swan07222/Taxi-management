@@ -5,9 +5,15 @@ page {
   --mast: var(--surface);
   --brand: var(--ink);
   --brand-strong: #0c0c08;
-  --brand-tint: #fff3bf;
+  --brand-tint: #fff5c9;
   --on-brand: #fff;
   --secondary: #243a68;
+  --raised: #f4f6f9;
+  --shadow: 0 5px 23px rgba(32, 50, 70, 0.05);
+  --shadow-up: 0 -4px 28px rgba(22, 49, 75, 0.06);
+  --knob: #fff;
+  --sky: 1;
+  --pill: 999px;
   --info: #22548c;
   --success: #087343;
   --success-tint: #dcf5e7;
@@ -16,24 +22,24 @@ page {
   --on-danger: #fff;
   --danger: var(--danger-fill);
   --danger-tint: #fff0ee;
-  --disabled: #dde4e6;
-  --disabled-ink: #54636b;
+  --disabled: #e6e6df;
+  --disabled-ink: #5c5c55;
   --pickup: #d53019;
   --on-pickup: #fff;
   --destination: #24579a;
   --plate: #16458b;
   --on-plate: #fff;
-  --ink: #191c20;
-  --ink-2: #505760;
-  --ink-3: #606870;
-  --line: #e7eaed;
-  --border: #d7dce0;
+  --ink: #16191e;
+  --ink-2: #555f6c;
+  --ink-3: #68717d;
+  --line: #eceff2;
+  --border: #dce0e5;
   --surface: #fff;
-  --canvas: #f4f5f7;
+  --canvas: #f4f6f9;
   /* The round logo keeps a white disc in both themes. */
   --logo-bg: #fff;
   --scrim: rgba(9, 23, 36, 0.48);
-  --pressed: #efefeb;
+  --pressed: #efefe8;
   --fs-s: 14px;
   --fs-m: 16px;
   --fs-l: 18px;
@@ -46,13 +52,15 @@ page {
   --sp-5: 20px;
   --sp-6: 24px;
   --edge: 40rpx;
-  --r-s: 13px;
-  --r-l: 18px;
-  --sheet: 26px;
-  --gutter: 30rpx;
+  --r-s: 16px;
+  --r-l: 25px;
+  --sheet: 31px;
+  --gutter: 34rpx;
   --tap: 48px;
-  --tap-l: 60px;
-  --safe: calc(12px + env(safe-area-inset-bottom));
+  --tap-l: 54px;
+  --safe: max(16px, env(safe-area-inset-bottom));
+  --dock-height: calc(70px + max(13px, env(safe-area-inset-bottom)));
+  --lift: 0 5px 18px rgba(28, 52, 66, .10);
   --td-button-primary-bg-color: var(--action);
   --td-button-primary-border-color: var(--action);
   --td-button-primary-active-bg-color: var(--action-down);
@@ -63,7 +71,7 @@ page {
   --td-button-primary-disabled-border-color: var(--disabled);
   --td-button-large-height: var(--tap-l);
   --td-button-large-font: 800 calc(var(--fs-xl) + 2px)/1.3 -apple-system, 'PingFang SC', sans-serif;
-  --td-button-border-radius: 16px;
+  --td-button-border-radius: 999px;
   background: var(--canvas);
   color: var(--ink);
   font:
@@ -71,40 +79,6 @@ page {
     'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
-}
-.theme-dark {
-  --mast: var(--surface);
-  --brand: #ffda58;
-  --brand-strong: #ffce1f;
-  --brand-tint: #423817;
-  --action-down: #e0b300;
-  --danger-fill: #e0554f;
-  --on-danger: #16160f;
-  --on-brand: #16160f;
-  --pickup: #ff917d;
-  --on-pickup: #16160f;
-  --destination: #9ccaff;
-  --secondary: #c5d7fa;
-  --info: #97c9ff;
-  --success: #7adcad;
-  --success-tint: #173a2c;
-  --danger: #ff9994;
-  --danger-tint: #411e21;
-  --warn: #ffd093;
-  --ink: #f1f5f8;
-  --ink-2: #c3cfd7;
-  --ink-3: #a6b5bf;
-  --line: #2a3945;
-  --border: #495966;
-  --surface: #15212c;
-  --canvas: #0d1620;
-  --logo-bg: #fff;
-  --scrim: rgba(0, 0, 0, 0.65);
-  --pressed: #263846;
-  --disabled: #30404c;
-  --disabled-ink: #c3cfd7;
-  background: var(--canvas);
-  color: var(--ink);
 }
 view,
 button,
@@ -209,11 +183,12 @@ button[disabled] {
   border-radius: var(--r-s);
 }
 .btn {
-  font-size: var(--fs-l);
-  font-weight: 600;
+  font-size: var(--fs-m);
+  font-weight: 650;
 }
 .btn-primary {
-  border-radius: 16px;
+  border-radius: var(--pill);
+  box-shadow: none;
   font-weight: 700;
   background: var(--action);
   color: var(--on-action);
@@ -222,7 +197,8 @@ button[disabled] {
   background: var(--action-down);
 }
 .btn-outline {
-  background: var(--canvas);
+  border-radius: var(--pill);
+  background: var(--surface);
   border: 1px solid var(--line);
   color: var(--ink);
 }
@@ -238,7 +214,7 @@ button[disabled] {
 }
 .btn-xl {
   min-height: var(--tap-l);
-  font-size: calc(var(--fs-xl) + 2px);
+  font-size: var(--fs-l);
   font-weight: 750;
 }
 .btn[disabled] {
@@ -310,20 +286,57 @@ button[disabled] {
   text-align: center;
   color: var(--ink);
 }
-.nav-icon {
+.nav-icon, .map-tool, .quick-sos {
   background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 2px 6px rgba(20, 39, 58, .07);
+  box-shadow: var(--lift);
+  border-radius: var(--pill);
+  min-height: 44px;
+  gap: 6px;
+}
+.nav-icon { font-size: 15px; font-weight: 700; padding: 4px 12px 4px 5px; white-space: nowrap; }
+.nav-icon image { width: 32px; height: 32px; padding: 2px; box-sizing: border-box; border-radius: 50%; background: var(--logo-bg); }
+.map-tool { width: 44px; border-radius: 16px; }
+.quick-sos { color: var(--danger); font-weight: 650; padding: 0 12px; font-size: var(--fs-s); }
+.ride-dock { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; }
+.tab-page.tab-page { padding-bottom: calc(var(--dock-height) + 42px); }
+.orb {
+  flex: none;
+  width: 65px;
+  height: 65px;
+  padding: 0;
   border-radius: 50%;
-  height: 44px;
-  width: 44px;
+  background: var(--action);
+  box-shadow: 0 0 0 6px var(--surface), 0 8px 22px rgba(236,181,0,.26);
+}
+.orb[disabled] { background: var(--disabled); box-shadow: none; }
+.grip { width: 39px; height: 4px; background: var(--line); margin: 0 auto 12px; border-radius: 4px; }
+.radar {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(80vw, 288px);
+  height: min(80vw, 288px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.ring { position: absolute; border: 2px dashed #efbc09; border-radius: 50%; background: rgba(255,205,20,.035); }
+.ring-1 { inset: 33.33%; }
+.ring-2 { inset: 17%; opacity: .83; }
+.ring-3 { inset: 0; opacity: .66; }
+@media (prefers-reduced-motion: no-preference) {
+  .ring-1 { animation: ping 2s ease-out infinite; }
+}
+@keyframes ping { from { transform: scale(.85); opacity: .65; } to { transform: scale(1); opacity: 1; } }
+@media (max-width: 345px) {
+  .nav-icon { padding-right: 7px; font-size: 14px; gap: 3px; }
+  .nav-icon image { width: 28px; height: 28px; }
 }
 .form-row {
-  min-height: 58px;
+  min-height: 50px;
+  background: var(--raised);
   margin-top: 12px;
   border-radius: var(--r-s);
-  padding: 0 14px;
-  background: var(--canvas);
+  padding: 0 16px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -347,10 +360,33 @@ button[disabled] {
 .card {
   background: var(--surface);
   border-radius: var(--r-l);
-  padding: 14px 16px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow);
 }
 .surface {
   background: var(--surface);
+}
+/* Rounded icon tile behind a menu or list icon, tinted with the yellow accent. */
+.tile {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--brand-tint);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: var(--pill);
+  background: var(--brand-tint);
+  color: var(--ink);
+  font-size: var(--fs-s);
+  font-weight: 600;
 }
 .enter {
   animation: appear 0.16s ease-out;
@@ -369,11 +405,11 @@ button[disabled] {
   width: 14px;
   height: 14px;
   flex: none;
-  border: 4px solid var(--pickup);
+  border: 3px solid var(--action);
   border-radius: 50%;
 }
 .route-end {
-  border-color: var(--destination);
+  border-color: var(--ink-3);
   border-radius: 3px;
 }
 .route-line {
@@ -385,7 +421,8 @@ button[disabled] {
 /* Shared list and detail surfaces for the secondary native pages. */
 .group, .section {
   border-radius: var(--r-l);
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow);
 }
 .menu {
   gap: 12px;

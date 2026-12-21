@@ -7,21 +7,25 @@
   gap: 8px;
 }
 .entry-intro .t-xxl {
-  font-weight: 800;
+  font-size: var(--fs-l); font-weight: 650;
 }
 .entry-panel {
   margin: 14px var(--gutter) var(--safe);
   border-radius: var(--r-l);
   padding-top: 20px;
+  box-shadow: var(--shadow);
 }
-.entry-scene { position: relative; height: 14vh; max-height: 145px; }
-.entry-sky { height: 100%; width: 100%; }
-.entry-car { position: absolute; width: 42%; height: 56%; left: 29%; bottom: 0; }
+.entry-scene { flex-direction: column; gap: 10px; padding: 8px 0 24px; }
+.entry-logo { width: 66px; height: 66px; }
+@media (min-height: 611px) and (min-width: 356px) {
+  .login-nav { visibility: hidden; }
+}
 .entry-content {
-  padding: 20px var(--edge) var(--safe);
+  padding: 10px var(--edge) var(--safe);
 }
 .rationale {
-  margin-bottom: 20px;
+  font-size: var(--fs-s);
+  margin-bottom: 18px;
 }
 .consent .link {
   text-decoration: underline;

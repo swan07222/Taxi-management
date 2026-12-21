@@ -2,16 +2,22 @@
   padding: 14px var(--gutter) var(--safe);
 }
 .score {
-  background: linear-gradient(140deg, #ffe787, var(--action));
+  background: linear-gradient(130deg, #fff6ca, #ffdf63);
+  position: relative;
   color: var(--on-action);
-  text-align: center;
+  text-align: left;
   padding: var(--edge);
   border-radius: var(--r-l);
   margin-bottom: 12px;
 }
+.score-car { position: absolute; bottom: 15px; right: 10px; width: 36%; height: 60px; }
+@media (max-width: 355px) { .score-car { bottom: 48px; } }
 .score .muted { color: var(--on-action); }
+/* Night keeps the warm card but dark, so it does not glare beside the other panels. */
+.score.score-night { background: linear-gradient(130deg, var(--brand-tint), var(--raised)); color: var(--ink); }
+.score.score-night .muted { color: var(--ink-2); }
 .score-value {
-  font-size: 56px;
+  font-size: 42px;
   font-weight: 700;
 }
 .facts {

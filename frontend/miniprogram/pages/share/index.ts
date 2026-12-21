@@ -1,11 +1,15 @@
 // 行程分享: someone the passenger sent the link to follows the car until the trip ends.
-import { typeScale } from '../../services/display'
+import { isDark, pageStyle, syncTheme } from '../../services/display'
 import { request, message, codeOf } from '../../services/api'
 import { labels } from '../../shared/domain/dispatch'
 import type { SharedTrip } from '../../shared/contracts/orders'
 
 // Only a lost connection is worth asking again; an expired or invalid link stays expired.
 const retryable = ['NETWORK', 'INTERNAL', 'RATE_LIMITED']
+// Older servers only show a shared trip to someone signed up in this Mini Program. That can change
+// on the viewer's side, so explain it and let them try again instead of blaming their account.
+const signUpNeeded = ['UNAUTHENTICATED', 'PHONE_REQUIRED']
+export const signUpMessage = '查看行程需要先在金达莱出行绑定手机号。绑定后回到此页，点「重新加载」。'
 const every = 15000
 let timer: number | undefined
 let token = ''
@@ -25,7 +29,8 @@ function halt() {
 }
 Page({
   data: {
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     ready: false,
     error: '',
     // An expired or invalid link cannot recover, so only a lost connection offers 重新加载.
@@ -40,6 +45,7 @@ Page({
     token = query.token || ''
   },
   onShow() {
+    syncTheme(this)
     halt()
     failures = 0
     void this.load()
@@ -75,12 +81,23 @@ Page({
         trip,
         status: trip.status === 'riding' ? '行程中' : labels[trip.status],
         markers: trip.location
-          ? [{ id: 1, ...trip.location, iconPath: '/assets/driver.png', width: 34, height: 34 }]
+          ? [
+              {
+                id: 1,
+                ...trip.location,
+                iconPath: '/assets/driver.png',
+                width: 25,
+                height: 44,
+                anchor: { x: 0.5, y: 0.5 },
+              },
+            ]
           : [],
         updated: trip.updatedAt ? new Date(trip.updatedAt + 8 * 3600000).toISOString().slice(11, 16) : '',
       })
     } catch (e) {
       if (current !== generation) return
+      if (signUpNeeded.includes(codeOf(e)))
+        return this.setData({ ready: false, error: signUpMessage, canRetry: true, stale: '' })
       if (!retryable.includes(codeOf(e)))
         return this.setData({ ready: false, error: message(e), canRetry: false, stale: '' })
       failures++

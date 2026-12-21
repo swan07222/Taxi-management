@@ -200,7 +200,7 @@ test('isolated production package has no simulator, credentials or sample map', 
   assert.equal(manifest.plugins.WechatSI.provider, 'wx069ba97219f66d99')
   assert.ok(read('config.ts').includes('"voice":true'))
   checkMedia(root)
-  for (const file of ['logo.png', 'flower.png', 'taxi.svg', 'skyline.svg'])
+  for (const file of ['logo.png', 'flower.png', 'driver.png', 'taxi.svg', 'skyline.svg'])
     assert.deepEqual(
       fs.readFileSync(path.join(root, 'assets', file)),
       fs.readFileSync('shared/assets/' + file),

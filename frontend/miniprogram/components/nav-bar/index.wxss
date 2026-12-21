@@ -1,38 +1,5 @@
-.nb-bar {
-  background: var(--mast);
-  padding-left: var(--gutter);
-  padding-bottom: 4px;
-  min-height: 48px;
-}
-.nb-logo {
-  width: 28px;
-  height: 28px;
-  padding: 2px;
-  box-sizing: border-box;
-  background: var(--logo-bg);
-  border-radius: 50%;
-  flex: none;
-  margin-right: 7px;
-}
-.nb-name {
-  line-height: 44px;
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-}
-@media (max-width: 355px) {
-  .nb-bar {
-    padding-left: 7px;
-  }
-  .nb-logo {
-    width: 27px;
-    height: 27px;
-    margin-right: 4px;
-  }
-  .nb-driver-logo {
-    display: none;
-  }
-  .nb-name {
-    font-size: 15px;
-  }
-}
+.nb-bar { padding-left: var(--gutter); padding-bottom: 4px; min-height: 48px; }
+.nb-brand { gap: 6px; font-size: 17px; font-weight: 700; }
+.nb-logo { width: 34px; height: 34px; border-radius: 50%; background: var(--logo-bg); }
+.nb-float { position: absolute; left: 0; top: 0; right: 0; z-index: 6; padding-left: var(--gutter); padding-bottom: 0; }
+@media (max-width: 345px) { .nb-float { padding-left: 10px; } }

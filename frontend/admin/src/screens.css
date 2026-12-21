@@ -55,7 +55,7 @@
   font-weight: 600;
 }
 .logout + .logout {
-  margin-left: 18px;
+  margin-left: 4px;
 }
 
 .field {
@@ -72,63 +72,78 @@
   padding: 0 20px 16px;
 }
 .chips button {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--border);
-  border-radius: 18px;
-  background: white;
+  border-radius: 999px;
+  background: var(--surface);
   font-size: 14px;
 }
 .chips button.selected {
   background: var(--taxi);
   border-color: var(--taxi);
   font-weight: 700;
+  color: var(--on-accent);
 }
 .pill {
   display: inline-block;
-  padding: 3px 9px;
-  border-radius: 7px;
+  padding: 3px 11px;
+  border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  background: #eaf0f6;
-  color: #48586b;
+  background: var(--raised);
+  color: var(--ink-2);
 }
 .pill-pending,
 .pill-accepted,
 .pill-arrived {
-  background: #fff3c4;
-  color: #6b5200;
+  background: var(--accent-tint);
+  color: var(--warn);
 }
 .pill-riding {
-  background: #dbe8ff;
-  color: #1d3f8f;
+  background: var(--info-tint);
+  color: var(--info);
 }
 .pill-completed {
-  background: #d7f0e2;
-  color: #087343;
+  background: var(--success-tint);
+  color: var(--success);
 }
 .pill-cancelled,
 .pill-expired {
-  background: #f6dcdc;
-  color: #b62e31;
+  background: var(--danger-tint);
+  color: var(--danger);
 }
 .records {
   min-height: 320px;
 }
 .live-status {
-  display: block;
-  margin-bottom: 8px;
   color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.live-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--success);
+  border-radius: 50%;
 }
 .find-menu {
-  min-height: 44px;
-  min-width: max-content;
-  width: 100%;
-  background: #263545;
-  border-radius: 8px;
-  color: #e9eff7;
-  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 41px;
+  padding: 0 16px;
+  width: min(26vw, 288px);
+  background: var(--surface);
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.find-menu .t-icon {
+  font-size: 18px;
 }
 .directory section {
   padding-top: 12px;
@@ -168,13 +183,17 @@
     scrollbar-width: thin;
   }
   .find-menu {
-    width: auto;
-    padding-inline: 10px;
-    background: var(--tint);
-    color: var(--ink);
-    margin-bottom: 0;
-    border-radius: 8px;
-    font-weight: 600;
+    margin-left: 10px;
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .find-menu span {
+    display: none;
+  }
+  nav .links {
+    flex: 1;
+    min-width: 0;
   }
   .directory[open] {
     margin: 0;
@@ -225,28 +244,23 @@
 .operator-profile footer {
   padding: 22px 0 0;
 }
-nav a:focus-visible,
-nav button:focus-visible {
-  outline-color: var(--taxi);
-}
-nav .selected:focus-visible {
-  outline-color: white;
-}
 .tabs button {
-  background: white;
+  background: var(--surface);
   padding: 9px 16px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 999px;
+  min-height: 44px;
 }
 .tabs button.selected {
   border-color: var(--taxi);
+  color: var(--on-accent);
 }
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--link);
 }
 dialog[open] {
-  box-shadow: 0 20px 64px #10203430;
+  box-shadow: var(--shadow-pop);
 }
 dialog dl {
   gap: 12px;
@@ -258,28 +272,14 @@ dialog dl {
   .rail-label {
     display: none;
   }
-  .mast-label {
-    display: none;
-  }
-  .mast .logout {
-    margin-left: 12px;
-  }
   .mast .operator span {
     max-width: 6em;
   }
 }
-@media (max-width: 580px) {
+@media (max-width: 680px) {
   .mast .operator span,
-  .mast .logout:not(.operator) .t-icon {
+  .operator::before {
     display: none;
-  }
-  .mast .operator {
-    min-width: 32px;
-    justify-content: center;
-  }
-  .mast .logout {
-    margin-left: 5px;
-    font-size: 14px;
   }
   .mast .identity {
     gap: 4px;
@@ -288,27 +288,38 @@ dialog dl {
   .mast {
     padding-inline: 7px;
   }
+  .notifications {
+    margin: 0;
+  }
+  .live-status {
+    font-size: 11px;
+    max-width: 7em;
+    gap: 4px;
+  }
+  .live-status::before {
+    flex: none;
+  }
 }
-@media (max-width: 340px) {
-  .mast .identity img {
-    display: none;
+@media (max-width: 370px) {
+  .mast .logout {
+    padding-inline: 3px;
   }
 }
 .pill-active,
 .pill-resolved,
 .pill-closed {
-  background: #e1f5eb;
+  background: var(--success-tint);
   color: var(--success);
 }
 .pill-open,
 .pill-assigned {
   background: var(--tint);
-  color: #745604;
+  color: var(--warn);
 }
 .pill-disabled,
 .pill-rejected,
 .pill-banned {
-  background: #ffefed;
+  background: var(--danger-tint);
   color: var(--danger);
 }
 .records > p:not(.empty) {
@@ -329,7 +340,7 @@ dialog .tools > button:not(.t-button) {
   padding: 8px 12px;
 }
 .card .tools > .danger:not(.t-button) {
-  background: #ffefed;
+  background: var(--danger-tint);
 }
 @media (max-width: 580px) {
   dialog:has(table) {
@@ -367,4 +378,14 @@ dialog .tools > button:not(.t-button) {
   font-size: 12px;
   font-weight: 700;
   color: var(--danger);
+}
+@media (max-width: 580px) {
+  .theme-switch button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .mast .identity-name {
+    display: none;
+  }
 }

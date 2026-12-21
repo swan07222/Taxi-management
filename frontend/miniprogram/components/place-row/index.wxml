@@ -1,21 +1,12 @@
-<view wx:if="{{kind==='pickup'}}" class="pr-pickup">
- <button hover-class="pr-pressed" class="pr-button row" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，点按更改">
-  <view class="route-stop"/>
-  <view class="grow pr-text">
+<view class="pr-row row {{kind==='pickup'?'pr-first':'pr-last'}}">
+ <button class="pr-button row grow" hover-class="pr-pressed" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，{{kind==='destination'&&!value?'选填':'点按更改'}}">
+  <view class="route-stop {{kind==='destination'?'route-end':''}}"/>
+  <view class="pr-text grow">
+   <view class="pr-label muted">{{label}}</view>
    <view class="pr-address wrap-text">{{value||placeholder}}</view>
   </view>
-  <text class="pr-change t-s">更改</text>
-  <app-icon name="chevron-right" size="18px" color="var(--ink-3)"/>
- </button>
-</view>
-<view wx:else class="pr-destination row">
- <button class="pr-button row grow" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，{{value?'点按更改':'选填'}}">
-  <view class="route-stop route-end"/>
-  <view class="row grow pr-prompt">
-   <text class="pr-value grow wrap-text {{value?'':'pr-empty'}}">{{value||placeholder}}</text>
-   <text wx:if="{{!value}}" class="t-s muted">选填</text>
-  </view>
-  <app-icon wx:if="{{!clearable||!value}}" name="chevron-right" size="18px" color="var(--ink-3)"/>
+  <text wx:if="{{kind==='destination'&&!value}}" class="pr-label muted">选填</text>
+  <app-icon wx:if="{{!clearable||!value}}" name="chevron-right" size="17px" color="var(--ink)"/>
  </button>
  <button wx:if="{{clearable&&value}}" class="pr-clear center" aria-label="清除目的地" bindtap="clear"><app-icon name="close" size="20px" color="var(--ink-2)"/></button>
 </view>

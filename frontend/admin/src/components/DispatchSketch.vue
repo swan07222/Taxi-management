@@ -19,8 +19,21 @@ const emit = defineEmits<{ choose: [i: number] }>()
       @keydown.space.prevent="emit('choose', i)"
       @click="emit('choose', i)"
     >
-      <circle :r="selected === i ? 23 : 17" :fill="colors[points[i].kind]" stroke="white" stroke-width="3" />
-      <text dy=".35em" text-anchor="middle" fill="white">{{ i + 1 }}</text>
+      <image
+        v-if="['free', 'busy', 'paused'].includes(points[i].kind)"
+        :href="'./driver.png'"
+        x="-25"
+        y="-55"
+        width="50"
+        height="50"
+      />
+      <circle
+        :r="selected === i ? 23 : 17"
+        :fill="colors[points[i].kind]"
+        stroke="var(--surface)"
+        stroke-width="3"
+      />
+      <text dy=".35em" text-anchor="middle" fill="var(--on-kind)">{{ i + 1 }}</text>
     </g>
   </svg>
 </template>
@@ -32,7 +45,8 @@ svg {
   width: 100%;
   height: calc(100% - 48px);
   background-image:
-    linear-gradient(#e3e3dd 1px, transparent 1px), linear-gradient(90deg, #e3e3dd 1px, transparent 1px);
+    linear-gradient(var(--map-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--map-grid) 1px, transparent 1px);
   background-size: 36px 36px;
 }
 g {

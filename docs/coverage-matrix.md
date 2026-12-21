@@ -60,6 +60,7 @@ Maps each area of the refactoring brief (§3) to the tests that exercise it. Sta
 | | Redis outage and polling fallback | Gap | CI starts Redis but no test stops it mid-run |
 | | Network switch on a phone | Manual | device check |
 | UI and packaging | Demo isolation from release, no secrets in package | Pass | package: *isolated production package…*; demo: *demo restricted to development builds* |
+| | Role-specific navigation and daily fare display | Pass | tab-dock: *bottom navigation keeps the current map alive…*; screens: *the driver dashboard shows units…* |
 | | Repaints send only changed fields | Pass | client: *repaints send only changed fields* |
 | | Loading, retry, error states | Pass | screens: *a read that never answers…*; journeys: *a failed history request is retryable* |
 | | Small screens, font scaling, contrast, night mode | Manual | docs/mini-program-ux.md |

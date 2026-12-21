@@ -1,10 +1,24 @@
 const https = require('node:https')
 const { validPlace } = require('./dispatch')
 const { check } = require('./errors')
-function reverse(location) {
+const throttle = require('./throttle')
+// Addresses for recently resolved spots, so map drags and retries reuse one paid lookup.
+const addresses = throttle.memo(2000, 30 * 60000)
+async function reverse(location, uid = '', db = null) {
   check(validPlace(location))
   const key = process.env.TENCENT_MAP_KEY
   if (!key) return { address: '' }
+  const spot = throttle.cell(location)
+  const known = addresses.get(spot)
+  if (known) return { address: known }
+  if (db) await throttle.shared(db, 'reverse:' + uid, 30, 60000)
+  else throttle.limit('reverse:' + uid, 30, 60000)
+  const result = await lookup(location, key)
+  addresses.set(spot, result.address)
+  return result
+}
+/** @returns {Promise<{ address: string }>} */
+function lookup(location, key) {
   const url = new URL('https://apis.map.qq.com/ws/geocoder/v1/')
   url.searchParams.set('key', key)
   url.searchParams.set('location', location.latitude + ',' + location.longitude)
@@ -76,4 +90,4 @@ async function notify(cloud, order, d, event = 'accepted') {
     data,
   })
 }
-module.exports = { notify, reverse }
+module.exports = { notify, reverse, addresses }

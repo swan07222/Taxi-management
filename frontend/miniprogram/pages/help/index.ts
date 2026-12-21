@@ -1,17 +1,36 @@
 // 帮助与客服: staff-maintained FAQ, the service hotline, and the user's complaints and appeals.
-import { typeScale } from '../../services/display'
+import { current, preferredRole } from '../../services/session'
+import { isDark, pageStyle, syncTheme } from '../../services/display'
 import { request, toast, message, simulator } from '../../services/api'
 import { ticketKinds, ticketStatuses, faultLabels } from '../../shared/domain/quality'
 import type { TicketView } from '../../shared/contracts/orders'
 
+// Passengers see plain words; "待分派" is the staff queue's term.
+const statusText: Record<string, string> = { ...ticketStatuses, open: '待处理' }
+const statusTone: Record<string, string> = {
+  open: 'warn',
+  assigned: 'warn',
+  resolved: 'done',
+  closed: 'muted',
+}
+// The side the user is working on now, decided like the account hub: a trip or shift in progress
+// wins over the saved preference. Read on every show, never once when the page code loads.
+export function driverSide() {
+  const s = current()
+  if (!s?.driver) return false
+  if (!simulator && (s.driver.online || s.driverOrder)) return true
+  return preferredRole() === 'driver'
+}
 function day(ms: number) {
   const d = new Date(ms + 8 * 3600000)
   return d.toISOString().slice(5, 16).replace('T', ' ')
 }
 Page({
   data: {
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     ready: false,
+    driver: false,
     error: '',
     busy: false,
     faq: [] as { q: string; a: string }[],
@@ -24,6 +43,9 @@ Page({
     appeal: '',
   },
   onShow() {
+    syncTheme(this)
+    const driver = driverSide()
+    if (driver !== this.data.driver) this.setData({ driver })
     void this.load()
   },
   async load() {
@@ -44,7 +66,8 @@ Page({
         tickets: (tickets.rows || []).map((t) => ({
           id: t.id,
           title: (t.mine ? '' : '关于我的') + ticketKinds[t.kind] + (t.category ? ' · ' + t.category : ''),
-          status: ticketStatuses[t.status],
+          status: statusText[t.status] || ticketStatuses[t.status],
+          tone: statusTone[t.status] || 'muted',
           time: day(t.createdAt),
           content: t.content,
           result: t.resolution

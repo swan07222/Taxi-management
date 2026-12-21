@@ -29,7 +29,8 @@ async function profile(db, uid) {
     : null
   return {
     name: d.name,
-    phone: mask(d.phone),
+    // The same number the account page shows: the account's own, the driver record's only without one.
+    phone: mask(user.phone || d.phone),
     plate: d.plate,
     model: d.vehicleModel,
     seats: d.seats || 0,

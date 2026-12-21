@@ -113,7 +113,7 @@ async function handle(row: Row, stage: string) {
       <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
     </div>
   </header>
-  <p v-if="items.some((r) => r.kind === 'sos' && !r.handled)" role="alert">
+  <p v-if="items.some((r) => r.kind === 'sos' && !r.handled)" class="sos-alert" role="alert">
     有未处理的紧急求助，请立即联系求助人。无区域求助由全平台值班人员接手。
   </p>
   <section class="card records">
@@ -251,7 +251,7 @@ async function handle(row: Row, stage: string) {
   margin-top: 8px;
   padding: 6px 10px;
   border: 1px solid var(--border);
-  background: white;
+  background: var(--surface);
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
@@ -260,6 +260,7 @@ async function handle(row: Row, stage: string) {
 }
 .incident .tools .claim {
   font-weight: 700;
+  color: var(--on-accent);
   background: var(--taxi);
   border-color: var(--taxi);
 }

@@ -1,6 +1,6 @@
 @media (max-width: 1050px) {
   :root {
-    --rail: 176px;
+    --rail: 208px;
   }
   nav {
     padding-inline: 10px;
@@ -22,6 +22,7 @@
     padding-inline: 12px;
   }
   .mast .identity {
+    display: flex;
     background: none;
     color: var(--ink);
     padding: 0;
@@ -34,12 +35,19 @@
     width: 30px;
     height: 30px;
   }
+  nav .identity {
+    display: none;
+  }
   nav {
+    top: var(--bar);
     display: flex;
     gap: 4px;
     z-index: 3;
+    margin: 0;
     border: 0;
     border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
     height: auto;
     padding: 6px 10px;
     scrollbar-width: thin;
@@ -79,9 +87,6 @@
   }
 }
 @media (max-width: 580px) {
-  .mast-label {
-    display: none;
-  }
   .settings button {
     width: 100%;
   }

@@ -1,0 +1,23 @@
+.td-dock {
+  height: var(--dock-height);
+  padding: 0 8px max(13px, env(safe-area-inset-bottom));
+  border-radius: 23px 23px 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-up);
+}
+.td-tab, .td-primary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: calc(var(--fs-s) - 2px);
+  font-weight: 500;
+  line-height: 1.3;
+}
+.td-tab { flex: 1; height: 100%; justify-content: center; position: relative; color: var(--ink-3); }
+.td-on { font-weight: 700; color: var(--ink); }
+.td-on::before { content: ''; background: var(--action); border-radius: 50%; width: 5px; height: 5px; position: absolute; bottom: 4px; }
+.td-primary { flex: none; width: 82px; margin-top: -24px; align-self: flex-start; font-weight: 650; color: var(--ink); }
+.td-action-text { margin-top: 3px; }
+.td-symbol { line-height: 1; }
+@media (max-width: 345px) { .td-dock { padding-inline: 2px; } }

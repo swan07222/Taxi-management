@@ -1,17 +1,20 @@
 .oc-line {
-  padding: 16px;
+  padding: 18px var(--edge);
   margin: 10px var(--gutter);
   background: var(--surface);
   border-radius: var(--r-l);
   gap: 12px;
-  box-shadow: 0 2px 6px rgba(15,37,52,.05);
+  box-shadow: var(--shadow);
 }
 .oc-address {
   margin-top: 8px;
   gap: 10px;
   align-items: flex-start;
 }
-.oc-address .route-stop { margin-top: 7px; }
+.oc-address .route-stop { margin-top: 6px; }
+.oc-address { font-size: var(--fs-l); }
+.oc-address + .oc-address { font-weight: 500; font-size: var(--fs-m); }
+.oc-meta .oc-distance { padding: 4px 9px; color: var(--ink); background: var(--brand-tint); border-radius: var(--pill); font-size: var(--fs-s); font-weight: 650; }
 .oc-meta {
   gap: 4px 12px;
   flex-wrap: wrap;
@@ -20,8 +23,8 @@
   min-width: 88px;
   min-height: var(--tap-l);
   flex: none;
-  font-size: var(--fs-xl);
-  font-weight: 750;
+  font-size: var(--fs-l);
+  font-weight: 650;
   align-self: flex-start;
   margin-top: 8px;
 }
@@ -38,7 +41,7 @@
 
 .oc-clock { gap: 8px; font-weight: 600; }
 .oc-urgent { color: var(--danger); font-weight: 700; }
-.oc-timer { height: 4px; margin: 4px 0 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.oc-timer { height: 5px; margin: 9px 0 12px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .oc-timer-fill { height: 100%; background: var(--action); transition: width 1s linear; }
 .oc-urgent-fill { background: var(--danger-fill); }
 @media (prefers-reduced-motion: reduce) { .oc-timer-fill { transition: none; } }

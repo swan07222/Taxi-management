@@ -14,7 +14,7 @@
     "navigationBarTitleText": "金达莱出行",
     "navigationBarBackgroundColor": "#ffffff",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#f4f5f7"
+    "backgroundColor": "#f4f6f9"
   },
   "permission": {
     "scope.userLocation": {

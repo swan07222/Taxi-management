@@ -67,24 +67,26 @@ function current(order, now = Date.now()) {
 }
 // Retire old assignments even if the provider was still binding during a hand-back.
 // The provider must treat repeated revocations of the same binding ID as success.
-async function drainBindings(db, now = Date.now()) {
+// Expired bindings need no call and are dropped first. Live ones are revoked in batches until the
+// queue is empty or the time budget runs out, so a burst of hand-backs does not wait for hours.
+async function drainBindings(db, now = Date.now(), budgetMs = 8000) {
   const url = process.env.PRIVACY_REVOKE_URL
   const ready = url?.startsWith('https://') && process.env.PRIVACY_NUMBER_TOKEN
-  const due = await db.find(
-    'retiredBindings',
-    ready ? { retryAt: db.command.lte(now) } : { expiresAt: db.command.lte(now) },
-    {
-      sort: [
-        ['retryAt', 'asc'],
-        ['expiresAt', 'asc'],
-      ],
-      limit: 10,
-    },
-  )
+  const started = Date.now()
+  for (let round = 0; round < 20 && Date.now() - started < budgetMs; round++) {
+    const expired = await db.find('retiredBindings', { expiresAt: db.command.lte(now) }, { limit: 200 })
+    for (const row of expired) await db.remove('retiredBindings', row._id)
+    if (expired.length < 200) break
+  }
   let failed = 0
-  await Promise.all(
-    due.map(async (row) => {
-      if (row.expiresAt > now) {
+  while (ready && Date.now() - started < budgetMs) {
+    const due = await db.find(
+      'retiredBindings',
+      { retryAt: db.command.lte(now), expiresAt: db.command.gt(now) },
+      { sort: [['retryAt', 'asc']], limit: 20 },
+    )
+    await Promise.all(
+      due.map(async (row) => {
         try {
           const res = await fetch(String(url), {
             method: 'POST',
@@ -100,13 +102,15 @@ async function drainBindings(db, now = Date.now()) {
           if (!res.ok && res.status !== 404) throw Error('revocation failed')
         } catch {
           failed++
+          // Failed rows wait a minute, so this pass moves on to the rest of the queue.
           await db.update('retiredBindings', row._id, { retryAt: now + 60000 })
           return
         }
-      }
-      await db.remove('retiredBindings', row._id)
-    }),
-  )
+        await db.remove('retiredBindings', row._id)
+      }),
+    )
+    if (due.length < 20) break
+  }
   if (db.clearRecordingBindings) await db.clearRecordingBindings(now)
   return failed
 }

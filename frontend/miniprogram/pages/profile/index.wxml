@@ -26,7 +26,7 @@
  </view>
 
  <view class="section surface">
-  <view class="row between"><view class="t-l">车辆与证照</view><button class="btn-text" bindtap="edit">{{editing?'取消':'申请修改'}}</button></view>
+  <view class="row between"><view class="t-l">车辆与证照</view><button wx:if="{{editing||!profile.pending}}" class="btn-text" disabled="{{busy}}" bindtap="edit">{{editing?'取消':'申请修改'}}</button></view>
   <block wx:if="{{!editing}}">
    <view class="data-line row between"><text class="muted">车牌号</text><text class="num">{{profile.plate}}</text></view>
    <view class="data-line row between"><text class="muted">车型</text><text>{{profile.model}}</text></view>
@@ -40,7 +40,7 @@
    <view class="t-s muted">车牌、车型、核载人数和证照修改需后台审核，通过后生效。手机号如需更换请联系客服。</view>
    <view class="form-row"><text class="field-label">车牌号</text><input class="grow num" maxlength="10" aria-label="车牌号" placeholder="如 吉H12345" placeholder-class="hint" data-field="plate" value="{{plate}}" bindinput="input"/></view>
    <view class="form-row"><text class="field-label">车型</text><input class="grow" maxlength="50" aria-label="车型" placeholder="如 大众捷达" placeholder-class="hint" data-field="model" value="{{model}}" bindinput="input"/></view>
-   <picker range="{{seatOptions}}" value="{{seats-1}}" bindchange="seat"><view class="form-row"><text class="field-label">核载人数</text><text class="grow num">{{seats}} 人</text></view></picker>
+   <picker range="{{seatOptions}}" value="{{seats?seats-1:4}}" bindchange="seat"><view class="form-row"><text class="field-label">核载人数</text><text class="grow num {{seats?'':'hint'}}">{{seats?seats+' 人':'未登记，点按选择'}}</text></view></picker>
    <view class="t-s muted papers-hint">只需上传要更新的证件照片，并选择新的有效期。</view>
    <papers-form photos="{{photos}}" expiry="{{expiry}}" bind:photo="photo" bind:date="date"/>
    <view wx:if="{{error}}" class="problem">{{error}}</view>

@@ -1,8 +1,8 @@
-<view class="nb-bar row" style="padding-top:{{top}}px;padding-right:{{right}}px">
- <image class="nb-logo {{title==='司机'?'nb-driver-logo':''}}" src="/assets/flower.png" aria-hidden="true"/>
- <view class="row grow">
-  <text class="nb-name ellipsis">{{title}}</text>
+<view class="nb-bar row {{floating?'nb-float':''}}" style="padding-top:{{top}}px;padding-right:{{right}}px">
+ <block wx:if="{{floating}}">
+  <slot name="left"/>
   <view class="grow"><slot name="decoration"/></view>
- </view>
+ </block>
+ <view wx:else class="row grow nb-brand"><image class="nb-logo" src="/assets/flower.png" aria-hidden="true"/><text>{{title}}</text></view>
  <slot name="right"/>
 </view>

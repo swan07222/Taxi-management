@@ -12,7 +12,9 @@ const { place, result, expire } = require('./model')
 const privacy = require('./privacy')
 
 // The read view. Returns null when a read-only pass finds work that needs a write pass.
-async function view(repo, o, { owner, driver }, now) {
+// `routeAfter` asks for the recorded points after that time; without it the route is left out, so
+// the polls of a long trip do not resend up to 2,000 points every few seconds.
+async function view(repo, o, { owner, driver }, now, routeAfter) {
   // A due call needs a fresh, locked check before we release either reservation.
   if (repo.readOnly && o.status === 'pending' && o.expiresAt <= now) return null
   if (!(await advance(repo, o, owner, now))) return null
@@ -30,7 +32,7 @@ async function view(repo, o, { owner, driver }, now) {
     completedAt: current.completedAt,
   }
   const inCar = owner || (driver && current.driverId === driver.id)
-  await fareView(repo, current, detail, !!inCar, now)
+  await fareView(repo, current, detail, !!inCar, now, routeAfter)
   if (owner && current.status === 'completed') {
     detail.rated = current.rated === true
     if (repo.find)
@@ -68,7 +70,7 @@ async function advance(repo, o, owner, now) {
   return true
 }
 // The booking estimate, and for the people in the car the running or final fare.
-async function fareView(repo, current, detail, inCar, now) {
+async function fareView(repo, current, detail, inCar, now, routeAfter) {
   // Orders booked before fare rules were saved with them are priced by today's rules.
   const saved = ruleOf(current, null)
   const settings =
@@ -81,13 +83,9 @@ async function fareView(repo, current, detail, inCar, now) {
     }
   if (rule && inCar && current.boardedAt) {
     const fare = liveFare(current, rule, now)
-    detail.trip = {
-      meters: fare.meters,
-      seconds: fare.seconds,
-      waitSeconds: fare.waitSeconds,
-      fare,
-      route: Array.isArray(current.route) ? current.route : [],
-    }
+    detail.trip = { meters: fare.meters, seconds: fare.seconds, waitSeconds: fare.waitSeconds, fare }
+    if (Number.isSafeInteger(routeAfter))
+      detail.trip.route = (Array.isArray(current.route) ? current.route : []).filter((p) => p[2] > routeAfter)
   }
 }
 // The other party of an open order. With masked numbers configured a real number is never shown;

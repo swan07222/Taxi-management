@@ -57,7 +57,23 @@ async function invoke<K extends keyof Operations>(
 }
 // A screen cannot show anything until these reads answer, so they must not wait forever. Writes are
 // left alone: giving up on one that later succeeds would invite the user to send it twice.
-const reads: (keyof Operations)[] = ['login', 'get', 'history', 'nearby', 'availability', 'reverse']
+const reads: (keyof Operations)[] = [
+  'login',
+  'get',
+  'history',
+  'nearby',
+  'availability',
+  'reverse',
+  'spots',
+  'route',
+  'tickets',
+  'ratings',
+  'profile',
+  'application',
+  'shared',
+  'driverStats',
+  'help',
+]
 export function deadline<T>(reply: Promise<T>, ms = 15000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new ApiError('连接超时，请重试', 'NETWORK')), ms)

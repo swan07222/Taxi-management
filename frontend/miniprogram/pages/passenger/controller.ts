@@ -5,11 +5,11 @@ import { deadline, message, now, request, subscribeTrip, toast, watchOrder, code
 import { active, Place } from '../../shared/domain/dispatch'
 import type { Detail, Session, Spot } from '../../shared/contracts/orders'
 import { call, sendSos } from '../../services/device'
-import { describe, choose, locationDenied, position } from '../../services/location'
+import { choose, locationDenied, position } from '../../services/location'
 import { signIn, takePickup } from '../../services/session'
 import { Subscription } from '../../services/subscription'
 import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
-import { present, waitingTimes } from './view'
+import { canContact, present, waitingTimes } from './view'
 import { hasAssignedDriver, phaseOf, resumable } from './rules'
 
 export { phaseOf, resumable, type Phase } from './rules'
@@ -28,6 +28,13 @@ export class PassengerController {
   pickup: Place | null = null
   destination: Place | null = null
   available: number | null = null
+  // The passenger's own last GPS fix, shown on the map as a dot. Refreshed at most every 30 s.
+  here: Place | null = null
+  private hereAt = 0
+  // The last map centre whose address lookup failed on the network, for an explicit retry.
+  private lookupCenter: Point | null = null
+  private searching = false
+  private gestureTimer?: number
   private pickupNotice?: { pickup: Place; text: string }
   private locating = false
   private gesturing = false
@@ -117,8 +124,18 @@ export class PassengerController {
         locationFailure: this.locationFailure,
         recent: this.recent,
         spots: this.spots,
+        here: this.here,
       }),
     )
+  }
+  // Update the position dot without disturbing the camera or the pickup. Failures keep the old dot.
+  private async refreshHere(token: number) {
+    if (Date.now() - this.hereAt < 30000) return
+    this.hereAt = Date.now()
+    const p = await position().catch(() => null)
+    if (!p || this.epoch.stale(token)) return
+    this.here = p
+    this.paint()
   }
   // Keep the bound coordinates in sync so reselecting the pre-drag point moves the map back.
   private recenter(p: Point) {
@@ -179,7 +196,12 @@ export class PassengerController {
       else if (this.pickup) this.recenter(this.pickup)
     } catch (e) {
       if (this.epoch.stale(token)) return
-      this.view.render({ ready: false, error: message(e) })
+      // A failed refresh must not hide a trip already on screen, or its emergency button, behind
+      // the splash. Without one, the splash stays: an unreconciled booking must block rebooking.
+      if (this.session && this.order && active(this.order)) {
+        this.view.render({ ready: true, error: '', connection: message(e) })
+        this.paint()
+      } else this.view.render({ ready: false, error: message(e) })
       if (['NETWORK', 'INTERNAL'].includes(codeOf(e))) this.network.retry()
     }
   }
@@ -188,6 +210,7 @@ export class PassengerController {
     this.epoch.next()
     this.selection++
     this.gesturing = false
+    clearTimeout(this.gestureTimer)
     if (this.locating) {
       this.pickup = null
       this.locating = false
@@ -210,6 +233,7 @@ export class PassengerController {
   private async refresh(): Promise<number> {
     const token = this.epoch.current
     if (!this.session || this.session.blocked) return 30000
+    void this.refreshHere(token)
     try {
       const o = this.order
       if (o && active(o)) {
@@ -235,7 +259,11 @@ export class PassengerController {
           if (this.epoch.stale(token) || selected !== this.pickup || this.resolving) return 1000
           // Only a successful reply marks this spot as done; a failure is asked again next time.
           if (rows) this.spotsFor = key
-          this.spots = Array.isArray(rows) ? rows.filter((p) => p.name !== selected.name) : []
+          // Staff may list two spots with one name; keep the first so each chip is distinct.
+          const names = new Set([selected.name])
+          this.spots = Array.isArray(rows)
+            ? rows.filter((p) => !names.has(p.name) && !!names.add(p.name))
+            : []
         }
         this.view.render({ connection: '' })
         this.paint()
@@ -254,6 +282,8 @@ export class PassengerController {
   }
   private deadlineChecked = false
   private tick() {
+    // The lost-item contact window closes while the receipt is open.
+    if (this.phase === 'done' && this.order) this.view.render({ canContact: canContact(this.order, now()) })
     if (this.phase === 'calling' && this.order) {
       const times = waitingTimes(this.order)
       this.view.render(times)
@@ -274,6 +304,8 @@ export class PassengerController {
     try {
       const p = await position()
       if (this.epoch.stale(token) || selection !== this.selection || this.phase !== 'idle') return
+      this.here = p
+      this.hereAt = Date.now()
       this.recenter(p)
       await this.moved(p)
     } catch {
@@ -296,7 +328,8 @@ export class PassengerController {
   }
   pickRecent(index: number) {
     const place = this.recent[index]
-    if (!place || this.phase !== 'idle' || place.name === this.pickup?.name) return
+    if (!place || this.phase !== 'idle') return
+    if (place.name === this.pickup?.name) return toast('目的地与上车点相同')
     this.destination = place
     this.requestKey = ''
     this.paint()
@@ -310,9 +343,15 @@ export class PassengerController {
   // immediately, but keep the selected stop and any lookup until a drag is confirmed.
   beginGesture() {
     this.gesturing = true
+    // A begin without a matching end (an interrupted touch) must not leave booking disabled.
+    clearTimeout(this.gestureTimer)
+    this.gestureTimer = setTimeout(() => {
+      if (this.gesturing) this.endGesture()
+    }, 5000) as unknown as number
     this.paint()
   }
   endGesture(center?: Promise<Point>) {
+    clearTimeout(this.gestureTimer)
     this.gesturing = false
     if (center) return this.moved(center)
     this.paint()
@@ -324,25 +363,44 @@ export class PassengerController {
     this.locationFailure = null
     this.locating = true
     this.available = null
-    this.view.render({ unnamed: false })
+    this.view.render({ unnamed: false, lookupFailed: false })
     this.paint()
     const p = await deadline(Promise.resolve(center), 4000).catch(() => null)
     if (selection !== this.selection || this.phase !== 'idle') return
-    const place = p && (await describe(p).catch(() => null))
+    // Tell "no address here" apart from a failed request, which deserves a retry.
+    let failed = false
+    const place: Place | null = p
+      ? await request('reverse', { location: { ...p, name: '地图选点' } }).then(
+          (info) => ({ latitude: p.latitude, longitude: p.longitude, name: info?.address || '地图选点' }),
+          () => {
+            failed = true
+            return null
+          },
+        )
+      : null
     if (selection !== this.selection || this.phase !== 'idle') return
     this.pickup = place?.name === '地图选点' ? null : place
+    this.lookupCenter = failed && p ? p : null
     this.spots = []
     this.spotsFor = ''
     if (p && !this.gesturing) this.recenter(p)
-    this.view.render({ unnamed: !this.pickup })
+    this.view.render({ unnamed: !this.pickup, lookupFailed: failed })
     this.locating = false
     this.requestKey = ''
-    if (this.destination && this.destination.name === place?.name) this.destination = null
+    if (this.destination && place && this.destination.name === place.name) {
+      this.destination = null
+      toast('目的地与上车点相同，已清除目的地')
+    }
     this.paint()
     this.poller.soon()
   }
+  retryLookup() {
+    if (this.lookupCenter) return this.moved(this.lookupCenter)
+  }
   async search(kind: 'pickup' | 'destination') {
-    if (this.phase !== 'idle' || this.actions.running) return
+    // A double tap must not open the picker twice.
+    if (this.phase !== 'idle' || this.actions.running || this.searching) return
+    this.searching = true
     let place: Place
     try {
       place = await choose(kind)
@@ -350,12 +408,18 @@ export class PassengerController {
       if (!String((e as { errMsg?: string }).errMsg).includes('cancel'))
         toast('未能打开地点搜索，请检查定位权限')
       return
+    } finally {
+      this.searching = false
     }
-    if (this.phase !== 'idle' || this.actions.running) return
+    if (!place || this.phase !== 'idle' || this.actions.running) return
     if (kind === 'pickup') {
       return this.selectPickup(place)
     }
-    this.destination = place.name === this.pickup?.name ? null : place
+    if (place.name === this.pickup?.name) {
+      toast('目的地与上车点相同')
+      return
+    }
+    this.destination = place
     this.requestKey = ''
     this.paint()
   }
@@ -398,8 +462,9 @@ export class PassengerController {
     this.remember(destination)
     wx.setStorageSync(this.lastKey, ticket.id)
     const current = this.order
-    const next = await request('get', { id: ticket.id })
-    if (this.epoch.stale(token) || this.order !== current) return
+    // The booking exists. A failed follow-up read is left to the poller, not shown as an error.
+    const next = await request('get', { id: ticket.id }).catch(() => null)
+    if (!next || this.epoch.stale(token) || this.order !== current) return
     this.order = next
     if (this.visible && active(next)) this.watch(next)
     this.paint()
@@ -430,8 +495,11 @@ export class PassengerController {
     this.pickup = place
     this.spots = []
     this.spotsFor = ''
-    this.view.render({ unnamed: false })
-    if (this.destination?.name === place.name) this.destination = null
+    this.view.render({ unnamed: false, lookupFailed: false })
+    if (this.destination?.name === place.name) {
+      this.destination = null
+      toast('目的地与上车点相同，已清除目的地')
+    }
     this.available = null
     this.requestKey = ''
     this.recenter(place)
@@ -441,8 +509,19 @@ export class PassengerController {
   // Calls go through the platform's masked number when one is configured.
   async contact() {
     if (!this.order) return
+    const token = this.epoch.current
     const { phone, masked } = await request('contact', { id: this.order.id })
-    if (masked) toast('已为你分配隐私号，通话可能被录音')
+    if (this.epoch.stale(token) || !this.visible) return
+    // The dialer hides a toast at once, so the recording notice needs a confirmation.
+    if (masked) {
+      const { confirm } = await wx.showModal({
+        title: '隐私号通话',
+        content: '已为您分配隐私号，通话可能被录音。',
+        confirmText: '拨打',
+        cancelText: '取消',
+      })
+      if (!confirm || this.epoch.stale(token)) return
+    }
     call(phone)
   }
   share(): Promise<string> {
@@ -477,7 +556,7 @@ export class PassengerController {
     if (!this.order) return
     const id = this.order.id
     await request('rate', { id, stars, tags, comment })
-    if (this.order?.id !== id) return
+    if (this.order?.id !== id || !this.visible) return
     this.order = { ...this.order, rated: true }
     toast('感谢评价')
     this.paint()
@@ -486,7 +565,7 @@ export class PassengerController {
     if (!this.order) return
     const id = this.order.id
     const result = await request('complain', { id, category, content })
-    if (this.order?.id !== id) return
+    if (this.order?.id !== id || !this.visible) return
     this.order = { ...this.order, complained: true }
     this.view.render({ complaining: false })
     toast(result?.duplicate ? '此订单已有投诉，未重复提交' : '已提交，客服会尽快处理')
@@ -497,7 +576,7 @@ export class PassengerController {
     this.note = ''
     wx.removeStorageSync(this.lastKey)
     this.order = null
-    this.view.render({ connection: '', unnamed: false, noted: false })
+    this.view.render({ connection: '', unnamed: false, lookupFailed: false, noted: false })
     this.destination = null
     this.pickup = null
     this.available = null

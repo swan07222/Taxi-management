@@ -1,6 +1,6 @@
 Component({
   options: { multipleSlots: true, styleIsolation: 'apply-shared' },
-  properties: { title: { type: String, value: '金达莱出行' } },
+  properties: { floating: Boolean, title: { type: String, value: '金达莱出行' } },
   data: { top: 26, right: 100 },
   lifetimes: {
     attached() {

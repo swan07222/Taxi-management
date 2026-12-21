@@ -14,7 +14,9 @@ async function history(db, uid, input) {
   const owner =
     input.driver === true ? { driverId: (await driverFor(db, uid, user))._id } : { passengerOpenid: uid }
   const { before, offset = 0 } = input
-  check(Number.isSafeInteger(offset) && offset >= 0, '分页参数无效', 'INVALID')
+  // Offset paging is for older clients; the keyset cursor reaches every older row. A deep offset
+  // only makes the database walk and discard rows.
+  check(Number.isSafeInteger(offset) && offset >= 0 && offset <= 1000, '分页参数无效', 'INVALID')
   let query = owner
   if (before !== undefined) {
     check(

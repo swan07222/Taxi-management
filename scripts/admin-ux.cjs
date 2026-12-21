@@ -20,6 +20,15 @@ async function main() {
         more: false,
       },
       dashboard: {},
+      dispatch: {
+        points: [
+          { kind: 'free', latitude: 42.9, longitude: 129.5, paused: true, label: '测试车', time: Date.now() },
+        ],
+        disconnected: [],
+        missing: 0,
+        truncated: false,
+        now: Date.now(),
+      },
       orderDetail: {
         _id: 'order-test',
         status: 'completed',
@@ -43,7 +52,7 @@ async function main() {
       await page.getByPlaceholder('请输入账号').fill(name)
       await page.getByPlaceholder('请输入密码').fill('synthetic')
       await loc('form button[type=submit]').click()
-      await loc('.queue').waitFor()
+      await loc('.metrics.live').waitFor()
     }
     await page.route('**/*', async (route) => {
       const req = route.request(),
@@ -100,6 +109,13 @@ async function main() {
     await page.clock.install()
     await page.goto('https://fixture.test/')
     await login('owner')
+    await loc('.fleet-counts .paused').waitFor()
+    assert.match(await loc('.fleet-counts .paused').innerText(), /暂停接单\s+1/)
+    fail.add('dispatch')
+    await button('刷新').click()
+    await page.getByText('位置暂时不可用').waitFor()
+    assert.equal(await loc('.fleet-counts').count(), 0)
+    fail.delete('dispatch')
     await loc('.latest tbody a').first().waitFor()
     await button('管理员资料').click()
     assert.match(await loc('.operator-profile').innerText(), /owner/)
@@ -222,19 +238,19 @@ async function main() {
       await loc('[aria-label="搜索内容"]').fill('叫车')
       await loc('.directory a[href="#/orders"]').click()
       await page.waitForURL('**/#/orders')
-      const status = loc('[aria-label="订单状态"]:is(select)')
+      const status = page.getByRole('group', { name: '订单状态' })
       const download = button('导出筛选结果')
       await loc('td.actions button').first().waitFor()
       if (width === 390) {
         assert.ok((await loc('td.actions button').first().boundingBox()).y < 844)
-        await button('更多筛选').click()
       }
+      await button('更多筛选').click()
       await loc('input[aria-label="订单编号"]').fill('order-test')
       await button('查订单').click()
       await page.getByRole('heading', { name: '订单详情' }).waitFor()
       assert.equal(last('orderDetail').id, 'order-test')
       await button('关闭').click()
-      await status.selectOption('completed')
+      await status.getByRole('button', { name: '已完成', exact: true }).click()
       await loc('.chips button[aria-pressed=true]').filter({ hasText: '已完成' }).waitFor()
       assert.equal(last('orders').filter.status, 'completed')
       await button('下一页').click()
@@ -376,6 +392,7 @@ async function main() {
     }
     await button('退出登录').click()
     const orderReads = count('orders')
+    const fleetReads = count('dispatch')
     await login('viewer')
     await button('管理员资料').click()
     assert.doesNotMatch(await loc('.operator-profile').innerText(), /账号与角色|叫车订单/)
@@ -384,6 +401,7 @@ async function main() {
     await page.clock.fastForward(61000)
     assert.equal(count('pendingCount'), baseline)
     assert.equal(count('orders'), orderReads)
+    assert.equal(count('dispatch'), fleetReads)
     assert.equal(await loc('.latest').count(), 0)
     assert.equal(await banner.count(), 0)
     assert.deepEqual(errors, [])

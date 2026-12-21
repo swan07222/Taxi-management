@@ -1,3 +1,8 @@
+.account .identity-panel { margin-top: 0; padding: 0 var(--edge) 12px; }
+.identity-panel .profile { padding: 21px 0 13px; box-shadow: none; }
+.identity-panel .menu { font-size: var(--fs-s); min-height: 52px; padding-block: 8px; font-weight: 550; }
+.identity-panel .personal-link { border-radius: 50%; background: var(--raised); box-shadow: none; }
+.subheading { color: var(--ink-3); font-size: calc(var(--fs-s) - 2px); padding: 5px 0; }
 .account {
   background: var(--canvas);
   min-height: 100vh;
@@ -8,8 +13,9 @@
   width: 100%;
 }
 .profile {
-  padding: 16px var(--edge) 20px;
-  background: linear-gradient(135deg, #ffe78c, var(--action));
+  padding: 18px var(--edge) 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
   border-radius: var(--r-l);
   gap: 10px;
   flex-wrap: wrap;
@@ -18,20 +24,25 @@
   min-width: 6.25em;
 }
 .profile-logo {
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 56px;
+  box-shadow: 0 0 0 3px var(--brand-tint);
   box-sizing: border-box;
   background: var(--logo-bg);
   padding: 4px;
-  border-radius: 50%;
+  border-radius: 18px;
 }
 .account .nav-action {
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 13px;
+  font-size: var(--fs-s);
+  text-align: left;
   font-weight: 650;
   background: var(--surface);
-  padding: 0 12px;
+  box-shadow: var(--shadow);
+  padding: 0 var(--edge);
   border-radius: var(--r-l);
-  min-height: 48px;
+  min-height: 78px;
   width: 100%;
   margin-top: 12px;
 }
@@ -75,7 +86,7 @@
   width: 28px;
   height: 28px;
   background: var(--action);
-  border-radius: 6px;
+  border-radius: 10px;
   font-weight: 700;
   color: var(--on-action);
   font-size: var(--fs-m);
@@ -137,18 +148,16 @@
   margin-top: 16px;
   gap: 8px;
 }
-.theme-dark .profile { background: var(--surface); }
-.profile .muted { color: var(--ink); }
+.profile .muted { color: var(--ink-2); }
 .personal-link { min-height: 44px; font-weight: 600; }
 .account .menu + .menu { border-top: none; }
 .menu.between > view:first-child { flex: 1; min-width: 110px; }
 .toggle { gap: 6px; color: var(--ink-3); }
 .track { background: var(--ink-3); width: 40px; height: 24px; border-radius: 12px; padding: 3px; }
-.track view { background: #fff; border-radius: 50%; width: 18px; height: 18px; }
-.enabled .track { background: var(--success); }
+.track view { background: var(--knob); border-radius: 50%; width: 18px; height: 18px; }
+.enabled .track { background: var(--action); }
 .enabled .track view { transform: translateX(16px); }
-.theme-dark .track view { background: var(--canvas); }
-.history-list .trip { margin-bottom: 12px; padding: 16px; border-radius: var(--r-l); border: 0; }
+.history-list .trip { box-shadow: var(--shadow); margin-bottom: 12px; padding: 16px; border-radius: var(--r-l); border: 0; }
 .step .muted { line-height: 1.65; }
 .tone-success { background: var(--success-tint); border-radius: 8px; padding: 3px 7px; }
 .menu .grow, .trip .grow, .profile .grow { word-break: break-all; }

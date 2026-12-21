@@ -23,9 +23,6 @@
   color: var(--ink-3);
   font-size: var(--fs-s);
 }
-.paper-empty.done {
-  color: var(--success);
-}
 .paper-label {
   padding: 8px 10px;
   text-align: center;

@@ -4,7 +4,7 @@
    <text class="{{offer.urgent?'oc-urgent':'muted'}}">{{offer.assigned?'应答剩余':'抢单剩余'}}</text><text class="num {{offer.urgent?'oc-urgent':''}}">{{offer.remaining}}</text>
   </view>
   <view class="oc-timer" aria-hidden="true"><view class="oc-timer-fill {{offer.urgent?'oc-urgent-fill':''}}" style="width:{{offer.progress}}%"/></view>
-  <view class="row oc-meta"><text class="t-l num">直线 {{offer.distance}}</text><text class="t-s muted">{{offer.age}}</text></view>
+  <view class="row oc-meta"><text class="oc-distance num">直线 {{offer.distance}}</text><text class="t-s muted">{{offer.age}}</text></view>
   <view class="oc-address row t-xl"><view class="route-stop"/><text class="grow">{{offer.pickup}}</text></view>
   <view wx:if="{{offer.destination}}" class="oc-address row muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{offer.destination}}</text></view>
   <view wx:if="{{offer.estimate}}" class="t-s oc-estimate">全程约 {{offer.estimate}}</view>

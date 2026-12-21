@@ -1,4 +1,4 @@
-import { typeScale, driverTheme, paintChrome } from '../../services/display'
+import { isDark, pageStyle, saveThemePreference, syncTheme, themePreference } from '../../services/display'
 import type { Detail, History, Session } from '../../shared/contracts/orders'
 import { request, simulator, toast, message, now } from '../../services/api'
 import { call } from '../../services/device'
@@ -7,7 +7,7 @@ import { config } from '../../config'
 import { labels } from '../../shared/domain/dispatch'
 import { yuan } from '../../shared/domain/fare'
 import { driverSteps } from '../../services/guide'
-import { forget, preferredRole, signIn, switchRole } from '../../services/session'
+import { current, forget, preferredRole, signIn, switchRole } from '../../services/session'
 
 const sections: Record<string, string> = {
   personal: '乘客资料',
@@ -21,6 +21,17 @@ const sections: Record<string, string> = {
   service: '服务协议',
   privacy: '隐私政策',
 }
+// China time as 2026-12-21 09:05, the same on every phone (locale formatting differs between engines).
+export function stamp(ms: number) {
+  return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
+}
+// A display name must not carry a phone number, even written with full-width digits or spaces.
+export function phoneLike(name: string) {
+  const digits = name
+    .replace(/[\uff10-\uff19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\s\-_.·\u3000\uff0d\u2014]/g, '')
+  return /\d{5,}/.test(digits)
+}
 // How each trip reads in the history list: finished well, ended without a ride, or under complaint.
 function tone(o: History & { complained?: boolean }) {
   if (o.complained) return 'danger'
@@ -28,13 +39,19 @@ function tone(o: History & { complained?: boolean }) {
   if (o.status === 'cancelled' || o.status === 'expired') return 'muted'
   return 'active'
 }
+function versionLabel() {
+  const { version, envVersion } = wx.getAccountInfoSync().miniProgram
+  if (version) return version
+  if (simulator) return '本地演示'
+  return envVersion === 'develop' ? '开发版' : '体验版'
+}
 const passengerHelp = [
   { title: '在哪里上车？', text: '拖动地图对准上车点，也可以点「更改」搜索地点。目的地可不填。' },
   { title: '如何联系司机？', text: '接单后点「联系司机」。上车前请核对车牌号。' },
   { title: '一直没有司机接单怎么办？', text: '本次叫车超时后可更改上车点或重新叫车。' },
   {
     title: '紧急情况怎么办？',
-    text: '叫车前或行程中都可以点地图上的 SOS，选择通知平台并拨打 110，或仅通知平台。确认后立即发送求助，获取定位后会尝试补充位置。',
+    text: '叫车前、行程中和行程结束页都可以点「紧急求助」，选择通知平台并拨打 110，或仅通知平台。确认后立即发送求助，获取定位后会尝试补充位置。',
   },
   { title: '物品遗落在车上怎么办？', text: '下车后 24 小时内，在「我的行程」打开这次行程，点「联系司机」。' },
 ]
@@ -49,7 +66,8 @@ function preferences() {
 }
 Page({
   data: {
-    font: typeScale(),
+    font: pageStyle(),
+    dark: isDark(),
     ready: false,
     error: '',
     detailId: '',
@@ -76,12 +94,13 @@ Page({
     count: 0,
     papersNote: '',
     isDriver: false,
+    canApply: true,
     application: '',
     message: '',
     more: false,
     busy: false,
     resettable: !!simulator,
-    version: wx.getAccountInfoSync().miniProgram.version || (simulator ? '本地演示' : '体验版'),
+    version: versionLabel(),
     privacyPolicy:
       config.privacyPolicy ||
       (simulator
@@ -110,6 +129,7 @@ Page({
     wx.setNavigationBarTitle({ title: sections[section] || '我的' })
   },
   onShow() {
+    syncTheme(this)
     this.setData(preferences())
     if (!this.data.ready || !this.data.page) void this.load()
   },
@@ -123,9 +143,10 @@ Page({
       }
       if (this.data.page === 'detail') {
         const detail = await request('get', { id: this.data.detailId })
+        if (!detail) throw Error('未找到这次行程')
         this.setData({
           detail,
-          detailTime: new Date(detail.createdAt).toLocaleString('zh-CN'),
+          detailTime: stamp(detail.createdAt),
           detailStatus: labels[detail.status],
           canContact: canContact(detail, now()),
           fareLines: detail.trip
@@ -153,9 +174,8 @@ Page({
         : preferredRole()
       : 'passenger'
     const a = s.application
-    const preference = wx.getStorageSync('driver-theme')
-    const driverDark = role === 'driver' && driverTheme(preference) === 'dark'
-    paintChrome(driverDark)
+    const preference = themePreference()
+    const driverDark = syncTheme(this)
     this.setData({
       role,
       driverDark,
@@ -174,6 +194,8 @@ Page({
         : s.driver?.papers?.expiring.length
           ? '证照即将到期'
           : '',
+      // A driver whose service was stopped cannot apply again; staff handle it.
+      canApply: !s.driver && (a?.status as string | undefined) !== 'disabled',
       application: s.driver ? '已通过' : a ? (a.status === 'pending' ? '审核中' : '未通过') : '',
     })
   },
@@ -183,8 +205,8 @@ Page({
   async saveNickname() {
     if (this.data.busy) return
     const nickname = this.data.draftNickname.trim()
-    if (nickname.length > 20 || /[0-9]{5,}/.test(nickname))
-      return this.setData({ error: '昵称最多 20 个字，不能包含手机号' })
+    if (nickname.length > 20 || phoneLike(nickname))
+      return this.setData({ error: '称呼最多 20 个字，不能包含手机号' })
     this.setData({ busy: true, error: '' })
     try {
       await request('nickname', { nickname })
@@ -215,7 +237,7 @@ Page({
     this.setData({ busy: true })
     try {
       const { phone, masked } = await request('contact', { id: detail.id })
-      if (masked) toast('已为你分配隐私号，通话可能被录音')
+      if (masked) toast('已为您分配隐私号，通话可能被录音')
       call(phone)
     } catch (e) {
       toast(message(e))
@@ -225,10 +247,9 @@ Page({
     }
   },
   setTheme(preference: 'light' | 'dark' | 'auto') {
-    wx.setStorageSync('driver-theme', preference)
-    const driverDark = driverTheme(preference) === 'dark'
+    saveThemePreference(preference)
+    const driverDark = syncTheme(this)
     this.setData({ autoNight: preference === 'auto', driverDark })
-    paintChrome(driverDark)
   },
   toggleNav() {
     const navMode = this.data.navMode === 'inapp' ? 'map' : 'inapp'
@@ -293,7 +314,7 @@ Page({
             name: o.pickupAddress,
             label: labels[o.status],
             tone: tone(o),
-            time: new Date(o.createdAt).toLocaleString('zh-CN'),
+            time: stamp(o.createdAt),
             end: o.destinationAddress || '',
             fare: o.status === 'completed' && typeof o.fare?.total === 'number' ? yuan(o.fare.total) : '',
           })),
@@ -327,15 +348,25 @@ Page({
   async logout() {
     const answer = await wx.showModal({ title: '退出登录', content: '下次打开时需要重新登录。' })
     if (!answer.confirm) return
+    // Offline, fall back to the last known session: signing out must not need the network.
+    let s: Session | null
+    let fresh = true
     try {
-      const s = await signIn()
-      if (s.driverOrder || s.passengerOrder) return toast('请先完成当前订单')
-      if (s.driver?.online) await request('duty', { online: false })
-      forget()
-      wx.reLaunch({ url: '/pages/entry/index' })
-    } catch (e) {
-      toast(message(e))
+      s = await signIn()
+    } catch {
+      s = current()
+      fresh = false
     }
+    if (s?.driverOrder || s?.passengerOrder) return toast('请先完成当前订单')
+    if (s?.driver?.online && fresh) {
+      try {
+        await request('duty', { online: false })
+      } catch (e) {
+        return toast(message(e))
+      }
+    }
+    forget()
+    wx.reLaunch({ url: '/pages/entry/index' })
   },
   async deleteAccount() {
     const first = await wx.showModal({
