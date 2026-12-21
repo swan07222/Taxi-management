@@ -198,4 +198,4 @@ async function route(db, uid, input) {
     return straight
   }
 }
-module.exports = { contact, share, shared, sos, nickname, spots, help, route, decodePolyline }
+module.exports = { contact, share, shared, sos, nickname, spots, help, route }

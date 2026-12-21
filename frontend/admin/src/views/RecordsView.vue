@@ -4,7 +4,7 @@ import { api, can, type Row } from '../api'
 import { columns, display, sections } from '../columns'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
-import Pager from './Pager.vue'
+import RecordTable from './RecordTable.vue'
 
 // Simple lists with at most one action per row: feedback and the audit log.
 const props = defineProps<{ area: 'passengers' | 'feedback' | 'logs' }>()
@@ -41,36 +41,25 @@ function act(row: Row) {
     <t-button variant="outline" :loading="busy" @click="list.reload()">刷新</t-button>
   </header>
   <section class="card records">
-    <table>
-      <thead>
-        <tr>
-          <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th v-if="area !== 'logs'" class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in list.items.value" :key="row._id">
-          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
-            {{ display(row, String(key)) }}
-          </td>
-          <td v-if="area !== 'logs'" class="actions">
-            <button
-              v-if="label(row)"
-              :class="{ danger: area === 'passengers' && row.status === 'active' }"
-              :disabled="busy"
-              @click="act(row)"
-            >
-              {{ label(row) }}
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <Pager
+    <RecordTable
+      :header="header"
+      :items="list.items.value"
       :page="list.page.value"
       :more="list.more.value"
-      :empty="!list.items.value.length"
+      :text="(row, key) => display(row, key)"
+      :actions="area !== 'logs'"
       @go="list.reload"
-    />
+    >
+      <template #actions="{ row }">
+        <button
+          v-if="label(row)"
+          :class="{ danger: area === 'passengers' && row.status === 'active' }"
+          :disabled="busy"
+          @click="act(row)"
+        >
+          {{ label(row) }}
+        </button>
+      </template>
+    </RecordTable>
   </section>
 </template>

@@ -161,10 +161,6 @@ export function newOrder(
 export function active(order: Pick<Order, 'status'>) {
   return ['pending', 'accepted', 'arrived', 'riding'].includes(order.status)
 }
-// Before boarding: the pickup can still be cancelled.
-export function beforeBoarding(order: Pick<Order, 'status'>) {
-  return ['pending', 'accepted', 'arrived'].includes(order.status)
-}
 export function dispatchRadius(metres: number) {
   return Number.isFinite(metres) && metres > 0 ? Math.min(2500, metres) : 0
 }

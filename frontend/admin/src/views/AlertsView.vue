@@ -4,7 +4,7 @@ import { api, type Row } from '../api'
 import { columns, display } from '../columns'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
-import Pager from './Pager.vue'
+import RecordTable from './RecordTable.vue'
 
 // 异常提醒: raised by the trip service for detours, long stops, fatigue, frequent cancels, fare
 // changes and SOS presses. Staff check each one and record what they did.
@@ -52,26 +52,23 @@ function handle(row: Row) {
       </select>
       <t-button :disabled="busy" type="submit">查询</t-button>
     </form>
-    <table>
-      <thead>
-        <tr>
-          <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in items" :key="row._id" :class="{ flag: row.kind === 'sos' && !row.handled }">
-          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
-            {{ display(row, String(key)) }}<small v-if="key === 'handled' && row.note">{{ row.note }}</small>
-            <small v-if="key === 'orderId' && row.driverId">司机 {{ row.driverId }}</small>
-          </td>
-          <td class="actions">
-            <router-link v-if="row.orderId" :to="'/orders?id=' + row.orderId">订单</router-link>
-            <button v-if="!row.handled" :disabled="busy" @click="handle(row)">处理</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <Pager :page="page" :more="more" :empty="!items.length" @go="reload" />
+    <RecordTable
+      :header="header"
+      :items="items"
+      :page="page"
+      :more="more"
+      :text="(row, key) => display(row, key)"
+      :row-class="(row) => ({ flag: row.kind === 'sos' && !row.handled })"
+      @go="reload"
+    >
+      <template #cell="{ row, column: key }">
+        <small v-if="key === 'handled' && row.note">{{ row.note }}</small>
+        <small v-if="key === 'orderId' && row.driverId">司机 {{ row.driverId }}</small>
+      </template>
+      <template #actions="{ row }">
+        <router-link v-if="row.orderId" :to="'/orders?id=' + row.orderId">订单</router-link>
+        <button v-if="!row.handled" :disabled="busy" @click="handle(row)">处理</button>
+      </template>
+    </RecordTable>
   </section>
 </template>

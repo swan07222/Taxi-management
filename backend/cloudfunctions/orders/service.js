@@ -370,4 +370,4 @@ async function count(repo, before, next, changes, now) {
       createdAt: now,
     })
 }
-module.exports = { handle, place, decode, expire, bookingSettings }
+module.exports = { handle, place, decode, expire }

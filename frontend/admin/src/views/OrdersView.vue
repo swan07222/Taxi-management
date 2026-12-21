@@ -7,7 +7,7 @@ import { columns, details, display, exportColumns, faults, statuses } from '../c
 import { confirmTwice, yuan } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
-import Pager from './Pager.vue'
+import RecordTable from './RecordTable.vue'
 
 const route = useRoute()
 const initialStatus: string = route.query.status === 'overdue' ? 'overdue' : ''
@@ -175,28 +175,23 @@ function download() {
         {{ text }}
       </button>
     </div>
-    <table>
-      <thead>
-        <tr>
-          <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in items" :key="row._id">
-          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
-            {{ display(row, String(key)) }}
-            <small v-if="key === 'status' && row.fault && row.status === 'cancelled'">{{
-              display(row, 'fault')
-            }}</small>
-          </td>
-          <td class="actions">
-            <button :disabled="busy" @click="open(row._id)">{{ row.overdue ? '超时核实' : '详情' }}</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <Pager :page="page" :more="more" :empty="!items.length" @go="reload" />
+    <RecordTable
+      :header="header"
+      :items="items"
+      :page="page"
+      :more="more"
+      :text="(row, key) => display(row, key)"
+      @go="reload"
+    >
+      <template #cell="{ row, column: key }">
+        <small v-if="key === 'status' && row.fault && row.status === 'cancelled'">{{
+          display(row, 'fault')
+        }}</small>
+      </template>
+      <template #actions="{ row }">
+        <button :disabled="busy" @click="open(row._id)">{{ row.overdue ? '超时核实' : '详情' }}</button>
+      </template>
+    </RecordTable>
   </section>
   <dialog ref="dialog" @close="detail = undefined">
     <header>

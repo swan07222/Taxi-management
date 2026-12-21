@@ -156,7 +156,6 @@ module.exports = {
   saveAnnouncement,
   dictionary,
   saveDictionary,
-  dictionaryKeys,
   versions,
   saveVersion,
   jobs,

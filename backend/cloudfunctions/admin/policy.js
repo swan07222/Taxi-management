@@ -181,7 +181,6 @@ function passwordInput(password) {
 }
 const hashPassword = (password) => bcrypt.hash(passwordInput(password), 10)
 module.exports = {
-  passwordInput,
   hashPassword,
   statuses,
   authenticate,

@@ -5,7 +5,7 @@ import { api, type Row } from '../api'
 import { columns, display } from '../columns'
 import { usePagedList } from '../list'
 import { busy, refreshPending, run } from '../session'
-import Pager from './Pager.vue'
+import RecordTable from './RecordTable.vue'
 import DriverPapers from './DriverPapers.vue'
 
 // Drivers apply from the mini program after binding a phone; operators only approve or reject.
@@ -48,27 +48,20 @@ function reject() {
     <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
   </header>
   <section class="card records">
-    <table>
-      <thead>
-        <tr>
-          <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in items" :key="row._id">
-          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
-            {{ display(row, String(key)) }}
-          </td>
-          <td class="actions">
-            <button :disabled="busy" @click="papers?.open(row._id)">查看证件</button>
-            <button :disabled="busy" @click="approve(row)">通过</button>
-            <button class="danger" :disabled="busy" @click="openReject(row)">驳回</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <Pager :page="page" :more="more" :empty="!items.length" @go="reload" />
+    <RecordTable
+      :header="header"
+      :items="items"
+      :page="page"
+      :more="more"
+      :text="(row, key) => display(row, key)"
+      @go="reload"
+    >
+      <template #actions="{ row }">
+        <button :disabled="busy" @click="papers?.open(row._id)">查看证件</button>
+        <button :disabled="busy" @click="approve(row)">通过</button>
+        <button class="danger" :disabled="busy" @click="openReject(row)">驳回</button>
+      </template>
+    </RecordTable>
   </section>
   <DriverPapers ref="papers" />
   <dialog ref="dialog">

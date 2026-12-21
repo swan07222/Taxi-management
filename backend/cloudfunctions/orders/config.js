@@ -47,4 +47,4 @@ async function options(repo) {
       result[row._id] = row.items.filter((item) => typeof item === 'string').slice(0, 20)
   return result
 }
-module.exports = { fareRule, dispatchRules, rulesAt, rulesFor, options, areas }
+module.exports = { dispatchRules, rulesAt, rulesFor, options, areas }

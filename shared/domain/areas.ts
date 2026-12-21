@@ -22,11 +22,6 @@ export interface Area {
   dispatch?: Partial<DispatchRules> | null
   fare?: Record<string, number> | null
 }
-export const areaLabels: Record<AreaKind, string> = {
-  city: '服务城市',
-  key: '重点区域',
-  blocked: '禁止服务区',
-}
 export type DispatchMode = 'grab' | 'assign'
 export interface DispatchRules {
   mode: DispatchMode
@@ -40,7 +35,6 @@ export const defaultDispatch: DispatchRules = {
   assignSeconds: 20,
   weights: { distance: 0.6, score: 0.3, idle: 0.1 },
 }
-export const modeLabels: Record<DispatchMode, string> = { grab: '抢单', assign: '指派' }
 
 export function validRing(ring: unknown): ring is Ring {
   return (
@@ -159,14 +153,6 @@ export const risk = {
   driverCancelsPerDay: 3,
 }
 export type AlertKind = 'detour' | 'longStop' | 'fatigue' | 'frequentCancel' | 'fareChange' | 'sos'
-export const alertLabels: Record<AlertKind, string> = {
-  detour: '疑似绕路',
-  longStop: '长时间停留',
-  fatigue: '疲劳驾驶',
-  frequentCancel: '频繁取消',
-  fareChange: '费用变更',
-  sos: '紧急求助',
-}
 export function stoppedSince(track: Track, now: number, radius = 50) {
   const last = track[track.length - 1]
   if (!last) return 0

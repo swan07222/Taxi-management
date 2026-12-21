@@ -1,6 +1,6 @@
 # 金达莱出行 (Taxi-management)
 
-A native WeChat Mini Program for calling a taxi. One AppID serves passengers and drivers. The staff console runs separately. The service ends at boarding. There is no fare calculation, payment integration or legacy backend dependency.
+A native WeChat Mini Program for calling a taxi. One AppID serves passengers and drivers. The staff console runs separately. A booking runs from the call through pickup, the metered ride and drop-off, with fare calculation, safety alerts and service quality. There is no payment integration or legacy backend dependency; the fare is calculated and recorded, not collected.
 
 ## Run locally
 
@@ -89,7 +89,7 @@ Run **npm run test:postgres** with PostgreSQL 16 installed. Set PG_BIN to the di
 | [Trips and service quality](backend/cloudfunctions/orders/trips.js) | Boarding starts a metered trip (route points from location reports). Drop-off freezes the fare from the [fare rules](shared/domain/fare.ts) with any driver extras. Ratings, complaints and appeals feed the [service score](shared/domain/quality.ts). |
 | [Staff roles](backend/cloudfunctions/admin/operations.js) | Roles are sets of console sections plus an optional area scope, stored in staffRoles. Sensitive actions (ban, password reset, restore, closing a trip, removals) need a second confirmation in the console and `confirmed: true` on the server. |
 
-Use separate PostgreSQL credentials for the two functions and the live gateway. The Mini Program supplies no trusted role or user ID. Order ownership comes from WeChat's cloud context. Creation reserves the passenger. Acceptance checks the order and driver inside one transaction. Cancellation, expiry and boarding release reservations. The timer closes unattended pending calls, and access checks enforce the deadline even between timer runs.
+Use separate PostgreSQL credentials for the two functions and the live gateway. The Mini Program supplies no trusted role or user ID. Order ownership comes from WeChat's cloud context. Creation reserves the passenger. Acceptance checks the order and driver inside one transaction. Cancellation, expiry and completion at drop-off release reservations. Boarding does not: the passenger and driver stay reserved while the order is pending, accepted, arrived or riding, and a riding order cannot be cancelled. The timer closes unattended pending calls, and access checks enforce the deadline even between timer runs.
 
 Passengers and assigned drivers receive order change signals through pickup, including arrival, cancellation and boarding. Drivers without a pickup use a nearby offer feed. Both pages recheck the server after reconnecting and poll when the gateway is unavailable. Keep the driver page visible while listening for new offers.
 

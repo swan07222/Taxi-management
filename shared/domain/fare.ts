@@ -119,10 +119,11 @@ export function computeFare(rule: FareRule, trip: TripMeasure, adjustments: Adju
       label: (a.by === 'driver' ? fareLabels.extra : fareLabels.adjust) + '（' + a.reason + '）',
       amount: a.amount,
     })
-  const total = Math.max(
-    0,
-    lines.reduce((sum, l) => sum + l.amount, 0),
-  )
+  // A staff reduction can exceed the fare. The charge stops at zero, and an explicit line keeps the
+  // lines summing to the total.
+  const raw = lines.reduce((sum, l) => sum + l.amount, 0)
+  if (raw < 0) lines.push({ kind: 'adjust', label: fareLabels.adjust + '（不低于零）', amount: -raw })
+  const total = Math.max(0, raw)
   return { lines, total, meters, seconds, waitSeconds }
 }
 // Before the trip, estimate road distance from the straight line and an average city speed.

@@ -13,17 +13,6 @@ export interface DriverStats {
   // Points removed by upheld complaints, net of successful appeals.
   deductions: number
 }
-export const emptyStats: DriverStats = {
-  assigned: 0,
-  accepted: 0,
-  declined: 0,
-  missed: 0,
-  completed: 0,
-  cancels: [],
-  ratingSum: 0,
-  ratingCount: 0,
-  deductions: 0,
-}
 export function stats(value: unknown): DriverStats {
   const v = value && typeof value === 'object' ? (value as Partial<DriverStats>) : {}
   const n = (x: unknown) => (Number.isFinite(x) && (x as number) >= 0 ? (x as number) : 0)

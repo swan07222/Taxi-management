@@ -149,7 +149,7 @@ function fixture() {
   }
   return { db, tables, call, wechat, messages, verify, becomeDriver, inbox }
 }
-test('direct boarding releases both reservations and a policy update cannot strand a pickup', async () => {
+test('direct boarding holds both reservations until drop-off releases them and a policy update cannot strand a pickup', async () => {
   const { call, tables, verify, becomeDriver } = fixture()
   await verify('p', passengerPhone)
   await becomeDriver('d', driverPhone)
@@ -163,6 +163,9 @@ test('direct boarding releases both reservations and a policy update cannot stra
   await assert.rejects(call('p', 'board', { id }))
   await assert.rejects(call('d', 'complete', { id }))
   await call('d', 'board', { id })
+  assert.equal(tables.users.p.activeOrderId, id)
+  assert.equal(tables.drivers[tables.users.d.driverId].activeOrderId, id)
+  await assert.rejects(call('p', 'cancel', { id }))
   await call('d', 'complete', { id })
   await call('d', 'complete', { id })
   assert.equal(tables.orders[id].status, 'completed')

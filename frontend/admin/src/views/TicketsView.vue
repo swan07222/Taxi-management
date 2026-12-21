@@ -6,7 +6,7 @@ import { columns, display, faults } from '../columns'
 import { toFen, yuan } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
-import Pager from './Pager.vue'
+import RecordTable from './RecordTable.vue'
 
 // 工单: complaints and appeals from the Mini Program and tickets staff open from calls.
 // Open → assigned (处理中) → resolved with a judgment → closed.
@@ -122,27 +122,20 @@ const time = (ms: number) => display({ _id: '', createdAt: ms }, 'createdAt')
       </select>
       <t-button :disabled="busy" type="submit">查询</t-button>
     </form>
-    <table>
-      <thead>
-        <tr>
-          <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in items" :key="row._id">
-          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
-            {{ display(row, String(key)) }}
-          </td>
-          <td class="actions">
-            <button :disabled="busy" @click="open(row._id)">
-              {{ ['open', 'assigned'].includes(String(row.status)) ? '处理' : '查看' }}
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <Pager :page="page" :more="more" :empty="!items.length" @go="reload" />
+    <RecordTable
+      :header="header"
+      :items="items"
+      :page="page"
+      :more="more"
+      :text="(row, key) => display(row, key)"
+      @go="reload"
+    >
+      <template #actions="{ row }">
+        <button :disabled="busy" @click="open(row._id)">
+          {{ ['open', 'assigned'].includes(String(row.status)) ? '处理' : '查看' }}
+        </button>
+      </template>
+    </RecordTable>
   </section>
 
   <dialog ref="dialog" @close="detail = undefined">

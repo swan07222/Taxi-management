@@ -6,7 +6,7 @@ import { columns, display } from '../columns'
 import { confirmTwice } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
-import Pager from './Pager.vue'
+import RecordTable from './RecordTable.vue'
 import DriverPapers from './DriverPapers.vue'
 
 // Drivers are never created here: they apply in the mini program. The phone comes from their SMS binding.
@@ -107,41 +107,35 @@ function toggle(row: Row) {
     </div>
   </header>
   <section class="card records">
-    <table>
-      <thead>
-        <tr>
-          <th v-for="(text, key) in header" :key="key">{{ text }}</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in items" :key="row._id">
-          <td v-for="(labelText, key) in header" :key="key" :data-label="labelText">
-            {{ display(row, String(key), 'drivers') }}<small v-if="key === 'name'">{{ row._id }}</small>
-            <small v-if="key === 'status' && row.reason">{{ row.reason }}</small>
-            <small v-if="key === 'status' && row.changed" class="badge">资料变更待审</small>
-            <small v-if="key === 'status' && row.dispatchEnabled === false" class="flag">暂停派单</small>
-            <small v-if="key === 'plate' && row.areaId">{{ areaName(row.areaId) }}</small>
-          </td>
-          <td class="actions">
-            <template v-if="row.status === 'active' || row.status === 'disabled'">
-              <button :disabled="busy" @click="papers?.open(row._id)">证照</button>
-              <button :disabled="busy" @click="edit(row)">编辑车辆</button>
-              <button :disabled="busy" @click="editRules(row)">派单设置</button>
-              <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
-                {{ row.status === 'active' ? '停用' : '启用' }}
-              </button>
-              <button class="danger" :disabled="busy" @click="ban(row)">封禁</button>
-            </template>
-            <button v-else-if="row.status === 'banned'" :disabled="busy" @click="toggle(row)">
-              解除封禁
-            </button>
-            <router-link v-else-if="row.status === 'pending'" to="/applications">去审核</router-link>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <Pager :page="page" :more="more" :empty="!items.length" @go="reload" />
+    <RecordTable
+      :header="header"
+      :items="items"
+      :page="page"
+      :more="more"
+      :text="(row, key) => display(row, key, 'drivers')"
+      @go="reload"
+    >
+      <template #cell="{ row, column: key }">
+        <small v-if="key === 'name'">{{ row._id }}</small>
+        <small v-if="key === 'status' && row.reason">{{ row.reason }}</small>
+        <small v-if="key === 'status' && row.changed" class="badge">资料变更待审</small>
+        <small v-if="key === 'status' && row.dispatchEnabled === false" class="flag">暂停派单</small>
+        <small v-if="key === 'plate' && row.areaId">{{ areaName(row.areaId) }}</small>
+      </template>
+      <template #actions="{ row }">
+        <template v-if="row.status === 'active' || row.status === 'disabled'">
+          <button :disabled="busy" @click="papers?.open(row._id)">证照</button>
+          <button :disabled="busy" @click="edit(row)">编辑车辆</button>
+          <button :disabled="busy" @click="editRules(row)">派单设置</button>
+          <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
+            {{ row.status === 'active' ? '停用' : '启用' }}
+          </button>
+          <button class="danger" :disabled="busy" @click="ban(row)">封禁</button>
+        </template>
+        <button v-else-if="row.status === 'banned'" :disabled="busy" @click="toggle(row)">解除封禁</button>
+        <router-link v-else-if="row.status === 'pending'" to="/applications">去审核</router-link>
+      </template>
+    </RecordTable>
   </section>
   <DriverPapers ref="papers" @changed="load(page)" />
   <dialog ref="rulesDialog">

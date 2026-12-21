@@ -131,4 +131,4 @@ async function authorize(db, admin, action) {
   return role
 }
 const redact = (s) => s?.replace(/1\d{10}/g, mask)
-module.exports = { authorize, roleOf, actionsFor, sectionOf, sections, builtin, redact, deny }
+module.exports = { authorize, roleOf, actionsFor, sections, builtin, redact }
