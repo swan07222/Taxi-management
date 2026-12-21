@@ -1,6 +1,0 @@
-<view class="sb-track row">
- <block wx:for="{{labels}}" wx:key="*this">
-  <view wx:if="{{index}}" class="sb-rail grow {{index<=step?'sb-on':''}}"/>
-  <view class="row t-s {{index<=step?'link':'faint'}}"><view class="sb-mark {{index<=step?'sb-on':''}}"/>{{item}}</view>
- </block>
-</view>

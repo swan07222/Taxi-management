@@ -5,11 +5,19 @@
   background: var(--surface);
   overflow: hidden;
 }
-.passenger-header, .address-row { flex: none; }
-.map-zone {
+.passenger-header { flex: none; }
+.stage {
   flex: 1;
   position: relative;
-  min-height: 144px;
+  min-height: 0;
+}
+/* The bottom edge follows the closed panel (set from the page), so the centre pin stays in sight. */
+.map-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   overflow: hidden;
   background: var(--canvas);
 }
@@ -51,49 +59,121 @@
   white-space: nowrap;
   box-shadow: 0 2px 4px rgba(15, 37, 52, .14);
 }
-.pin-stem {
-  width: 3px;
-  height: 28px;
-  background: var(--pickup);
-}
-.pin-target {
-  position: absolute;
-  bottom: -11px;
-  width: 22px;
-  height: 22px;
-  background: var(--surface);
-  border: 5px solid var(--pickup);
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--surface), 0 2px 6px rgba(15, 37, 52, .3);
+/* The pin box ends at the map centre (see .pin), so the marker's tip sits on the pickup. */
+.pin-marker {
+  display: block;
+  width: 36px;
+  height: 45px;
+  margin-top: 6px;
 }
 .map-button {
   width: 46px;
   height: 46px;
   position: absolute;
-  bottom: 16px;
+  /* Keep both controls above the panel even when it expands over the map. */
+  bottom: calc(100% + 12px);
   background: var(--surface);
   border-radius: 50%;
   box-shadow: 0 2px 6px rgba(15, 37, 52, 0.18);
 }
 .emergency {
   left: 16px;
-  color: var(--danger);
+  background: var(--danger-fill);
+  color: var(--on-danger);
   font-size: 15px;
   font-weight: 800;
-  border: 2px solid var(--danger);
+  border: 2px solid var(--on-danger);
 }
 .locate {
   right: 16px;
 }
 .tray {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 62vh;
   display: flex;
   flex-direction: column;
   padding: 0 var(--edge) var(--safe);
-  position: relative;
   background: var(--surface);
+}
+/* The panel floats over the bottom of the map and always leaves some map above it. */
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  max-height: calc(100% - 72px);
+  border-radius: var(--r-l) var(--r-l) 0 0;
+  box-shadow: 0 -4px 16px rgba(15, 37, 52, 0.16);
+}
+.sheet-handle {
+  flex: none;
+  height: 22px;
+  margin: 0 calc(-1 * var(--edge));
+}
+.grabber {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.stops {
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.sheet-more {
+  width: 100%;
+  min-height: var(--tap);
+  gap: 8px;
+  padding: 6px 10px;
+  margin: 4px 0 10px;
+  border-radius: var(--r-s);
+  background: var(--canvas);
+}
+.sheet-more.button-hover {
+  background: var(--pressed);
+}
+.spot-list {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.spot-chip {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.spot-chip.spot-pressed {
+  background: var(--brand-tint);
+  border-color: var(--action);
+}
+.note-field {
+  padding: 8px 0;
+}
+.note-field .note-input {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+}
+.dispatch-status {
+  margin: 12px 0 4px;
+  font-weight: 600;
+}
+.rebook {
+  align-items: stretch;
+}
+.rebook .btn {
+  padding: 8px 4px;
+}
+.sheet-chevron {
+  display: flex;
+  transform: rotate(-90deg);
+  transition: transform 0.16s ease-out;
+}
+.sheet-chevron-up {
+  transform: rotate(90deg);
 }
 .tray-body {
   min-height: 0;
@@ -107,7 +187,7 @@
 .idle-tray {
   padding-bottom: var(--safe);
 }
-.idle-tray .tray-body { padding-top: 6px; }
+.idle-tray .tray-body { padding-top: 0; }
 .idle-tray .tray-actions { padding-top: 0; }
 .idle-tray .action-gap { padding-top: 8px; }
 .book-arrow {
@@ -216,14 +296,9 @@
   gap: 8px;
 }
 @media (max-height: 650px) {
-  .tray {
-    max-height: 65vh;
-  }
   .tray-body { padding-top: 10px; }
-  .idle-tray .tray-body { padding-top: 2px; }
+  .idle-tray .tray-body { padding-top: 0; }
   .broadcast { margin-bottom: 0; padding: 4px 8px; }
-  .map-zone { min-height: 112px; }
-  .pin-stem { height: 16px; }
   .pin-label { padding: 4px 10px; font-size: var(--fs-s); }
   .near { min-height: 42px; font-size: var(--fs-s); gap: 8px; }
   .gps-symbol { width: 48px; height: 48px; }
@@ -231,20 +306,17 @@
   .tray-actions {
     padding-top: 5px;
   }
-  .recent-extra { display: none; }
 }
 @media (max-height: 560px) {
-  .map-zone { min-height: 98px; }
-  .pin-stem { height: 14px; }
-  .map-button { bottom: 8px; }
+  .map-button { bottom: calc(100% + 6px); }
 }
 @media (max-height: 460px) {
-  .map-zone { min-height: 64px; }
-  .pin-label, .pin-stem { display: none; }
+  .pin-label { display: none; }
   .idle-tray { padding-bottom: var(--safe); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pickup-pulse { animation: none; }
+  .sheet-chevron { transition: none; }
   .wait-fill { transition: none; }
 }
 

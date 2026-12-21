@@ -1,11 +1,11 @@
 // Passenger flow as an explicit state machine:
 //   idle -> calling -> matched -> arrived -> riding -> done
 //                \-> closed (cancelled or expired) -> idle
-import { message, now, request, subscribeTrip, toast, watchOrder, codeOf } from '../../services/api'
+import { deadline, message, now, request, subscribeTrip, toast, watchOrder, codeOf } from '../../services/api'
 import { active, Place } from '../../shared/domain/dispatch'
 import type { Detail, Session, Spot } from '../../shared/contracts/orders'
 import { call } from '../../services/device'
-import { describe, choose, position } from '../../services/location'
+import { describe, choose, locationDenied, position } from '../../services/location'
 import { signIn, takePickup } from '../../services/session'
 import { Subscription } from '../../services/subscription'
 import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
@@ -52,8 +52,12 @@ export class PassengerController {
   pickup: Place | null = null
   destination: Place | null = null
   available: number | null = null
-  resolving = false
-  locationOff = false
+  private locating = false
+  private gesturing = false
+  get resolving() {
+    return this.locating || this.gesturing
+  }
+  private locationFailure: 'denied' | 'unavailable' | null = null
   recent: Place[] = []
   // Note for the driver, such as "在南门等" or "带婴儿车".
   note = ''
@@ -65,6 +69,12 @@ export class PassengerController {
   private shareFor = ''
   private sharing?: Promise<string>
   private shareFailed = false
+  private get shareable() {
+    return this.phase === 'matched' || this.phase === 'arrived' || this.phase === 'riding'
+  }
+  get currentShareToken() {
+    return this.shareable && this.order?.id === this.shareFor ? this.shareToken : ''
+  }
   readonly actions: Actions
   private epoch = new Epoch()
   private poller = new Poller(
@@ -116,12 +126,11 @@ export class PassengerController {
   private paint() {
     if (!this.session) return
     this.track()
-    const phase = this.phase
-    if (this.visible && (phase === 'matched' || phase === 'arrived' || phase === 'riding'))
-      if (!this.shareToken && !this.sharing && !this.shareFailed)
-        this.share().catch(() => {
-          if (this.shareFor === this.order?.id) this.shareFailed = true
-        })
+    if (!this.shareable) {
+      this.sharing = undefined
+      this.shareToken = ''
+      this.shareFailed = false
+    } else if (this.visible && !this.shareToken && !this.sharing && !this.shareFailed) void this.share()
     this.view.render(
       present({
         session: this.session,
@@ -131,13 +140,13 @@ export class PassengerController {
         destination: this.destination,
         available: this.available,
         resolving: this.resolving,
-        locationOff: this.locationOff,
+        locationFailure: this.locationFailure,
         recent: this.recent,
         spots: this.spots,
       }),
     )
   }
-  // Move the map only on purpose (locate, search), never in reply to the user's own drag.
+  // Keep the bound coordinates in sync so reselecting the pre-drag point moves the map back.
   private recenter(p: Point) {
     this.view.render({ mapLat: p.latitude, mapLng: p.longitude })
   }
@@ -178,7 +187,7 @@ export class PassengerController {
         if (order) {
           if (active(order)) this.watch(order)
           this.requestKey = ''
-          this.locationOff = false
+          this.locationFailure = null
           this.view.render({ unnamed: false })
           this.pickup = order.pickup
           this.destination = order.destination
@@ -203,9 +212,10 @@ export class PassengerController {
     this.visible = false
     this.epoch.next()
     this.selection++
-    if (this.resolving) {
+    this.gesturing = false
+    if (this.locating) {
       this.pickup = null
-      this.resolving = false
+      this.locating = false
     }
     this.poller.stop()
     this.stopWatch()
@@ -281,22 +291,23 @@ export class PassengerController {
     if (this.phase !== 'idle') return
     this.view.render({ unnamed: false })
     const selection = ++this.selection
-    this.locationOff = false
-    this.resolving = true
+    this.locationFailure = null
+    this.locating = true
     this.paint()
     const token = this.epoch.current
     try {
       const p = await position()
       if (this.epoch.stale(token) || selection !== this.selection || this.phase !== 'idle') return
-      this.locationOff = false
       this.recenter(p)
       await this.moved(p)
     } catch {
       if (this.epoch.stale(token) || selection !== this.selection) return
-      this.resolving = false
+      const denied = !this.pickup && (await locationDenied())
+      if (this.epoch.stale(token) || selection !== this.selection) return
+      this.locating = false
       if (this.pickup) toast('无法定位，已保留原上车点')
       // Without a pickup the passenger needs a way forward, not a toast.
-      this.locationOff = true
+      this.locationFailure = denied ? 'denied' : 'unavailable'
       this.paint()
     }
   }
@@ -319,21 +330,38 @@ export class PassengerController {
     this.recent = [place, ...this.recent.filter((p) => p.name !== place.name)].slice(0, 4)
     wx.setStorageSync(this.recentKey, this.recent)
   }
-  // The map stopped under the centre pin: that point is the pickup.
-  async moved(p: Point) {
+  // WeChat identifies a pinch or a drag only at gesture end. Block booking
+  // immediately, but keep the selected stop and any lookup until a drag is confirmed.
+  beginGesture() {
+    this.gesturing = true
+    this.paint()
+  }
+  endGesture(center?: Promise<Point>) {
+    this.gesturing = false
+    if (center) return this.moved(center)
+    this.paint()
+  }
+  async moved(center: Point | Promise<Point>) {
     if (this.phase !== 'idle') return
     const selection = ++this.selection
-    this.resolving = true
+    this.pickup = null
+    this.locationFailure = null
+    this.locating = true
     this.available = null
+    this.view.render({ unnamed: false })
     this.paint()
-    const place = await describe(p)
+    const p = await deadline(Promise.resolve(center), 4000).catch(() => null)
     if (selection !== this.selection || this.phase !== 'idle') return
-    this.pickup = place.name === '地图选点' ? null : place
-    this.locationOff = false
+    const place = p && (await describe(p).catch(() => null))
+    if (selection !== this.selection || this.phase !== 'idle') return
+    this.pickup = place?.name === '地图选点' ? null : place
+    this.spots = []
+    this.spotsFor = ''
+    if (p && !this.gesturing) this.recenter(p)
     this.view.render({ unnamed: !this.pickup })
-    this.resolving = false
+    this.locating = false
     this.requestKey = ''
-    if (this.destination && this.destination.name === place.name) this.destination = null
+    if (this.destination && this.destination.name === place?.name) this.destination = null
     this.paint()
     this.poller.soon()
   }
@@ -341,7 +369,7 @@ export class PassengerController {
     if (this.phase !== 'idle' || this.actions.running) return
     let place: Place
     try {
-      place = await choose()
+      place = await choose(kind)
     } catch (e) {
       if (!String((e as { errMsg?: string }).errMsg).includes('cancel'))
         toast('未能打开地点搜索，请检查定位权限')
@@ -349,16 +377,9 @@ export class PassengerController {
     }
     if (this.phase !== 'idle' || this.actions.running) return
     if (kind === 'pickup') {
-      this.locationOff = false
-      this.selection++
-      this.resolving = false
-      this.pickup = place
-      this.view.render({ unnamed: false })
-      if (this.destination?.name === place.name) this.destination = null
-      this.available = null
-      this.recenter(place)
-      this.poller.soon()
-    } else this.destination = place.name === this.pickup?.name ? null : place
+      return this.selectPickup(place)
+    }
+    this.destination = place.name === this.pickup?.name ? null : place
     this.requestKey = ''
     this.paint()
   }
@@ -424,9 +445,20 @@ export class PassengerController {
   pickSpot(index: number) {
     const spot = this.spots[index]
     if (!spot || this.phase !== 'idle') return
-    this.pickup = { name: spot.name, latitude: spot.latitude, longitude: spot.longitude }
+    this.selectPickup({ name: spot.name, latitude: spot.latitude, longitude: spot.longitude })
+  }
+  private selectPickup(place: Place) {
+    this.selection++
+    this.locating = false
+    this.locationFailure = null
+    this.pickup = place
+    this.spots = []
+    this.spotsFor = ''
+    this.view.render({ unnamed: false })
+    if (this.destination?.name === place.name) this.destination = null
+    this.available = null
     this.requestKey = ''
-    this.recenter(spot)
+    this.recenter(place)
     this.poller.soon()
     this.paint()
   }
@@ -438,22 +470,27 @@ export class PassengerController {
     call(phone)
   }
   share(): Promise<string> {
-    if (!this.order) return Promise.resolve('')
+    if (!this.order || !this.shareable) return Promise.resolve('')
     this.track()
-    if (this.shareToken) return Promise.resolve(this.shareToken)
+    if (this.currentShareToken) return Promise.resolve(this.currentShareToken)
     if (this.sharing) return this.sharing
     const id = this.order.id
-    const pending = request('share', { id }).then(({ token }) => {
-      // The booking changed while the link was being made: it belongs to the old trip.
-      if (this.shareFor !== id) return token || ''
-      if (this.sharing === pending) this.sharing = undefined
-      this.shareToken = token || ''
-      return this.shareToken
-    })
+    this.shareFailed = false
+    this.view.render({ shareState: 'preparing' })
+    const pending = request('share', { id })
+      .then(
+        (result) => result.token?.trim() || '',
+        () => '',
+      )
+      .then((token) => {
+        if (this.sharing !== pending || this.order?.id !== id || !this.shareable) return ''
+        this.sharing = undefined
+        this.shareToken = token
+        this.shareFailed = !token
+        this.view.render({ shareState: token ? 'ready' : 'failed' })
+        return token
+      })
     this.sharing = pending
-    pending.catch(() => {
-      if (this.sharing === pending) this.sharing = undefined
-    })
     return pending
   }
   // Tells staff before the phone dials 110: the alert carries the trip and the last position.
@@ -484,7 +521,7 @@ export class PassengerController {
     this.note = ''
     wx.removeStorageSync(this.lastKey)
     this.order = null
-    this.view.render({ connection: '', unnamed: false })
+    this.view.render({ connection: '', unnamed: false, noted: false })
     this.destination = null
     this.pickup = null
     this.available = null

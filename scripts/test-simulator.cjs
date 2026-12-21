@@ -75,6 +75,10 @@ for (const n of ['pages', 'services', 'components', 'shared']) {
   })
 }
 fs.copyFileSync('.test-build/config.js', rootPath + '/config.js')
+// The simulator parses a literal '<' in a text binding as the start of a new tag.
+// Reverse the comparison only in its disposable copy of the application form.
+const form = path.join(rootPath, 'pages/apply/index.wxml')
+fs.writeFileSync(form, fs.readFileSync(form, 'utf8').replaceAll('areaIndex<0', '0>areaIndex'))
 global.getApp = () => ({})
 global.Page = (def) => {
   const { data, ...methods } = def
@@ -149,7 +153,20 @@ async function main() {
       await tick()
     },
     async destination() {
+      await tap(page, '.sheet-more')
+      assert.ok(page.data.sheetOpen)
+      assert.ok(page.querySelector('.locate'))
       await tap(page, '.emergency')
+      const dialog = page.querySelector('.emergency-dialog')
+      assert.ok(dialog.querySelector('.sos-warning'))
+      assert.match(dialog.dom.textContent, /不会通知平台，也不会拨号/)
+      await tap(dialog, '.btn-text')
+      assert.equal(page.data.sosOpen, false)
+      await tap(page, '.note-link')
+      page.querySelector('.note-field .note-input').dispatchEvent('input', { detail: { value: '测试' } })
+      await tick()
+      assert.match(page.dom.textContent, /2\/40/)
+      await tap(page, '.sheet-more')
       await tap(page.querySelectorAll('.address-row')[1], '.pr-button')
       assert.ok(page.data.destination)
     },
@@ -172,11 +189,13 @@ async function main() {
   assert.equal(done.data.mapLng, selected.longitude)
   await tap(done.querySelector('.book'), '.t-button')
   assert.equal(done.data.phase, 'calling')
+  assert.match(done.dom.textContent, /2\.5 公里/)
   const order = demo.load().orders[0]
   assert.deepEqual(order.pickup, selected)
   assert.equal(order.destination, null)
   await tap(done, '.btn-outline')
   assert.equal(done.data.phase, 'closed')
+  assert.ok(done.querySelector('.rebook .btn-outline'))
   await tap(done, '.btn-primary')
   assert.equal(done.data.phase, 'calling')
   const state = demo.load()
@@ -206,11 +225,30 @@ async function main() {
   await tap(incoming, '.btn-primary')
   await sim.sleep(1150)
   assert.ok(incoming.data.focusMap.markers.length, 'incoming call shows the pickup on a map')
+  await tap(incoming, '.incoming-sos')
+  assert.ok(incoming.data.sosOpen)
+  await tap(incoming.querySelector('.emergency-dialog'), '.btn-text')
+  assert.ok(incoming.data.focus)
   await tap(incoming.querySelector('.incoming'), '.ct-grab')
   assert.equal(incoming.data.phase, 'enRoute')
+  await tap(incoming, '.btn-danger')
+  const driverDialog = incoming.querySelector('.emergency-dialog')
+  assert.ok(driverDialog.querySelector('.sos-warning'))
+  await tap(driverDialog, '.btn-text')
+  assert.equal(incoming.data.sosOpen, false)
   await tap(incoming, '.cancel-request')
   const reasons = incoming.querySelector('.reason-sheet')
-  await tap(reasons, '.as-option')
+  await tap(reasons, '.btn-danger')
+  assert.ok(incoming.data.sosOpen)
+  await tap(incoming.querySelector('.emergency-dialog'), '.btn-text')
+  assert.ok(incoming.data.sheet)
+  // A breakdown redispatches the trip. Choose a reason that actually ends it.
+  const cancel = reasons
+    .querySelectorAll('.as-option')
+    .find((option) => option.dom.textContent.includes('乘客要求取消'))
+  assert.ok(cancel)
+  cancel.dispatchEvent('tap')
+  await tick()
   assert.equal(incoming.data.phase, 'enRoute')
   await tap(reasons, '.as-confirm')
   assert.equal(incoming.data.phase, 'listening')

@@ -133,6 +133,7 @@ async function sos(db, uid, input) {
     const where = input.location && validPlace(input.location) ? input.location : null
     await raise(repo, {
       kind: 'sos',
+      reporter,
       orderId: order?._id || '',
       driverId: order?.driverId || (reporter === 'driver' ? driverId : ''),
       passengerOpenid: order?.passengerOpenid || (reporter === 'passenger' ? uid : ''),

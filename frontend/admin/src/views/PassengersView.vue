@@ -4,11 +4,11 @@ import { api, can, type Row } from '../api'
 import { columns, display } from '../columns'
 import { askReason, confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
-import { busy, run } from '../session'
+import { takeLookup, busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
 
 // Passengers with their order count, completion rate and complaints upheld against them.
-const filters = reactive({ flagged: '', phone: '' })
+const filters = reactive({ flagged: '', phone: takeLookup('passengers') })
 let applied = { ...filters }
 const { items, more, page, failed, total, reload, load } = usePagedList('passengers', () => applied)
 const header = columns.passengers!

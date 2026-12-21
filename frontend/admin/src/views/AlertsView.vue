@@ -1,44 +1,100 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive } from 'vue'
+import { computed, ref, onMounted, onUnmounted, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, type Row } from '../api'
+import { can, username, api, type Row } from '../api'
 import { columns, display } from '../columns'
 import { askReason } from '../confirm'
 import { usePagedList } from '../list'
-import { busy, refreshPending, run } from '../session'
+import { busy, refreshPending, run, wake } from '../session'
 import RecordTable from './RecordTable.vue'
 
 // 异常提醒: raised by the trip service for detours, long stops, fatigue, frequent cancels, fare
 // changes and SOS presses. Staff check each one and record what they did.
 // The SOS banner links here with ?kind=sos.
-const filters = reactive({ handled: 'open', kind: useRoute().query.kind === 'sos' ? 'sos' : '' })
+const kind = String(useRoute().query.kind || '')
+const filters = reactive({ handled: 'open', kind: ['silent', 'sos', 'longStop'].includes(kind) ? kind : '' })
 let applied = { ...filters }
 const { items, more, page, failed, total, reload, load } = usePagedList('alerts', () => applied)
 const header = columns.alerts!
-// New alerts, SOS calls above all, show up without a manual refresh.
+const now = ref(Date.now())
+const activeId = ref('')
+const current = computed(() => items.value.find((r) => r._id === activeId.value))
+const contact = ref<{ phone: string; point: string }>()
+const incident = ref<HTMLDialogElement>()
+const states: Record<string, string> = {
+  open: '待接手',
+  claimed: '已接手',
+  investigating: '核实中',
+  escalated: '已升级，待接手',
+  resolved: '已解决',
+}
+function inspect(row: Row) {
+  contact.value = undefined
+  activeId.value = row._id
+  incident.value?.showModal()
+}
+function reveal(row: Row) {
+  void run(async () => {
+    const result = await api<{ phone: string; point: string }>('sosContact', { id: row._id })
+    if (activeId.value === row._id && incident.value?.open) contact.value = result
+  })
+}
+watch(wake, () => {
+  if (!document.hidden) void reload()
+})
+watch(current, (row) => {
+  if (!row || row.handled) contact.value = undefined
+})
+let clock = 0
+function refreshVisible() {
+  if (!document.hidden && !busy.value) void reload()
+}
 let timer = 0
 onMounted(() => {
+  clock = window.setInterval(() => (now.value = Date.now()), 1000)
   void reload(0)
-  timer = window.setInterval(() => {
-    if (!document.hidden && !busy.value) void reload()
-  }, 15000)
+  document.addEventListener('visibilitychange', refreshVisible)
+  timer = window.setInterval(refreshVisible, 15000)
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', refreshVisible)
+  window.clearInterval(clock)
+  window.clearInterval(timer)
+})
 function search() {
   applied = { ...filters }
   void reload(0)
 }
-async function handle(row: Row) {
-  const note = await askReason('处理异常提醒', '处理说明', {
-    message: row.kind === 'sos' ? '请确认已联系乘客和司机，必要时已报警。' : undefined,
-    input: { label: '处理说明', placeholder: '如：已电话联系司机，乘客安全', maxlength: 100 },
-    confirmText: '标记已处理',
-  })
-  if (!note) return
+async function handle(row: Row, stage: string) {
+  const takeover = !!row.responder && row.responseState !== 'escalated'
+  const claim = stage === 'claimed'
+  const title = claim
+    ? '接手'
+    : stage === 'resolved'
+      ? '解决'
+      : stage === 'escalated'
+        ? '升级'
+        : '记录核实进展'
+  // Close the native dialog before opening the shared confirmation.
+  incident.value?.close()
+  const note =
+    claim && !takeover
+      ? ''
+      : await askReason(title + '提醒', '处理说明', {
+          message: claim
+            ? '将替换当前负责人 ' + row.responder
+            : stage === 'resolved'
+              ? '确认已核实情况并完成处置。'
+              : '请记录进展和下一步安排。',
+          input: { label: '处理说明', placeholder: '请勿填写电话等个人信息', maxlength: 100 },
+          confirmText: '确认' + title,
+        })
+  if ((!claim || takeover) && !note) return inspect(row)
   void run(async () => {
-    await api('handleAlert', { id: row._id, note })
-    await load(page.value)
+    await api('handleAlert', { id: row._id, note, stage, takeover, respondedAt: row.respondedAt })
     void refreshPending()
+    await load(page.value)
+    if (stage !== 'resolved' && items.value.some((i) => i._id === row._id)) inspect(row)
   })
 }
 </script>
@@ -51,7 +107,7 @@ async function handle(row: Row) {
     </div>
   </header>
   <p v-if="items.some((r) => r.kind === 'sos' && !r.handled)" role="alert">
-    有未处理的紧急求助，请立即联系乘客和司机，必要时报警。
+    有未处理的紧急求助，请立即联系求助人。无区域求助由全平台值班人员接手。
   </p>
   <section class="card records">
     <form class="tools" @submit.prevent="search">
@@ -84,13 +140,119 @@ async function handle(row: Row) {
       @go="reload"
     >
       <template #cell="{ row, column: key }">
+        <small v-if="key === 'handled'"
+          >{{ states[String(row.responseState || 'open')] }} {{ row.responder }}</small
+        >
+        <small v-if="key === 'orderId' && row.unassigned">全平台值班</small>
         <small v-if="key === 'handled' && row.note">{{ row.note }}</small>
         <small v-if="key === 'orderId' && row.driverId">司机 {{ row.driverId }}</small>
       </template>
       <template #actions="{ row }">
-        <router-link v-if="row.orderId" :to="'/orders?id=' + row.orderId">订单</router-link>
-        <button v-if="!row.handled" :disabled="busy" @click="handle(row)">处理</button>
+        <router-link v-if="row.orderId && can('orders')" :to="'/orders?id=' + row.orderId">订单</router-link>
+        <button :disabled="busy" @click="inspect(row)">{{ row.handled ? '查看' : '处理' }}</button>
       </template>
     </RecordTable>
   </section>
+  <dialog class="incident" ref="incident" @close="contact = undefined">
+    <header>
+      <h2>{{ current?.kind === 'sos' ? '紧急求助' : '异常详情' }}</h2>
+      <button @click="incident?.close()">关闭</button>
+    </header>
+    <template v-if="current">
+      <p>
+        {{ states[String(current.responseState || 'open')] }} · {{ current.responder || '暂无负责人' }}
+        <span v-if="!current.handled && current.createdAt">
+          · 已过 {{ Math.max(0, Math.floor((now - Number(current.createdAt)) / 1000)) }} 秒</span
+        >
+      </p>
+      <p>{{ current.detail }}</p>
+      <p v-if="current.note">最近记录 · {{ current.note }}</p>
+      <router-link
+        v-if="current.orderId && can('orders')"
+        :to="{ path: '/orders', query: { id: String(current.orderId) } }"
+        >查看订单</router-link
+      >
+      <template v-if="!current.handled">
+        <section v-if="current.kind === 'sos'">
+          <p>
+            {{ current.reporter }}求助 · {{ current.orderId ? '已关联订单' : '无关联订单' }} ·
+            {{ current.unassigned ? '全平台值班' : '所属区域值班' }}
+          </p>
+          <template v-if="contact">
+            <p>
+              <a v-if="contact.phone" :href="'tel:' + contact.phone">回拨 {{ contact.phone }}</a
+              ><strong v-else>暂无可用电话</strong>
+            </p>
+            <a
+              v-if="contact.point"
+              target="_blank"
+              rel="noreferrer"
+              :href="
+                'https://apis.map.qq.com/uri/v1/marker?marker=coord:' + contact.point + '&referer=jindalai'
+              "
+              >在腾讯地图查看 {{ contact.point }}</a
+            >
+            <p v-else>未提供有效定位</p>
+          </template>
+          <button v-else-if="can('sensitive')" :disabled="busy" @click="reveal(current)">
+            查看求助电话和定位（留痕）
+          </button>
+          <p v-else>请联系有敏感信息权限的值班人员回拨。</p>
+        </section>
+        <div class="tools">
+          <button
+            class="claim"
+            v-if="current.responder !== username || current.responseState === 'escalated'"
+            :disabled="busy"
+            @click="handle(current, 'claimed')"
+          >
+            {{ current.responder ? '接管处理' : '确认接手' }}
+          </button>
+          <template v-else>
+            <button :disabled="busy" @click="handle(current, 'investigating')">记录核实进展</button>
+            <button :disabled="busy" @click="handle(current, 'escalated')">升级处理</button>
+            <button :disabled="busy" @click="handle(current, 'resolved')">确认解决</button>
+          </template>
+        </div>
+      </template>
+    </template>
+    <p v-else>列表已更新，请关闭并重新查询。</p>
+  </dialog>
 </template>
+<style scoped>
+.incident p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.incident section {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--canvas);
+  margin: 12px 0;
+}
+.incident section p {
+  margin: 0;
+}
+.incident a,
+.incident .tools button,
+.incident section button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  background: white;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.incident .tools button {
+  flex: auto;
+}
+.incident .tools .claim {
+  font-weight: 700;
+  background: var(--taxi);
+  border-color: var(--taxi);
+}
+</style>

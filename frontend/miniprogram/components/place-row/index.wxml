@@ -1,12 +1,14 @@
-<block wx:if="{{kind==='pickup'}}">
- <button hover-class="pr-pressed" class="pr-button pr-pickup {{value.length>9?'pr-long':''}}" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，点按更改">
-  <view class="t-s">{{label}}</view>
-  <view class="pr-address wrap-text">{{value||placeholder}}</view>
-  <view class="row pr-edit"><text class="pr-change">更改</text><app-icon name="chevron-right" size="17px" color="var(--ink)"/></view>
-  <image wx:if="{{value.length<=9}}" class="pr-cab" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
+<view wx:if="{{kind==='pickup'}}" class="pr-pickup">
+ <button hover-class="pr-pressed" class="pr-button row" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，点按更改">
+  <view class="route-stop"/>
+  <view class="grow pr-text">
+   <view class="t-s muted">{{label}}</view>
+   <view class="pr-address ellipsis">{{value||placeholder}}</view>
+  </view>
+  <text class="pr-change t-s">更改</text>
+  <app-icon name="chevron-right" size="18px" color="var(--ink-3)"/>
  </button>
- <view class="taxi-stripe" aria-hidden="true"/>
-</block>
+</view>
 <view wx:else class="pr-destination row">
  <button class="pr-button row grow" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，{{value?'点按更改':'选填'}}">
   <view wx:if="{{value}}" class="route-stop route-end"/>

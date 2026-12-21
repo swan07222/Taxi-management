@@ -144,13 +144,23 @@ async function login(db, uid) {
   }
   const needsConsent =
     user.status === 'active' && !!user.phone && !activeId && !driver?.activeOrderId && !current(user)
-  const count = driver
-    ? await db.count('orders', {
-        driverId: driver._id,
-        status: 'completed',
-        completedAt: db.command.gte(dayStart(Date.now())),
-      })
-    : 0
+  const totals = {}
+  if (driver) {
+    const filter = {
+      driverId: driver._id,
+      status: 'completed',
+      completedAt: db.command.gte(dayStart(Date.now())),
+    }
+    const rides = await db.find('orders', filter, { fields: ['fare'], limit: 501 })
+    totals.count = rides.length > 500 ? await db.count('orders', filter) : rides.length
+    if (
+      rides.length <= 500 &&
+      rides.every((r) => Number.isFinite(r.fare?.total) && Number.isFinite(r.fare?.meters))
+    ) {
+      totals.dailyFare = rides.reduce((n, r) => n + r.fare.total, 0)
+      totals.dailyMeters = rides.reduce((n, r) => n + r.fare.meters, 0)
+    }
+  }
   return {
     uid,
     phone: mask(user.phone),
@@ -165,7 +175,7 @@ async function login(db, uid) {
           plate: driver.plate,
           online: driver.online === true,
           paused: driver.online === true && driver.paused === true,
-          count,
+          ...totals,
           papers: expiryState(driver.expiry, Date.now()),
           score: Number.isFinite(driver.score) ? driver.score : 100,
           dispatchOff: driver.dispatchEnabled === false,

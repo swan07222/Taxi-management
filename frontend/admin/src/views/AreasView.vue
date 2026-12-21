@@ -4,6 +4,8 @@ import { api } from '../api'
 import { kinds, type Area, type Hot, type Spot } from '../areas'
 import { confirmTwice } from '../confirm'
 import { busy, run } from '../session'
+import { useRead } from '../read'
+import ReadState from '../components/ReadState.vue'
 import AreaEditor from '../components/AreaEditor.vue'
 import SpotEditor from '../components/SpotEditor.vue'
 
@@ -13,20 +15,27 @@ const tab = ref<'areas' | 'spots' | 'hot'>('areas')
 const areas = ref<Area[]>([])
 const spots = ref<Spot[]>([])
 const hot = ref<Hot[]>([])
-// Called inside run() after a change: a nested run() would be dropped while that one is busy.
-async function fetchLists() {
+const areaList = useRead(async () => {
   areas.value = (await api<{ items: Area[] }>('areas')).items
+})
+const spotList = useRead(async () => {
   spots.value = (await api<{ items: Spot[] }>('spots')).items
+})
+const hotList = useRead(async () => {
+  hot.value = (await api<{ items: Hot[] }>('hotSpots')).items
+})
+const reads = { areas: areaList, spots: spotList, hot: hotList }
+const labels = { areas: '服务区域', spots: '推荐上车点', hot: '热门上车地点' }
+async function fetchLists() {
+  await Promise.all([areaList.load(), spotList.load()])
 }
 onMounted(() => run(fetchLists))
+function retry() {
+  void run(reads[tab.value].load, { queue: true })
+}
 function loadHot() {
   tab.value = 'hot'
-  void run(
-    async () => {
-      hot.value = (await api<{ items: Hot[] }>('hotSpots')).items
-    },
-    { queue: true },
-  )
+  retry()
 }
 
 // The editors reload both lists after a save.
@@ -59,8 +68,15 @@ async function removeSpot(s: Spot) {
   <header>
     <h1>区域与地图</h1>
     <div class="tools">
-      <t-button v-if="tab === 'areas'" :disabled="busy" @click="edit()">新增区域</t-button>
-      <t-button v-if="tab === 'spots'" :disabled="busy" @click="editSpot()">新增地点</t-button>
+      <t-button v-if="tab === 'areas'" :disabled="busy || areaList.state.value !== 'ready'" @click="edit()"
+        >新增区域</t-button
+      >
+      <t-button
+        v-if="tab === 'spots'"
+        :disabled="busy || spotList.state.value !== 'ready'"
+        @click="editSpot()"
+        >新增地点</t-button
+      >
     </div>
   </header>
   <div class="tabs">
@@ -68,89 +84,91 @@ async function removeSpot(s: Spot) {
     <button :class="{ selected: tab === 'spots' }" @click="tab = 'spots'">推荐上车点</button>
     <button :class="{ selected: tab === 'hot' }" @click="loadHot">热门上车地点</button>
   </div>
-  <section v-if="tab === 'areas'" class="card records">
-    <p>
-      设置了服务城市边界后，边界外不能叫车；禁止服务区内任何时候都不能叫车；重点区域可单独设置派单方式和价格。接单半径和等待时限在「平台设置」中修改。
-    </p>
-    <table>
-      <thead>
-        <tr>
-          <th>名称</th>
-          <th>类型</th>
-          <th>顶点</th>
-          <th>单独规则</th>
-          <th>状态</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="a in areas" :key="a._id">
-          <td data-label="名称">
-            {{ a.name }}<small>{{ a._id }}</small>
-          </td>
-          <td data-label="类型">{{ kinds[a.kind] }}</td>
-          <td data-label="顶点">{{ a.polygon.length }}</td>
-          <td data-label="单独规则">{{ a.dispatch || a.fare ? '有' : '—' }}</td>
-          <td data-label="状态">{{ a.enabled ? '启用' : '停用' }}</td>
-          <td class="actions">
-            <button :disabled="busy" @click="edit(a)">编辑</button>
-            <button class="danger" :disabled="busy" @click="removeArea(a)">删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-if="!areas.length" class="empty">未设置区域，所有地点都可叫车</p>
-  </section>
-  <section v-if="tab === 'spots'" class="card records">
-    <p>推荐上车点会在乘客附近 1.5 公里内显示，方便乘客选择好停车的位置。</p>
-    <table>
-      <thead>
-        <tr>
-          <th>名称</th>
-          <th>类型</th>
-          <th>经纬度</th>
-          <th>状态</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="s in spots" :key="s._id">
-          <td data-label="名称">{{ s.name }}</td>
-          <td data-label="类型">{{ s.kind === 'pickup' ? '推荐上车点' : '热点' }}</td>
-          <td data-label="经纬度">{{ s.location.longitude }}, {{ s.location.latitude }}</td>
-          <td data-label="状态">{{ s.enabled ? '启用' : '停用' }}</td>
-          <td class="actions">
-            <button :disabled="busy" @click="editSpot(s)">编辑</button>
-            <button class="danger" :disabled="busy" @click="removeSpot(s)">删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-if="!spots.length" class="empty">暂无地点</p>
-  </section>
-  <section v-if="tab === 'hot'" class="card records">
-    <p>最近 7 天上车最多的位置（约 500 米范围合并）。可一键设为推荐上车点。</p>
-    <table>
-      <thead>
-        <tr>
-          <th>上车次数</th>
-          <th>地址</th>
-          <th>经纬度</th>
-          <th class="actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(h, i) in hot" :key="i">
-          <td data-label="上车次数">{{ h.count }}</td>
-          <td data-label="地址">{{ h.address || '—' }}</td>
-          <td data-label="经纬度">{{ h.longitude }}, {{ h.latitude }}</td>
-          <td class="actions"><button :disabled="busy" @click="editSpot(h)">设为上车点</button></td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-if="!hot.length" class="empty">{{ busy ? '正在统计…' : '暂无数据' }}</p>
-  </section>
-
+  <ReadState :state="reads[tab].state.value" :label="labels[tab]" @retry="retry" />
+  <template v-if="reads[tab].state.value === 'ready'">
+    <section v-if="tab === 'areas'" class="card records">
+      <p>
+        设置了服务城市边界后，边界外不能叫车；禁止服务区内任何时候都不能叫车；重点区域可单独设置派单方式和价格。接单半径和等待时限在「平台设置」中修改。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>名称</th>
+            <th>类型</th>
+            <th>顶点</th>
+            <th>单独规则</th>
+            <th>状态</th>
+            <th class="actions">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="a in areas" :key="a._id">
+            <td data-label="名称">
+              {{ a.name }}<small>{{ a._id }}</small>
+            </td>
+            <td data-label="类型">{{ kinds[a.kind] }}</td>
+            <td data-label="顶点">{{ a.polygon.length }}</td>
+            <td data-label="单独规则">{{ a.dispatch || a.fare ? '有' : '—' }}</td>
+            <td data-label="状态">{{ a.enabled ? '启用' : '停用' }}</td>
+            <td class="actions">
+              <button :disabled="busy" @click="edit(a)">编辑</button>
+              <button class="danger" :disabled="busy" @click="removeArea(a)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!areas.length" class="empty">未设置服务区域</p>
+    </section>
+    <section v-if="tab === 'spots'" class="card records">
+      <p>推荐上车点会在乘客附近 1.5 公里内显示，方便乘客选择好停车的位置。</p>
+      <table>
+        <thead>
+          <tr>
+            <th>名称</th>
+            <th>类型</th>
+            <th>经纬度</th>
+            <th>状态</th>
+            <th class="actions">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="s in spots" :key="s._id">
+            <td data-label="名称">{{ s.name }}</td>
+            <td data-label="类型">{{ s.kind === 'pickup' ? '推荐上车点' : '热点' }}</td>
+            <td data-label="经纬度">{{ s.location.longitude }}, {{ s.location.latitude }}</td>
+            <td data-label="状态">{{ s.enabled ? '启用' : '停用' }}</td>
+            <td class="actions">
+              <button :disabled="busy" @click="editSpot(s)">编辑</button>
+              <button class="danger" :disabled="busy" @click="removeSpot(s)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!spots.length" class="empty">暂无地点</p>
+    </section>
+    <section v-if="tab === 'hot'" class="card records">
+      <p>最近 7 天上车最多的位置（约 500 米范围合并）。可一键设为推荐上车点。</p>
+      <table>
+        <thead>
+          <tr>
+            <th>上车次数</th>
+            <th>地址</th>
+            <th>经纬度</th>
+            <th class="actions">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(h, i) in hot" :key="i">
+            <td data-label="上车次数">{{ h.count }}</td>
+            <td data-label="地址">{{ h.address || '—' }}</td>
+            <td data-label="经纬度">{{ h.longitude }}, {{ h.latitude }}</td>
+            <td class="actions"><button :disabled="busy" @click="editSpot(h)">设为上车点</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!hot.length" class="empty">暂无数据</p>
+    </section>
+  </template>
   <AreaEditor ref="areaEditor" :reload="fetchLists" />
   <SpotEditor ref="spotEditor" :reload="fetchLists" />
 </template>

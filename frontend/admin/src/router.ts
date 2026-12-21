@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { loggedIn, can } from './api'
+import { settle } from './confirm'
 
 // Hash history: the console is served as static files from CloudBase hosting with no rewrite rules.
 export const router = createRouter({
@@ -32,3 +33,5 @@ router.beforeEach((to) => {
   if (!to.meta.public && to.path !== '/dashboard' && !can(to.path.slice(1))) return '/dashboard'
   if (to.path === '/login' && loggedIn()) return '/dashboard'
 })
+// A confirmation left open by one page must not follow the operator to the next.
+router.afterEach(() => settle(undefined))

@@ -15,12 +15,13 @@ import {
 } from '../shared/domain/dispatch'
 import { photoKinds, type PhotoKind, type Expiry } from '../shared/domain/documents'
 import type { Application, Profile } from '../shared/contracts/orders'
+// Synthetic GCJ-02 points aligned to streets on the preview map, not verified taxi stands.
 export const places: Place[] = [
-  { name: '人民广场 · 南门', latitude: 42.9, longitude: 129.5 },
-  { name: '市人民医院 · 正门', latitude: 42.904, longitude: 129.491 },
-  { name: '中央市场 · 东门', latitude: 42.898, longitude: 129.508 },
-  { name: '滨河公园 · 北门', latitude: 42.895, longitude: 129.496 },
-  { name: '火车站 · 出站口', latitude: 42.892, longitude: 129.513 },
+  { name: '民族广场 · 北侧路口', latitude: 42.90765, longitude: 129.49828 },
+  { name: '松涛园 · 东侧路口', latitude: 42.90168, longitude: 129.4964 },
+  { name: '梨花小学 · 东侧路口', latitude: 42.90252, longitude: 129.50518 },
+  { name: '延吉公路客运总站 · 南侧', latitude: 42.89299, longitude: 129.49934 },
+  { name: '筑城广场 · 东侧路口', latitude: 42.89255, longitude: 129.48927 },
 ]
 // The demo city dispatches as far as the shared cap allows.
 export const radius = dispatchRadius(Number.MAX_SAFE_INTEGER)
@@ -94,7 +95,7 @@ function initial(): DemoState {
       plate: '吉H·12345',
       model: '大众捷达',
       phone: '138****6789',
-      place: { latitude: 42.9015, longitude: 129.495, name: '文化路' },
+      place: { ...places[1] },
       enabled: true,
       online: false,
       activeId: '',
@@ -133,7 +134,12 @@ export function call() {
 function timeoutOf(s: DemoState) {
   return s.timeout && s.timeout > 0 ? s.timeout : defaultTimeout
 }
-export function act(id: string, event: EventName, reason = '') {
+export function act(
+  id: string,
+  event: EventName,
+  reason = '',
+  extras?: NonNullable<DemoState['extras']>[string],
+) {
   const s = load(),
     o = s.orders[0]
   if (!o || o.id !== id || !active(o)) fail('订单已结束', 'STATE_CHANGED')
@@ -160,6 +166,7 @@ export function act(id: string, event: EventName, reason = '') {
     s.redispatched = { ...s.redispatched, [id]: true }
     s.excluded = { ...s.excluded, [id]: [...(s.excluded?.[id] || []), driver.id] }
   }
+  if (event === 'complete' && extras?.length) s.extras = { ...s.extras, [id]: extras }
   s.orders[0] = next
   if (driver && next.status === 'accepted') s.driver.activeId = id
   if (!active(next) || next.status === 'pending') s.driver.activeId = ''

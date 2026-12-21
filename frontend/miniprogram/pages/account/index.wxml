@@ -47,7 +47,7 @@
  <block wx:elif="{{page==='history'}}">
   <view class="group surface" wx:if="{{items.length}}">
    <button wx:for="{{items}}" wx:key="id" class="trip" data-id="{{item.id}}" bindtap="detailPage">
-    <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="tone-{{item.tone}}">{{item.label}}</text></view>
+    <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="tone-{{item.tone}}">{{item.fare?'¥'+item.fare+'　':''}}{{item.label}}</text></view>
     <view class="address t-l row"><view class="route-stop"/><text class="grow">{{item.name}}</text></view>
     <view wx:if="{{item.end}}" class="address muted row wrap-text"><view class="route-stop route-end"/><text class="grow">{{item.end}}</text></view>
    </button>

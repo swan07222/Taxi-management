@@ -18,6 +18,8 @@ import {
   roadFactor,
   citySpeed,
   adjustmentInput,
+  maxExtraTotal,
+  driverExtras,
 } from '../shared/domain/fare'
 import type { Order } from '../shared/domain/dispatch'
 import { ratingInput, scoreRules, complaintCategories, declineReasons } from '../shared/domain/quality'
@@ -54,7 +56,10 @@ function execute(input: Command): unknown {
     d = s.driver,
     latest = s.orders[0]
   switch (input.action) {
-    case 'login':
+    case 'login': {
+      const fares = s.orders
+        .filter((o) => o.completedAt && new Date(o.completedAt).toDateString() === new Date().toDateString())
+        .map((o) => metered(s, o)?.fare)
       return {
         uid: 'local',
         phone: s.verified ? '139****1234' : '',
@@ -65,6 +70,8 @@ function execute(input: Command): unknown {
           ...d,
           paused: d.online && !!s.paused,
           count: today(s),
+          dailyFare: fares.reduce((n, f) => n + (f?.total || 0), 0),
+          dailyMeters: fares.reduce((n, f) => n + (f?.meters || 0), 0),
           papers: expiryState(demoProfile(s).expiry, Date.now()),
         },
         driverOrder: d.activeId,
@@ -73,6 +80,7 @@ function execute(input: Command): unknown {
         announcement: '',
         city: '',
       }
+    }
     case 'get': {
       const order = s.orders.find((o) => o.id === input.id)
       if (!order) fail('未找到订单', 'INVALID')
@@ -100,7 +108,8 @@ function execute(input: Command): unknown {
       return { available: eligible(d, input.location, radius) ? 1 : 0 }
     case 'reverse': {
       const nearest = [...places].sort((a, b) => distance(a, input.location) - distance(b, input.location))[0]
-      return { address: distance(nearest, input.location) < 400 ? nearest.name : '文化路附近' }
+      // Outside the small fixture set, ask for a named stop instead of inventing an address.
+      return { address: distance(nearest, input.location) <= 35 ? nearest.name : '' }
     }
     case 'sendCode':
       if (!validPhone(input.phone)) fail('请输入正确的手机号', 'INVALID')
@@ -223,11 +232,15 @@ function execute(input: Command): unknown {
       return next.orders[0]
     }
     case 'complete': {
-      const extras = (input.extras || []).map((x) => adjustmentInput(x, 'driver', Date.now()))
-      if (extras.some((x) => !x)) fail('附加费金额或原因不正确', 'INVALID')
-      if (extras.length)
-        save({ ...s, extras: { ...s.extras, [input.id]: extras as NonNullable<State['extras']>[string] } })
-      act(input.id, 'complete')
+      const extras = [...(s.extras?.[input.id] || [])]
+      for (const x of input.extras || []) {
+        const added = adjustmentInput(x, 'driver', Date.now())
+        if (!added) fail('附加费金额或原因不正确', 'INVALID')
+        extras.push({ ...added, by: 'driver' })
+      }
+      if (driverExtras(extras) > maxExtraTotal)
+        fail('附加费合计不能超过 ' + maxExtraTotal / 100 + ' 元', 'INVALID')
+      act(input.id, 'complete', '', extras)
       return load().orders[0]
     }
     case 'accept':

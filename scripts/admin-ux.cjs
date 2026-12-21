@@ -1,0 +1,367 @@
+// Run against the same isolated fixture build as admin-smoke.cjs. No live requests.
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const { chromium } = require('playwright')
+const { actionsFor, sections, builtin } = require('../backend/cloudfunctions/admin/operations')
+
+async function main() {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'zh-CN' })
+    page.setDefaultTimeout(4500)
+    let hold
+    const errors = [],
+      calls = [],
+      fail = new Set(['pendingCount'])
+    const data = {
+      drivers: {
+        items: [{ _id: 'd1', name: '测试司机', plate: '测试001', phone: '138****0000', status: 'active' }],
+        more: false,
+      },
+      dashboard: {},
+      orderDetail: {
+        _id: 'order-test',
+        status: 'completed',
+        fareLines: [],
+        adjustments: [],
+        sensitive: null,
+      },
+      pendingCount: { pending: 2, alerts: 1, sos: 1, unacknowledged: ['urgent0:0'] },
+      sosContact: { phone: '13800000000', point: '42.12345,129.12345' },
+    }
+    page.on('pageerror', (e) => errors.push(e.message))
+    const count = (action) => calls.filter((c) => c.action === action).length
+    const last = (action) => calls.findLast((c) => c.action === action)
+    const loc = (s) => page.locator(s)
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const go = async (key) => {
+      await loc('nav a[href="#/' + key + '"]').click()
+      await page.waitForURL('**/#/' + key)
+    }
+    const login = async (name) => {
+      await page.getByPlaceholder('请输入账号').fill(name)
+      await page.getByPlaceholder('请输入密码').fill('synthetic')
+      await loc('form button[type=submit]').click()
+      await loc('.queue').waitFor()
+    }
+    await page.route('**/*', async (route) => {
+      const req = route.request(),
+        url = new URL(req.url())
+      if (url.origin !== 'https://fixture.test') return route.abort()
+      if (url.pathname !== '/api')
+        return route.fulfill({
+          path: path.join(
+            process.env.ADMIN_SMOKE_DIR || '.test-build/admin',
+            url.pathname === '/' ? 'index.html' : url.pathname,
+          ),
+        })
+      const input = req.postDataJSON()
+      calls.push(input)
+      const { action } = input
+      if (hold?.action === action) await hold.promise
+      if (fail.has(action)) return route.fulfill({ status: 503, json: { message: '模拟加载失败' } })
+      const role = builtin[input.username] || sections
+      const result =
+        action === 'login'
+          ? { token: 'fixture', permissions: [...role, ...actionsFor(role)] }
+          : action === 'alerts'
+            ? {
+                items:
+                  input.filter.handled === 'done'
+                    ? []
+                    : Array.from({ length: data.pendingCount.sos }, (_, i) => ({
+                        _id: 'urgent' + i,
+                        kind: 'sos',
+                        handled: false,
+                      })),
+                more: false,
+              }
+            : action === 'orders'
+              ? {
+                  items: [
+                    {
+                      _id: 'order-' + count('orders'),
+                      status: input.filter.status || 'accepted',
+                      createdAt: Date.now(),
+                    },
+                  ],
+                  more: true,
+                }
+              : data[action] || { items: [], more: false }
+      return route.fulfill({ json: { data: result } })
+    })
+    await page.clock.install()
+    await page.goto('https://fixture.test/')
+    await login('owner')
+    await page.getByText('暂时无法获取待处理数量', { exact: false }).first().waitFor()
+    const urgent = loc('.queue a[href*="kind=sos"] b')
+    assert.equal(await urgent.innerText(), '—')
+    fail.clear()
+    await button('重试').click()
+    const banner = loc('a.sos-banner')
+    await banner.waitFor()
+    assert.equal(await urgent.innerText(), '1')
+    assert.match(await loc('nav a[href="#/alerts"]').getAttribute('aria-label'), /1 条紧急求助/)
+    const advance = async (ms) => {
+      const next = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.request().postDataJSON().action === 'pendingCount',
+      )
+      await page.clock.fastForward(ms)
+      await next
+    }
+    fail.add('pendingCount')
+    await advance(15000)
+    await page.getByText(/待处理数量更新失败/).waitFor()
+    assert.match(await urgent.innerText(), /上次/)
+    fail.clear()
+    await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')))
+    await page.getByText(/待处理数量更新失败/).waitFor({ state: 'hidden' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await banner.click()
+    await loc('tbody .flag').waitFor()
+    await loc('select[aria-label="处理状态"]').selectOption('done')
+    await button('查询').click()
+    await page.getByText('暂无记录').waitFor()
+    // The filtered view may already be at the banner URL. A new call must still alert.
+    Object.assign(data.pendingCount, { sos: 2, alerts: 2, unacknowledged: ['urgent0:0', 'urgent1:0'] })
+    await advance(15000)
+    await banner.filter({ hasText: '2 条紧急求助' }).waitFor()
+    await page.clock.fastForward(1100)
+    assert.match(await page.title(), /紧急求助/)
+    await banner.click()
+    await loc('tbody .flag').nth(1).waitFor()
+    await page.clock.fastForward(1100)
+    await loc('td.actions button').first().click()
+    await button('查看求助电话和定位（留痕）').click()
+    await loc('dialog[open] a[href^="tel:"]').waitFor()
+    assert.equal(last('sosContact').id, 'urgent0')
+    await button('确认接手').click()
+    await loc('dialog[open]').waitFor()
+    assert.equal(last('handleAlert').stage, 'claimed')
+    await button('关闭').click()
+    data.pendingCount.unacknowledged = []
+    await advance(5500)
+    await page.clock.fastForward(1100)
+    assert.doesNotMatch(await page.title(), /紧急求助/)
+    data.pendingCount.unacknowledged = ['urgent2:0']
+    await advance(5500)
+    await page.clock.fastForward(1100)
+    assert.match(await page.title(), /紧急求助/)
+    assert.equal(await loc('tbody .flag').count(), 2)
+    assert.equal(last('alerts').filter.kind, 'sos')
+    assert.equal(last('alerts').filter.handled, 'open')
+    data.pendingCount.unacknowledged = []
+    data.pendingCount.sos = 0
+    await go('dashboard')
+    await banner.waitFor({ state: 'hidden' })
+    const n = count('pendingCount')
+    await advance(5500)
+    assert.ok(count('pendingCount') > n)
+    fail.add('driverAreas')
+    await go('drivers')
+    await button('派单设置').click()
+    await page.getByText(/区域加载失败/).waitFor()
+    assert.ok(await button('保存').isDisabled())
+    fail.clear()
+    data.driverAreas = { global: true, items: [] }
+    await button('重试').click()
+    await page.getByText(/区域加载失败/).waitFor({ state: 'hidden' })
+    await page.getByText(/正在加载区域/).waitFor({ state: 'hidden' })
+    assert.ok(await button('保存').isEnabled())
+    await button('关闭').click()
+    const actions = loc('td.actions button')
+    await actions.first().waitFor()
+    assert.equal(await actions.count(), 5)
+    for (const width of [320, 360, 375, 390, 414, 768, 860, 861, 1024, 1031, 1280, 1366]) {
+      await page.setViewportSize({ width, height: 800 })
+      assert.ok(
+        await loc('.driver-records').evaluate((el) => el.scrollWidth <= el.clientWidth),
+        'Driver table overflow at ' + width,
+      )
+      for (const action of await actions.all()) {
+        await action.focus()
+        assert.ok(
+          await action.evaluate((el) => {
+            const a = el.getBoundingClientRect(),
+              card = el.closest('.records').getBoundingClientRect()
+            return a.left >= card.left && a.right <= card.right && a.width > 0 && el.matches(':focus')
+          }),
+          'Driver action clipped at ' + width,
+        )
+      }
+    }
+    assert.equal(await loc('table').evaluate((el) => globalThis.getComputedStyle(el).display), 'table')
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 })
+      await button('菜单与搜索').click()
+      await loc('[aria-label="搜索内容"]').fill('叫车')
+      await loc('.directory a[href="#/orders"]').click()
+      await page.waitForURL('**/#/orders')
+      const status = loc('[aria-label="订单状态"]:is(select)')
+      const download = button('导出筛选结果')
+      await loc('td.actions button').first().waitFor()
+      if (width === 390) {
+        assert.ok((await loc('td.actions button').first().boundingBox()).y < 844)
+        await button('更多筛选').click()
+      }
+      await loc('input[aria-label="订单编号"]').fill('order-test')
+      await button('查订单').click()
+      await page.getByRole('heading', { name: '订单详情' }).waitFor()
+      assert.equal(last('orderDetail').id, 'order-test')
+      await button('关闭').click()
+      await status.selectOption('completed')
+      await loc('.chips button[aria-pressed=true]').filter({ hasText: '已完成' }).waitFor()
+      assert.equal(last('orders').filter.status, 'completed')
+      await button('下一页').click()
+      await page.getByText(/第 2 页/).waitFor()
+      await button('下一页').click()
+      await page.getByText(/第 3 页/).waitFor()
+      const phone = loc('input[aria-label="乘客手机号"]')
+      await phone.fill('123')
+      assert.ok(await download.isDisabled())
+      await phone.fill('')
+      fail.add('orders')
+      await loc('.chips button').filter({ hasText: '已接单' }).click()
+      await loc('.order-results [role=alert]').waitFor()
+      assert.equal(await loc('.chips [aria-pressed=true]').innerText(), '已完成')
+      assert.ok(await download.isDisabled())
+      fail.clear()
+      await button('重试').click()
+      await loc('.chips button[aria-pressed=true]').filter({ hasText: '已接单' }).waitFor()
+      assert.equal(last('orders').offset, 0)
+      assert.equal(last('orders').before, undefined)
+      await download.click()
+      assert.match(await loc('dialog[open]').innerText(), /状态：已接单/)
+      const file = page.waitForEvent('download')
+      await button('导出 Excel').click()
+      await file
+      assert.deepEqual(last('exportOrders').filter, last('orders').filter)
+      await button('菜单与搜索').click()
+      await loc('[aria-label="搜索范围"]').selectOption('drivers')
+      await loc('[aria-label="搜索内容"]').fill('测试司机')
+      await button('搜索').click()
+      await loc('.driver-records td.actions').waitFor()
+      assert.equal(last('drivers').filter.keyword, '测试司机')
+      assert.ok(!decodeURI(page.url()).includes('测试司机'))
+      await page.getByText('行程记录', { exact: true }).click()
+      await loc('.order-results td.actions').waitFor()
+      assert.equal(last('orders').filter.driverId, 'd1')
+      await go('dashboard')
+    }
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 })
+      fail.add('areas')
+      await go('areas')
+      await page.getByText(/服务区域加载失败/).waitFor()
+      assert.equal(await loc('.records .empty').count(), 0)
+      fail.clear()
+      await button('重试').click()
+      await page.getByText('未设置服务区域').waitFor()
+      await button('推荐上车点').click()
+      await page.getByText('暂无地点').waitFor()
+      fail.add('hotSpots')
+      await button('热门上车地点').click()
+      await page.getByText(/热门上车地点加载失败/).waitFor()
+      fail.clear()
+      await button('重试').click()
+      await page.getByText('暂无数据').waitFor()
+      fail.add('announcementAreas')
+      await go('announcements')
+      await page.getByText(/公告区域加载失败/).waitFor()
+      await loc('main input').first().fill('测试公告')
+      await loc('main textarea').fill('测试内容')
+      assert.ok(await button('发布').isDisabled())
+      data.announcementAreas = { items: [{ _id: 'n', name: '北区' }], global: width === 1280 }
+      fail.clear()
+      await button('重试').click()
+      await loc('option[value=n]').waitFor({ state: 'attached' })
+      assert.ok(await button('发布').isDisabled())
+      assert.equal(await loc('main option[value=""]').count(), width === 1280 ? 1 : 0)
+      await loc('main select').last().selectOption('n')
+      await button('发布').click()
+      assert.match(await loc('dialog[open]').innerText(), /全部用户.*测试公告[\s\S]*北区[\s\S]*长期有效/)
+      await button('取消').click()
+      assert.equal(count('saveAnnouncement'), 0)
+    }
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 })
+      data.settings = {
+        serviceCity: '测试市',
+        radiusMeters: 2100,
+        orderTimeoutSeconds: 300,
+        announcement: '',
+      }
+      data.rules = {
+        dispatch: { mode: 'grab', assignSeconds: 20, weights: { distance: 0.6, score: 0.3, idle: 0.1 } },
+        fare: {
+          base: 900,
+          baseMeters: 2000,
+          perKm: 200,
+          perMinute: 0,
+          freeWaitMinutes: 1,
+          waitPerMinute: 100,
+          nightStartHour: 22,
+          nightEndHour: 5,
+          nightPercent: 20,
+        },
+        hotline: '',
+        faq: [],
+      }
+      for (const action of ['settings', 'rules']) {
+        hold = { action, ...Promise.withResolvers() }
+        fail.add(action)
+        await go(action)
+        await loc('main [role=status]').waitFor()
+        assert.equal(await loc('main input').count(), 0)
+        hold.resolve()
+        hold = undefined
+        await loc('main [role=alert]').waitFor()
+        assert.equal(await loc('main form').count(), 0)
+        fail.clear()
+        await button('重试').click()
+        const field =
+          action === 'settings' ? loc('main input[type=number]').first() : page.getByLabel('起步价（元）')
+        await field.waitFor()
+        const value = action === 'settings' ? '2400' : '10.50'
+        assert.equal(Number(await field.inputValue()), action === 'settings' ? 2100 : 9)
+        await field.fill(value)
+        const submit = async () => {
+          await loc('main form button[type=submit]').click()
+          if (action === 'rules') {
+            assert.match(await loc('dialog[open]').innerText(), /9.00 → 10.50/)
+            await loc('dialog[open] button[type=submit]').click()
+          }
+        }
+        const save = action === 'rules' ? 'saveRules' : 'saveSettings'
+        fail.add(save)
+        await submit()
+        await loc('main form button[type=submit]:enabled').waitFor()
+        assert.equal(Number(await field.inputValue()), Number(value))
+        fail.clear()
+        await submit()
+        await page
+          .getByText(action === 'rules' ? '派单与计价规则已保存' : '平台设置已保存', { exact: true })
+          .last()
+          .waitFor()
+        assert.equal(
+          action === 'rules' ? last(save).data.fare.base : last(save).data.radiusMeters,
+          action === 'rules' ? 1050 : 2400,
+        )
+      }
+    }
+    await button('退出登录').click()
+    await login('viewer')
+    const baseline = count('pendingCount')
+    await page.clock.fastForward(61000)
+    assert.equal(count('pendingCount'), baseline)
+    assert.equal(await banner.count(), 0)
+    assert.deepEqual(errors, [])
+    console.log('Passed synthetic console regressions')
+  } finally {
+    await browser.close()
+  }
+}
+main().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

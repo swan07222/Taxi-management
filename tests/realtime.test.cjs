@@ -88,7 +88,7 @@ test('dashboard shares in-flight reads, refreshes after ten seconds and drops fa
   let counts = 0,
     broken = true
   const db = {
-    command: { gte() {}, lte() {}, or() {}, in() {} },
+    command: { gte() {}, lt() {}, and() {}, lte() {}, or() {}, in() {} },
     dailyCalls: async () => {
       counts++
       if (broken) throw Error('offline')
@@ -133,7 +133,7 @@ test('dashboard rounds rates, preserves zeroes and expires at China midnight', a
   const midnight = Date.parse('2026-01-01T00:00:00+08:00')
   const starts = []
   const db = {
-    command: { gte() {}, lte() {}, or() {}, in() {} },
+    command: { gte() {}, lt() {}, and() {}, lte() {}, or() {}, in() {} },
     dailyCalls: async (start, now, counts) => {
       assert.ok(counts.overdue)
       starts.push(start)

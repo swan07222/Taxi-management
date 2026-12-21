@@ -46,15 +46,25 @@ function gateway(secret, claim, ready = () => true) {
     const reject = () => socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
     if (!available()) return socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
     const header = req.headers.authorization
-    if (req.url !== '/live' || !header?.startsWith('Bearer ')) return reject()
+    const protocol = req.headers['sec-websocket-protocol']
+    const browser = protocol?.match(/^jdl-admin,\s*([\w.-]+)$/)
+    if (req.url !== '/live' || (protocol && !browser) || (!browser && !header?.startsWith('Bearer ')))
+      return reject()
     try {
-      const { channels, jti, exp } = jwt.verify(header.slice(7), secret, {
+      const {
+        channels,
+        jti,
+        exp,
+        browser: admin,
+      } = jwt.verify(browser ? browser[1] : header.slice(7), secret, {
         algorithms: ['HS256'],
         audience: 'jdl-live',
         maxAge: '10m',
       })
       if (
+        Boolean(browser) !== Boolean(admin) ||
         !Array.isArray(channels) ||
+        (admin && channels.some((c) => typeof c !== 'string' || (c !== 'sos' && !c.startsWith('sos:')))) ||
         !channels.length ||
         channels.length > 30 ||
         channels.some((channel) => typeof channel !== 'string' || !channel) ||

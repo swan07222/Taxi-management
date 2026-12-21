@@ -83,7 +83,7 @@ function deferred() {
   return { list, next }
 }
 
-test('sharing answers synchronously and fills the trip link in through promise', async (t) => {
+test('sharing advertises a trip only after its token arrives', async (t) => {
   const shares = deferred()
   t.mock.method(api, 'watchOrder', () => noop)
   t.mock.method(api, 'request', async (action) => {
@@ -104,7 +104,10 @@ test('sharing answers synchronously and fills the trip link in through promise',
   assert.equal(early.path, '/pages/entry/index')
   assert.equal(shares.list.length, 1)
   shares.list[0].resolve({ token: 'tok' })
-  assert.equal((await early.promise).path, '/pages/share/index?token=tok')
+  assert.equal(early.title, '金达莱出行')
+  assert.equal(page.data.shareState, 'preparing')
+  await flush()
+  assert.equal(page.data.shareState, 'ready')
   const late = page.onShareAppMessage()
   assert.equal(late.path, '/pages/share/index?token=tok')
   assert.equal(late.promise, undefined)
@@ -124,7 +127,29 @@ test('a failed share link falls back to the entry page instead of rejecting', as
   await page.onShow()
   await flush()
   const shared = page.onShareAppMessage()
-  assert.equal((await shared.promise).path, '/pages/entry/index')
+  assert.equal(shared.path, '/pages/entry/index')
+  assert.equal(shared.title, '金达莱出行')
+  assert.equal(page.data.shareState, 'failed')
+})
+
+test('empty token can be retried and a finished trip never shares its cached token', async (t) => {
+  let attempt = 0
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'request', async (action) => {
+    if (action === 'login') return { ...session, passengerOrder: 'a' }
+    if (action === 'get') return ride('a')
+    if (action === 'share') return { token: attempt++ ? 'valid' : '   ' }
+    return {}
+  })
+  const { c, data } = passenger(t)
+  await c.show()
+  await flush()
+  assert.equal(data.shareState, 'failed')
+  assert.equal(await c.share(), 'valid')
+  assert.equal(data.shareState, 'ready')
+  c.order.status = 'completed'
+  assert.equal(c.currentShareToken, '')
+  assert.equal(await c.share(), '')
 })
 
 test('a new booking drops the old trip share link and rating form, even mid-request', async (t) => {
@@ -147,6 +172,7 @@ test('a new booking drops the old trip share link and rating form, even mid-requ
   shares.list[0].resolve({ token: 'old' })
   await flush()
   assert.equal(c.shareToken, '')
+  assert.equal(data.shareState, 'preparing')
   assert.equal(shares.list.length, 2)
   shares.list[1].resolve({ token: 'new' })
   await flush()
@@ -238,6 +264,278 @@ test('a route reply for an older plan or another trip is dropped', async (t) => 
   routes.list[2].resolve({ points: [location], meters: 900 })
   await ended
   assert.deepEqual(c.route, [elsewhere])
+})
+
+test('zoom keeps a manually chosen pickup and only a drag looks up a new centre', async (t) => {
+  const focused = []
+  const lookups = []
+  const centers = []
+  const writes = []
+  wx.chooseLocation = async () => elsewhere
+  wx.createMapContext = () => ({
+    moveToLocation: (point) => focused.push(point),
+    getCenterLocation: (callbacks) => centers.push(callbacks),
+  })
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'login') return session
+    if (action === 'reverse') {
+      lookups.push(input.location)
+      return { address: location.name }
+    }
+    if (action === 'create') writes.push(input)
+    return {}
+  })
+  const page = open('passenger')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  page.searchPickup()
+  await flush()
+  assert.equal(page.data.pickup, elsewhere.name)
+  const begin = () => page.region({ type: 'begin', causedBy: 'gesture' })
+  begin()
+  page.callTaxi()
+  page.region({ type: 'regionchange', detail: { type: 'end', causedBy: 'scale' } })
+  page.region({ type: 'end', causedBy: 'update' })
+  await flush()
+  assert.deepEqual(writes, [])
+  assert.deepEqual(focused, [{ latitude: elsewhere.latitude, longitude: elsewhere.longitude }])
+  assert.equal(centers.length, 0)
+  assert.equal(lookups.length, 1)
+  assert.equal(page.data.pickup, elsewhere.name)
+  assert.equal(page.data.resolving, false)
+  begin()
+  const drag = page.region({ type: 'end', causedBy: 'drag' })
+  begin()
+  page.region({ type: 'end', causedBy: 'scale' })
+  assert.equal(page.data.resolving, true)
+  centers[0].success(location)
+  await drag
+  assert.equal(page.data.pickup, location.name)
+  assert.equal(lookups.length, 2)
+  assert.equal(page.data.resolving, false)
+})
+
+test('only confirmed GPS permission denial offers settings, never an address lookup failure', async (t) => {
+  const { c, data } = passenger(t)
+  c.session = session
+  let checks = 0
+  let permission = false
+  wx.getSetting = async () => {
+    checks++
+    return { authSetting: { 'scope.userLocation': permission } }
+  }
+  t.mock.method(api, 'request', async () => ({ address: '' }))
+  await c.locate()
+  assert.equal(data.unnamed, true)
+  assert.equal(data.locationDenied, false)
+  assert.equal(checks, 0)
+  wx.getLocation = async () => {
+    throw Error('no fix')
+  }
+  for (permission of [false, true, undefined]) {
+    await c.locate()
+    assert.equal(data.unnamed, false)
+    assert.equal(data.locationOff, true)
+    assert.equal(data.locationDenied, permission === false)
+  }
+  wx.getSetting = async () => {
+    throw Error('settings unavailable')
+  }
+  await c.locate()
+  assert.equal(data.locationDenied, false)
+  const template = require('node:fs').readFileSync('frontend/miniprogram/pages/passenger/index.wxml', 'utf8')
+  assert.match(template, /<button wx:if="{{locationDenied}}"[^>]*bindtap="settings"/)
+  assert.match(template, /<button wx:elif="{{locationOff}}"[^>]*bindtap="locate"/)
+})
+
+test('a delayed permission result cannot replace a manual pickup', async (t) => {
+  const { c, data } = passenger(t)
+  c.session = session
+  const settings = deferred()
+  wx.getSetting = settings.next
+  wx.getLocation = async () => {
+    throw Error('no fix')
+  }
+  wx.chooseLocation = async () => elsewhere
+  const pending = c.locate()
+  await flush()
+  await c.search('pickup')
+  settings.list[0].resolve({ authSetting: { 'scope.userLocation': false } })
+  await pending
+  assert.equal(data.pickup, elsewhere.name)
+  assert.equal(data.locationDenied, false)
+  assert.equal(data.locationOff, false)
+})
+
+test('dragging immediately blocks booking, ignores stale centres and recovers from map failure', async (t) => {
+  const centers = []
+  const names = deferred()
+  const writes = []
+  wx.createMapContext = () => ({ getCenterLocation: (callbacks) => centers.push(callbacks) })
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'login') return session
+    if (action === 'reverse') return input.location.latitude === 42 ? { address: '广场' } : names.next()
+    if (action === 'create') writes.push(input)
+    if (action === 'spots') return []
+    return { available: 1 }
+  })
+  const page = open('passenger')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  assert.equal(page.data.pickup, '广场')
+  const begin = () => page.region({ type: 'begin', causedBy: 'gesture' })
+  const end = () => page.region({ type: 'regionchange', detail: { type: 'end', causedBy: 'drag' } })
+  page.region({ type: 'begin', causedBy: 'update' })
+  assert.equal(page.data.resolving, false)
+  page.toggleSheet()
+  begin()
+  assert.equal(page.data.sheetOpen, false)
+  assert.equal(page.data.pickup, '正在定位上车点…')
+  assert.equal(page.data.resolving, true)
+  page.callTaxi()
+  const late = end()
+  page.callTaxi()
+  begin()
+  const pending = end()
+  centers[1].success(elsewhere)
+  await flush()
+  page.callTaxi()
+  assert.equal(page.data.resolving, true)
+  begin()
+  const latest = end()
+  centers[2].success(location)
+  await latest
+  centers[0].success(elsewhere)
+  names.list[0].resolve({ address: '过时的上车点' })
+  await Promise.all([late, pending])
+  assert.equal(names.list.length, 1)
+  assert.equal(page.data.pickup, '广场')
+  assert.equal(page.data.resolving, false)
+  begin()
+  const failed = end()
+  centers[3].fail(new Error('map unavailable'))
+  await failed
+  assert.equal(page.data.unnamed, true)
+  assert.equal(page.data.pickup, '')
+  assert.equal(page.data.resolving, false)
+  page.callTaxi()
+  await flush()
+  assert.deepEqual(writes, [])
+})
+
+test('a recommended stop wins over an old geocode and clears a duplicate destination', async (t) => {
+  const { c, data } = passenger(t)
+  c.session = session
+  c.spots = [elsewhere]
+  c.destination = elsewhere
+  const reverse = deferred()
+  t.mock.method(api, 'request', () => reverse.next())
+  const old = c.moved(location)
+  await flush()
+  c.pickSpot(0)
+  reverse.list[0].resolve({ address: '旧地址' })
+  await old
+  assert.equal(data.pickup, elsewhere.name)
+  assert.equal(data.destination, '')
+  assert.equal(data.resolving, false)
+})
+
+for (const status of ['pending', 'accepted', 'arrived']) {
+  test('passenger cancellation in ' + status + ' offers only applicable reasons', async (t) => {
+    const reasons = []
+    const sent = []
+    t.mock.method(api, 'watchOrder', () => noop)
+    t.mock.method(api, 'request', async (action, input) => {
+      if (action === 'login') return { ...session, passengerOrder: 'a' }
+      if (action === 'get') return ride('a', status)
+      if (action === 'cancel') sent.push(input)
+      return {}
+    })
+    wx.showModal = async (options) => {
+      assert.equal(options.confirmColor, '#b62e31')
+      assert.equal(options.cancelText, '继续等待')
+      return { confirm: true }
+    }
+    wx.showActionSheet = async ({ itemList }) => {
+      reasons.push(...itemList)
+      return { tapIndex: itemList.indexOf('叫错地点') }
+    }
+    const page = open('passenger')
+    page.onLoad()
+    t.after(() => page.onUnload())
+    page.onShow()
+    await flush()
+    if (status === 'pending') assert.equal(page.data.searchRadius, '2.5 公里')
+    await page.cancel()
+    assert.equal(reasons.includes('司机迟迟未到'), status === 'accepted')
+    assert.deepEqual(sent, [{ id: 'a', reason: '叫错地点' }])
+  })
+}
+
+test('a search with no configured radius makes no distance claim', () => {
+  const { present } = require('../.test-build/pages/passenger/view')
+  const view = present({ session: { ...session, radius: 0 }, phase: 'calling', order: ride('a', 'pending') })
+  assert.equal(view.searchRadius, '')
+})
+
+test('the passenger map always offers SOS and requires a choice before alerting or dialling', async (t) => {
+  const template = require('node:fs').readFileSync('frontend/miniprogram/pages/passenger/index.wxml', 'utf8')
+  const buttons = template.match(/<button\b[^>]*bindtap="sos"[^>]*>SOS<\/button>/g)
+  assert.equal(buttons?.length, 1)
+  assert.match(buttons[0], /aria-label="紧急求助"/)
+  assert.doesNotMatch(buttons[0], /wx:if|wx:elif|hidden|disabled/)
+
+  const sent = []
+  const dialled = []
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'reverse') return { address: '测试广场' }
+    sent.push([action, input])
+    return { received: true }
+  })
+  wx.makePhoneCall = ({ phoneNumber }) => dialled.push(phoneNumber)
+  const page = open('passenger')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.sos()
+  assert.equal(page.data.sosOpen, true)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(dialled, [])
+  const decide = (choice) => page.decideSos({ detail: { choice } })
+  await decide('cancel')
+  assert.equal(page.data.sosOpen, false)
+  await decide('call')
+  assert.deepEqual(sent, [])
+  assert.deepEqual(dialled, [])
+
+  page.sos()
+  await decide('notify')
+  assert.deepEqual(sent, [['sos', { id: undefined, location: { ...location, name: '当前位置' } }]])
+  assert.deepEqual(dialled, [])
+  page.sos()
+  await Promise.all([decide('call'), decide('call')])
+  assert.deepEqual(dialled, ['110'])
+  assert.equal(sent.length, 2)
+})
+
+test('passenger SOS links only an active trip and still sends without GPS', async (t) => {
+  const sent = []
+  t.mock.method(api, 'request', async (action, input) => sent.push([action, input.id, input.location]))
+  const { c } = passenger(t)
+  c.order = ride('active', 'riding')
+  await c.sos()
+  c.order = ride('ended', 'completed')
+  wx.getLocation = async () => {
+    throw new Error('denied')
+  }
+  await c.sos()
+  assert.deepEqual(sent, [
+    ['sos', 'active', { ...location, name: '当前位置' }],
+    ['sos', undefined, undefined],
+  ])
 })
 
 test('the driver emergency button alerts staff with the trip and position like the passenger one', async (t) => {
@@ -385,4 +683,138 @@ test('arriving sends the freshest driver position with the request', async (t) =
   c.current = elsewhere
   await c.advance('arrive')
   assert.deepEqual(sent[0], ['arrive', { id: 'a', location: elsewhere }])
+})
+
+test('an expired assignment closes decline and cannot be accepted after slow GPS', async (t) => {
+  let driver
+  const sent = []
+  t.mock.method(DriverController.prototype, 'show', async function () {
+    driver = this
+  })
+  t.mock.method(api, 'request', async (action) => sent.push(action))
+  Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
+  const page = open('driver')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  const now = api.now()
+  driver.session = session
+  driver.visible = true
+  driver.updatedAt = Date.now()
+  driver.offers = [
+    {
+      id: 'a',
+      assignedUntil: now + 20000,
+      createdAt: now,
+      expiresAt: now + 300000,
+      meters: 42,
+      pickup: '测试',
+    },
+  ]
+  driver.spotlight = 'a'
+  page.decline({ detail: { id: 'a' } })
+  assert.ok(page.data.declineSheet)
+  const fix = Promise.withResolvers()
+  wx.getLocation = () => fix.promise
+  const accepting = driver.accept('a')
+  driver.offers[0].assignedUntil = now - 1
+  driver.tick()
+  assert.equal(page.data.declineSheet, false)
+  assert.equal(page.data.declining, '')
+  fix.resolve(location)
+  await accepting
+  assert.deepEqual(sent, [])
+})
+test('boarding requires confirmation and a pending modal cannot board another order', async (t) => {
+  Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
+  let id = 'first',
+    boards = 0,
+    finish
+  wx.showModal = () =>
+    new Promise((resolve) => {
+      finish = resolve
+    })
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'request', async (action) => {
+    if (action === 'login') return { ...session, driverOrder: id, driver: { online: false } }
+    if (action === 'get') return ride(id, 'arrived')
+    if (action === 'board') boards++
+    return {}
+  })
+  const page = open('driver')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  page.board()
+  finish({ confirm: false })
+  await flush()
+  assert.equal(boards, 0)
+  page.board()
+  page.onHide()
+  id = 'second'
+  page.onShow()
+  await flush()
+  finish({ confirm: true })
+  await flush()
+  assert.equal(boards, 0)
+})
+test('driver checks combined extras, preserves rejected drafts and serializes confirmation', async (t) => {
+  Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
+  let id = 'ride1',
+    attempts = 0,
+    modals = 0
+  wx.showModal = async () => {
+    modals++
+    return { confirm: true }
+  }
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'login') return { ...session, driverOrder: id, driver: { online: false } }
+    if (action === 'get')
+      return { ...ride(id, 'riding'), trip: { meters: 1000, seconds: 120, fare: { total: 800, lines: [] } } }
+    if (action === 'complete') {
+      attempts++
+      assert.deepEqual(input.extras, [
+        { reason: '停车费', amount: 5000 },
+        { reason: '过路费', amount: 5000 },
+      ])
+      if (attempts === 1) throw new api.ApiError('模拟失败', 'NETWORK')
+      id = ''
+      return { status: 'completed' }
+    }
+    return {}
+  })
+  const page = open('driver')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  page.openFinish()
+  const enter = (reason, value) =>
+    page.extraInput({ detail: { value }, currentTarget: { dataset: { reason } } })
+  assert.equal(page.data.review.estimate, '8.00')
+  enter('停车费', '0.01')
+  assert.equal(page.data.review.estimate, '8.01')
+  enter('停车费', '50')
+  for (const value of ['60', '50.01']) {
+    enter('过路费', value)
+    assert.match(page.data.review.error, /100.00/)
+    await page.finish()
+    assert.equal(modals, 0)
+  }
+  enter('过路费', '50')
+  assert.equal(page.data.review.estimate, '108.00')
+  await Promise.all([page.finish(), page.finish()])
+  assert.equal(attempts, 1)
+  assert.equal(modals, 1)
+  assert.equal(page.data.finishing, true)
+  assert.equal(page.data.extras.停车费, '50')
+  page.closeFinish()
+  page.openFinish()
+  assert.equal(page.data.review.added, '100.00')
+  await page.finish()
+  assert.equal(attempts, 2)
+  assert.deepEqual(page.data.extras, {})
+  assert.equal(page.data.finishing, false)
 })

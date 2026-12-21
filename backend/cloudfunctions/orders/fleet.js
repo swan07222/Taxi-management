@@ -152,7 +152,10 @@ async function nearby(db, uid, { action, location }) {
           .total,
       }
     if (row.note) offer.note = row.note
-    if (row.assignedTo === d._id && row.assignedUntil > now) offer.assignedUntil = row.assignedUntil
+    if (row.assignedTo === d._id && row.assignedUntil > now) {
+      offer.assignedUntil = row.assignedUntil
+      offer.answerSeconds = (await rulesOf(row.areaId || '')).dispatch.assignSeconds
+    }
     offers.push(offer)
   }
   return offers

@@ -26,7 +26,12 @@ function dashboard(db, now, scope = []) {
 // Today's counts and the work waiting for staff, keyed by the result field.
 function queries(c, now, midnight) {
   const backlogCutoff = now - 60000
+  const yesterday = (field) => c.and([{ [field]: c.gte(midnight - dayMs) }, { [field]: c.lt(now - dayMs) }])
   return {
+    priorcalls: ['orders', yesterday('createdAt')],
+    priorcompleted: ['orders', yesterday('completedAt')],
+    priorexpired: ['orders', yesterday('expiredAt')],
+    priorcancelled: ['orders', c.and([yesterday('createdAt'), { status: 'cancelled' }])],
     // Complaints filed today against today's calls, and work waiting for staff.
     complaints: ['tickets', { kind: 'complaint', createdAt: c.gte(midnight) }],
     openTickets: ['tickets', { status: c.in(['open', 'assigned']) }],
@@ -121,6 +126,10 @@ function summary(result, now) {
     openAlerts,
   } = result
   return {
+    priorcalls: result.priorcalls,
+    priorcompleted: result.priorcompleted,
+    priorexpired: result.priorexpired,
+    priorcancelled: result.priorcancelled,
     complaints: complaints ?? 0,
     complaintRate: calls ? Math.round(((complaints ?? 0) * 1000) / calls) / 10 : null,
     openTickets: openTickets ?? 0,

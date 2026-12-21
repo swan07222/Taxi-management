@@ -1,0 +1,40 @@
+.sos-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  padding: 12px 16px var(--safe);
+  background: var(--scrim);
+}
+.sos-panel {
+  width: 100%;
+  max-width: 420px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px 18px 12px;
+  border-radius: var(--r-l);
+  color: var(--ink);
+  background: var(--surface);
+}
+.sos-warning {
+  margin-top: 12px;
+  padding: 8px 12px;
+  color: var(--danger);
+  background: var(--danger-tint);
+  border-radius: var(--r-s);
+  font-weight: 600;
+}
+.sos-location {
+  margin: 12px 0 16px;
+  min-height: 4.5em;
+  max-height: 6em;
+  overflow-y: auto;
+}
+.sos-action {
+  width: 100%;
+  margin-top: 8px;
+}
+.sos-call {
+  background: var(--danger-fill);
+  color: var(--on-danger);
+}
+.sos-call.sos-pressed { opacity: 0.85; }

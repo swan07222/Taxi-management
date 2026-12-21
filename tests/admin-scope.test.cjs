@@ -203,6 +203,63 @@ function seed(tables) {
   }
 }
 
+test('unassigned SOS contacts require scoped sensitive access and leave no number in logs', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const owner = await account(tables, 'alice', 'owner'),
+    other = await account(tables, 'bob', 'owner'),
+    north = await account(tables, 'north', 'north'),
+    support = await account(tables, 'support', 'support')
+  tables.staffRoles.north.permissions.push('sensitive')
+  tables.alerts.u = {
+    _id: 'u',
+    kind: 'sos',
+    passengerOpenid: 'p',
+    responseState: 'open',
+    detail: '乘客发起紧急求助，位置 测试（129.12345,42.12345）',
+    handled: false,
+    createdAt: 10,
+  }
+  const body = { action: 'sosContact', id: 'u' }
+  await assert.rejects(handleAdmin(db, north, body), { status: 403 })
+  await assert.rejects(handleAdmin(db, support, body), { status: 403 })
+  const pending = async () =>
+    (await handleAdmin(db, owner, { action: 'pendingCount', includeIds: true })).unacknowledged
+  assert.ok((await pending()).includes('u:0'))
+  assert.deepEqual(await handleAdmin(db, owner, body), { phone: '13800000000', point: '42.12345,129.12345' })
+  assert.ok(Object.values(tables.adminLogs).some((l) => l.target === 'u' && l.action === 'sosContact'))
+  assert.doesNotMatch(JSON.stringify(tables.adminLogs), /13800000000/)
+  const act = (who, stage) => handleAdmin(db, who, { action: 'handleAlert', stage, id: 'u', note: '已核实' })
+  await assert.rejects(act(owner, 'resolved'), /接手/)
+  await act(owner, 'claimed')
+  assert.ok(!(await pending()).includes('u:0'))
+  await assert.rejects(act(other, 'claimed'), /接手/)
+  await act(owner, 'investigating')
+  await act(owner, 'escalated')
+  assert.ok((await pending()).some((id) => id.startsWith('u:')))
+  await act(other, 'claimed')
+  await assert.rejects(act(owner, 'resolved'), /接手/)
+  await act(other, 'resolved')
+  assert.equal(tables.alerts.u.responder, 'bob')
+  await assert.rejects(handleAdmin(db, owner, body), /已处理/)
+})
+test('announcement-only staff get scoped names without polygon or global permissions', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const role = tables.staffRoles.north
+  role.permissions = ['announcements']
+  const auth = await account(tables, 'north', 'north')
+  const read = () => handleAdmin(db, auth, { action: 'announcementAreas' })
+  assert.deepEqual(await read(), { global: false, items: [{ _id: 'n', name: '北区' }] })
+  await assert.rejects(handleAdmin(db, auth, { action: 'areas' }), { status: 403 })
+  role.scope = []
+  assert.equal((await read()).global, true)
+  role.permissions = []
+  await assert.rejects(read(), { status: 403 })
+})
+
 const outside = { status: 403, message: '该记录不在您的数据范围内' }
 
 test('area-limited roles cannot change drivers, orders, tickets or alerts outside their areas', async (t) => {
@@ -251,7 +308,8 @@ test('area-limited roles cannot change drivers, orders, tickets or alerts outsid
   await assert.rejects(call({ action: 'closeTicket', id: 'ts', note: '关闭' }), outside)
   await assert.rejects(call({ action: 'assignTicket', id: 'ts' }), outside)
   await assert.rejects(call({ action: 'handleAlert', id: 'as', note: '已联系' }), outside)
-  await call({ action: 'handleAlert', id: 'an', note: '已联系' })
+  await call({ action: 'handleAlert', id: 'an', stage: 'claimed' })
+  await call({ action: 'handleAlert', id: 'an', stage: 'resolved', note: '已联系' })
   await assert.rejects(call({ action: 'saveTicket', kind: 'dispute', category: '车费', content: '多收' }), {
     message: '请填写所属订单编号',
   })
@@ -320,7 +378,7 @@ test('area-limited roles read only their areas in tickets, alerts, maps, dashboa
   assert.equal(dashboard.openAlerts, 1)
   assert.equal(dashboard.online, 1)
   assert.equal(dashboard.pending, 0)
-  assert.equal((await call({ action: 'pendingCount' })).pending, 0)
+  assert.deepEqual(await call({ action: 'pendingCount' }), { pending: 0, alerts: 1, sos: 1 })
 })
 
 test('ticket details never return openids', async (t) => {

@@ -42,6 +42,21 @@ test('live tickets can only wake their own audience once per handshake', { timeo
   await assert.rejects(open(key), /503/)
   ready = true
   await assert.rejects(open(key + 'x'), /401/)
+  const jwt = require('../backend/realtime/node_modules/jsonwebtoken')
+  const signed = jwt.sign({ browser: true, channels: ['sos:n'] }, secret, {
+    audience: 'jdl-live',
+    jwtid: 'test-admin',
+    expiresIn: 60,
+  })
+  const browser = (token) =>
+    new WebSocket('ws://127.0.0.1:' + live.server.address().port + '/live', ['jdl-admin', token])
+  await assert.rejects(once(browser(key), 'open'), /401/)
+  const admin = browser(signed)
+  await once(admin, 'open')
+  const alert = once(admin, 'message')
+  live.notify('sos:n')
+  assert.equal(String((await alert)[0]), 'change')
+  await assert.rejects(once(browser(signed), 'open'), /401/)
   const passenger = await open(key)
   await assert.rejects(open(key), /401/)
   const location = { longitude: 129, latitude: 42 }

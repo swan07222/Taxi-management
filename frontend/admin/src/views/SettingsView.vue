@@ -1,37 +1,58 @@
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue'
+import { onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api } from '../api'
 import { busy, run } from '../session'
-const settings = reactive({ serviceCity: '', radiusMeters: 2500, orderTimeoutSeconds: 300, announcement: '' })
-onMounted(() =>
-  run(async () => {
-    Object.assign(settings, await api('settings'))
-  }),
-)
+import { useRead } from '../read'
+import ReadState from '../components/ReadState.vue'
+type Settings = {
+  serviceCity: string
+  radiusMeters: number
+  orderTimeoutSeconds: number
+  announcement: string
+}
+const settings = ref<Settings>()
+const saved = ref<Settings>()
+const { state, load } = useRead(async () => {
+  const current = await api<Settings>('settings')
+  saved.value = current
+  settings.value = { ...current }
+})
+function retry() {
+  void run(load)
+}
+onMounted(retry)
 function save() {
+  if (!settings.value || state.value !== 'ready' || busy.value) return
+  const submitted = { ...settings.value }
   void run(async () => {
-    await api('saveSettings', { data: settings })
+    await api('saveSettings', { data: submitted })
+    saved.value = submitted
     void MessagePlugin.success('平台设置已保存')
   })
 }
 </script>
 <template>
   <header><h1>平台设置</h1></header>
-  <form class="card settings" @submit.prevent="save">
-    <label>运营城市<input v-model.trim="settings.serviceCity" required maxlength="40" /></label>
-    <label
-      >接单半径（最多 2500 米）<input
-        v-model.number="settings.radiusMeters"
-        type="number"
-        required
-        min="1"
-        max="2500"
-    /></label>
-    <label
-      >等待时限（秒）<input v-model.number="settings.orderTimeoutSeconds" type="number" required min="1"
-    /></label>
-    <label>首页公告<textarea v-model="settings.announcement" maxlength="200" /></label>
-    <t-button type="submit" :disabled="busy">保存设置</t-button>
+  <ReadState :state="state" label="平台设置" @retry="retry" />
+  <form v-if="state === 'ready' && settings" class="card settings" @submit.prevent="save">
+    <fieldset class="edit-fields" :disabled="busy">
+      <label>运营城市<input v-model.trim="settings.serviceCity" required maxlength="40" /></label>
+      <label
+        >接单半径（最多 2500 米）<input
+          v-model.number="settings.radiusMeters"
+          type="number"
+          required
+          min="1"
+          max="2500"
+      /></label>
+      <label
+        >等待时限（秒）<input v-model.number="settings.orderTimeoutSeconds" type="number" required min="1"
+      /></label>
+      <label>首页公告<textarea v-model="settings.announcement" maxlength="200" /></label>
+    </fieldset>
+    <t-button type="submit" :disabled="busy || JSON.stringify(settings) === JSON.stringify(saved)"
+      >保存设置</t-button
+    >
   </form>
 </template>

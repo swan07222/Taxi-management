@@ -1,39 +1,69 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type Row } from '../api'
 import { display } from '../columns'
 import { confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
+import ReadState from '../components/ReadState.vue'
+import { useRead } from '../read'
 import Pager from './Pager.vue'
 
 // Announcements for passengers, drivers or both, optionally limited to one area. The newest
 // active one that applies is shown in the Mini Program; the list keeps the history.
 const { items, more, page, failed, total, reload, load } = usePagedList('announcements')
 const areas = ref<{ _id: string; name: string }[]>([])
+const globalAllowed = ref(false)
+const { state, load: readAreas } = useRead(async () => {
+  const response = await api<{ items: { _id: string; name: string }[]; global: boolean }>('announcementAreas')
+  areas.value = response.items
+  globalAllowed.value = response.global
+})
+function retry() {
+  void run(readAreas, { queue: true })
+}
 onMounted(() => {
   void reload(0)
-  void api<{ items: { _id: string; name: string }[] }>('areas').then(
-    (r) => (areas.value = r.items),
-    () => undefined,
-  )
+  retry()
 })
 const audiences = { all: '全部用户', passenger: '乘客', driver: '司机' }
-const draft = reactive({ title: '', content: '', audience: 'all', areaId: '', until: '' })
+const draft = reactive({
+  title: '',
+  content: '',
+  audience: 'all',
+  areaId: undefined as string | undefined,
+  until: '',
+})
+const selection = computed(
+  () =>
+    state.value === 'ready' &&
+    (draft.areaId === '' ? globalAllowed.value : areas.value.some((a) => a._id === draft.areaId)),
+)
 async function publish() {
+  if (!selection.value || busy.value) return
   const expiresAt = draft.until ? Date.parse(draft.until + 'T23:59:59+08:00') : null
   const audience = audiences[draft.audience as keyof typeof audiences]
-  if (!(await confirmOnce(`向${audience}发布「${draft.title}」？`, { confirmText: '发布' }))) return
+  if (
+    !(await confirmOnce(
+      `向${audience}发布「${draft.title}」？\n区域：${areaName(draft.areaId)}\n截止：${draft.until ? draft.until + ' 23:59:59（北京时间）' : '长期有效'}`,
+      { confirmText: '发布' },
+    ))
+  )
+    return
   void run(async () => {
     await api('saveAnnouncement', { ...draft, expiresAt })
-    Object.assign(draft, { title: '', content: '', audience: 'all', areaId: '', until: '' })
+    Object.assign(draft, { title: '', content: '', audience: 'all', areaId: undefined, until: '' })
     void MessagePlugin.success('公告已发布')
     await load(0)
   })
 }
 async function toggle(row: Row) {
-  const question = row.active ? '撤下这条公告？' : '重新发布这条公告？'
+  const audience = audiences[row.audience as keyof typeof audiences]
+  const expiry = row.expiresAt ? display(row, 'expiresAt') + '（北京时间）' : '长期有效'
+  const question = row.active
+    ? '撤下这条公告？'
+    : `向${audience}重新发布「${row.title}」？\n区域：${areaName(row.areaId)}\n截止：${expiry}`
   if (!(await confirmOnce(question, { danger: !!row.active, confirmText: row.active ? '撤下' : '发布' })))
     return
   void run(async () => {
@@ -48,23 +78,28 @@ const areaName = (id: unknown) =>
   <header><h1>公告通知</h1></header>
   <form class="card settings" @submit.prevent="publish">
     <h2>发布新公告</h2>
-    <label>标题<input v-model.trim="draft.title" required maxlength="30" /></label>
-    <label>内容<textarea v-model.trim="draft.content" required maxlength="500" /></label>
-    <div class="grid-form">
-      <label
-        >对象<select v-model="draft.audience">
-          <option v-for="(text, key) in audiences" :key="key" :value="key">{{ text }}</option>
-        </select></label
-      >
-      <label
-        >区域<select v-model="draft.areaId">
-          <option value="">全部区域</option>
-          <option v-for="a in areas" :key="a._id" :value="a._id">{{ a.name }}</option>
-        </select></label
-      >
-      <label>截止日期（可选）<input v-model="draft.until" type="date" /></label>
-    </div>
-    <t-button type="submit" :disabled="busy">发布</t-button>
+    <fieldset class="edit-fields" :disabled="busy">
+      <label>标题<input v-model.trim="draft.title" required maxlength="30" /></label>
+      <label>内容<textarea v-model.trim="draft.content" required maxlength="500" /></label>
+      <ReadState :state="state" label="公告区域" @retry="retry" />
+      <p v-if="state === 'ready' && !globalAllowed && !areas.length" role="alert">当前账号没有可发布的区域</p>
+      <div class="grid-form">
+        <label
+          >对象<select v-model="draft.audience">
+            <option v-for="(text, key) in audiences" :key="key" :value="key">{{ text }}</option>
+          </select></label
+        >
+        <label
+          >区域<select v-model="draft.areaId" :disabled="state !== 'ready'">
+            <option :value="undefined" disabled>请选择发布区域</option>
+            <option v-if="globalAllowed" value="">全部区域</option>
+            <option v-for="a in areas" :key="a._id" :value="a._id">{{ a.name }}</option>
+          </select></label
+        >
+        <label>截止日期（可选）<input v-model="draft.until" type="date" /></label>
+      </div>
+    </fieldset>
+    <t-button type="submit" :disabled="busy || !selection">发布</t-button>
   </form>
   <section class="card records">
     <h2>历史公告</h2>

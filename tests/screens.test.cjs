@@ -47,6 +47,36 @@ const shown = (extra) =>
     now: Date.now(),
     ...extra,
   })
+test('the assignment expires independently of the order and the bar uses its own response window', () => {
+  const offer = {
+    id: 'a',
+    createdAt: 10000,
+    expiresAt: 310000,
+    assignedUntil: 30000,
+    answerSeconds: 20,
+    meters: 100,
+  }
+  const show = (now) => shown({ now, offers: [offer] })
+  assert.equal(show(25000).focus.remaining, '0:05')
+  assert.equal(show(25000).focus.progress, 25)
+  assert.equal(show(30000).focus, null)
+  assert.deepEqual(show(30000).offers, [])
+  assert.equal(
+    shown({ now: 25000, offers: [{ ...offer, assignedUntil: undefined }] }).focus.remaining,
+    '4:45',
+  )
+  assert.equal(shown({ now: 25000, offers: [{ ...offer, expiresAt: 24000 }] }).focus, null)
+})
+test('receipt shows final fare and itemized charges in yuan', () => {
+  assert.deepEqual(
+    driver.receipt({
+      meters: 3100,
+      seconds: 600,
+      fare: { total: 1225, lines: [{ label: '停车费', amount: 225 }] },
+    }),
+    { distance: '3.1 公里', minutes: '10 分钟', fare: '12.25', lines: [{ label: '停车费', amount: '2.25' }] },
+  )
+})
 test('an incoming call maps the pickup, and the driver once they are apart', () => {
   assert.equal(shown().focusMap.markers.length, 1)
   const apart = shown({ current: { latitude: 42.91, longitude: 129.51, name: '司机' } }).focusMap

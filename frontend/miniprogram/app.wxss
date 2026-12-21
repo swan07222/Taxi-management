@@ -13,7 +13,9 @@ page {
   --success: #087343;
   --success-tint: #dcf5e7;
   --warn: #925000;
-  --danger: #b62e31;
+  --danger-fill: #b62e31;
+  --on-danger: #fff;
+  --danger: var(--danger-fill);
   --danger-tint: #fff0ee;
   --disabled: #dde4e6;
   --disabled-ink: #54636b;

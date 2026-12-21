@@ -2,6 +2,7 @@ Component({
   options: { styleIsolation: 'apply-shared' },
   properties: {
     show: Boolean,
+    emergency: Boolean,
     title: String,
     options: Array,
     busy: Boolean,
@@ -23,6 +24,9 @@ Component({
     },
     close() {
       this.triggerEvent('close')
+    },
+    sos() {
+      this.triggerEvent('sos')
     },
     noop() {},
   },

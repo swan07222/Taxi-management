@@ -12,6 +12,13 @@ const { overdue } = require('./contracts')
 const kinds = ['detour', 'longStop', 'fatigue', 'frequentCancel', 'fareChange', 'sos', 'silent']
 const page = 20
 
+// Older alerts predate the reporter column. Never guess a callback party for unknown formats.
+function reporterOf(row) {
+  if (row.reporter) return row.reporter
+  if (row.detail?.startsWith('司机发起紧急求助')) return 'driver'
+  if (row.detail?.startsWith('乘客发起紧急求助')) return 'passenger'
+  return ''
+}
 /**
  * @param {any} db @param {{ filter?: Record<string, any>, offset?: number }} input
  * @param {{ scope: string[] } | null} [role]
@@ -41,9 +48,14 @@ async function alerts(db, { filter = {}, offset = 0 }, role = null) {
       kind: r.kind,
       orderId: r.orderId || '',
       driverId: r.driverId || '',
-      detail: redact(r.detail),
+      detail: r.kind === 'sos' ? (r.detail || '').split('，位置 ')[0] : redact(r.detail),
+      reporter: r.kind === 'sos' ? { driver: '司机', passenger: '乘客' }[reporterOf(r)] || '未知身份' : '',
+      unassigned: !r.areaId,
+      responseState: r.handled ? 'resolved' : r.responseState || 'open',
+      responder: r.responder || '',
+      respondedAt: r.respondedAt || 0,
       handled: !!r.handled,
-      note: r.note || '',
+      note: redact(r.note || ''),
     })),
     more: rows.length === page,
   }
@@ -53,9 +65,29 @@ async function handleAlert(tx, input, admin, role) {
   const row = await tx.read('alerts', value(input.id, 100))
   requireValue(row && !row.handled, '提醒不存在或已处理')
   inScope(role, row.areaId)
-  const note = value(input.note, 100)
-  await tx.update('alerts', row._id, { handled: true, handledBy: admin._id, handledAt: Date.now(), note })
-  return row.kind + '：' + note
+  const stage = input.stage
+  requireValue(['claimed', 'investigating', 'escalated', 'resolved'].includes(stage))
+  const claimed = stage === 'claimed'
+  if (claimed) {
+    requireValue(
+      !row.handledBy ||
+        (input.takeover === true && input.respondedAt === row.respondedAt) ||
+        row.responseState === 'escalated',
+      '已有人接手，请刷新',
+    )
+  } else requireValue(row.handledBy === admin._id && row.responseState !== 'escalated', '请先接手此提醒')
+  const note = claimed && !input.takeover ? row.note || '' : redact(value(input.note, 100))
+  const now = Date.now()
+  await tx.update('alerts', row._id, {
+    responseState: stage,
+    responder: admin.username || admin._id,
+    respondedAt: now,
+    handledBy: admin._id,
+    handled: stage === 'resolved',
+    ...(stage === 'resolved' ? { handledAt: now } : {}),
+    note,
+  })
+  return row.kind + ' ' + stage + ' ' + (claimed && !input.takeover ? '' : note)
 }
 
 /** Staff decide who was responsible for a cancellation. A driver fault counts in the service score. */
@@ -167,4 +199,13 @@ async function sensitive(db, order) {
   }
 }
 
-module.exports = { alerts, handleAlert, judgeFault, closeTrip, sensitive, silentMinutes, closable }
+module.exports = {
+  reporterOf,
+  alerts,
+  handleAlert,
+  judgeFault,
+  closeTrip,
+  sensitive,
+  silentMinutes,
+  closable,
+}

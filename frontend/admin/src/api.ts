@@ -66,7 +66,8 @@ export async function api<T = unknown>(action: Action, body: Record<string, unkn
   if (r.status === 401 && token.value === session) logout()
   const response = await r.json()
   if (r.ok && token.value !== session) throw Error('请重新登录')
-  if (!r.ok || !response.data) throw Error(response.message || '请求失败')
+  if (!r.ok || !response.data)
+    throw Object.assign(Error(response.message || '请求失败'), { status: r.status })
   return response.data
 }
 export async function login(name: string, password: string) {

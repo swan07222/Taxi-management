@@ -12,6 +12,7 @@ withDefaults(
     text: (row: Row, key: string) => string
     rowClass?: (row: Row) => Record<string, boolean>
     actions?: boolean
+    hidePager?: boolean
     failed?: boolean
     total?: number
   }>(),
@@ -38,6 +39,7 @@ defineEmits<{ go: [page: number] }>()
     </tbody>
   </table>
   <Pager
+    v-if="!hidePager"
     :page="page"
     :more="more"
     :empty="!items.length"

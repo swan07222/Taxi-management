@@ -34,10 +34,11 @@ async function main() {
         actions.push(input.action)
         if (input.action === 'passengers') await passengers
         if (input.action !== 'login') assert.equal(req.headers().authorization, 'Bearer fixture')
+        const role = input.username === 'viewer' ? builtin.viewer : sections
         const data = {
           login: {
             token: 'fixture',
-            permissions: actionsFor(input.username === 'viewer' ? builtin.viewer : sections),
+            permissions: [...role, ...actionsFor(role)],
           },
           dashboard: {
             pending: 1,
@@ -56,7 +57,8 @@ async function main() {
             cancellationRate: 4.5,
             acceptanceSeconds: 18,
           },
-          pendingCount: { pending: 1 },
+          pendingCount: { pending: 1, alerts: 1, sos: 1 },
+          alerts: { items: [{ _id: 'signal', kind: 'sos', handled: false }], more: false },
           driverDetail: { expiry: {} },
           drivers: {
             items: [
@@ -146,6 +148,8 @@ async function main() {
     await page.getByText('92.5%', { exact: true }).waitFor()
     await page.getByText('42 秒', { exact: true }).waitFor()
     assert.ok(actions.includes('dashboard'))
+    await page.locator('.sos-banner').waitFor()
+    assert.ok(actions.includes('pendingCount'))
     await checkScene('dashboard')
     await page.screenshot({ path: '.test-build/dashboard.png' })
     await page.getByRole('link', { name: /接驾超时待核实/ }).click()

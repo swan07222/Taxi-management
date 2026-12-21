@@ -29,12 +29,6 @@
 }
 .ct-route { padding: 5vh var(--edge) 16px; }
 .ct-with-map .ct-route { padding-top: 20px; }
-/* With a map, the address takes only the room it needs and the map fills the rest. */
-.ct-with-map .ct-body {
-  flex: none;
-  height: auto;
-  max-height: 46%;
-}
 .ct-origin, .ct-end {
   position: relative;
   padding-left: 26px;
@@ -65,8 +59,7 @@
 .ct-to { margin-top: 4px; }
 .ct-map {
   width: 100%;
-  flex: 1.25;
-  height: 0;
+  height: 26vh;
   min-height: 110px;
   background: var(--canvas);
 }
@@ -106,7 +99,7 @@
   .ct-map { flex: .9; }
 }
 @media (max-height: 650px) {
-  .ct-map { display: none; }
+  .ct-map { height: 120px; }
   .ct-address { font-size: var(--fs-xl); }
 }
 

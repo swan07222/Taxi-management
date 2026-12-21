@@ -35,6 +35,29 @@ test('DevTools project keeps all holiday art and the chime under the media budge
   checkMedia(require('../project.config.json').miniprogramRoot)
 })
 
+test('Mini Program pages use every registered and bundled local component', () => {
+  const root = require('../project.config.json').miniprogramRoot
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8')
+  const visited = new Set()
+  function visit(file) {
+    if (visited.has(file)) return
+    visited.add(file)
+    const { usingComponents = {} } = JSON.parse(read(file + '.json'))
+    const template = read(file + '.wxml').replace(/<!--[\s\S]*?-->/g, '')
+    const tags = new Set(Array.from(template.matchAll(/<([\w-]+)(?=[\s/>])/g), (match) => match[1]))
+    for (const [tag, target] of Object.entries(usingComponents)) {
+      assert.ok(tags.has(tag), file + ' registers unused <' + tag + '>')
+      const child = path.posix.resolve('/', path.posix.dirname(file), target).slice(1)
+      if (child.startsWith('components/')) visit(child)
+    }
+  }
+  for (const page of JSON.parse(read('app.json')).pages) visit(page)
+  for (const file of fs.globSync('components/**/*.json', { cwd: root })) {
+    const component = file.split(path.sep).join('/').slice(0, -5)
+    assert.ok(visited.has(component), 'Unused component ' + component)
+  }
+})
+
 test('WeChat development roots point to the mobile client and both cloud functions', () => {
   const config = require('../project.config.json')
   assert.equal(config.miniprogramRoot, 'frontend/miniprogram/')

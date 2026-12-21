@@ -12,12 +12,14 @@ export function usePagedList(area: Area, filter: () => Record<string, string> = 
   // Present when the service can count the matches cheaply.
   const total = ref<number>()
   const cursors: Array<{ id: string; createdAt: number } | undefined> = []
-  async function load(next = 0) {
+  // Publish the filter only alongside rows successfully returned for it.
+  const resultFilter = ref<Record<string, string>>()
+  async function load(next = 0, query = { ...filter() }) {
     const before = next ? cursors[next] : undefined
     failed.value = false
     let list: List
     try {
-      list = await api<List>(area, { before, filter: filter(), offset: before ? 0 : next * 20 })
+      list = await api<List>(area, { before, filter: query, offset: before ? 0 : next * 20 })
     } catch (error) {
       failed.value = true
       throw error
@@ -26,6 +28,7 @@ export function usePagedList(area: Area, filter: () => Record<string, string> = 
     const last = list.items[list.items.length - 1]
     if (last && typeof last.createdAt === 'number')
       cursors[next + 1] = { id: last._id, createdAt: last.createdAt }
+    resultFilter.value = query
     items.value = list.items
     more.value = list.more
     total.value = typeof list.total === 'number' ? list.total : undefined
@@ -33,5 +36,5 @@ export function usePagedList(area: Area, filter: () => Record<string, string> = 
   }
   // Waits for a running action, so a filter changed mid-load is still applied.
   const reload = (next = page.value) => run(() => load(next), { queue: true })
-  return { items, more, page, failed, total, load, reload }
+  return { items, more, page, failed, total, load, reload, resultFilter }
 }

@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type Row } from '../api'
+import { api, can, type Row } from '../api'
 import { columns, display } from '../columns'
 import { askReason, confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
-import { busy, run } from '../session'
+import { takeLookup, busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
 import DriverPapers from './DriverPapers.vue'
 
 // Drivers are never created here: they apply in the mini program. The phone comes from their SMS binding.
 const status = ref('')
 // Name, plate or phone; applied with 查询 so typing does not reload on every key.
-const keyword = ref('')
-let appliedKeyword = ''
+const keyword = ref(takeLookup('drivers'))
+let appliedKeyword = keyword.value
 const { items, more, page, failed, total, reload, load } = usePagedList('drivers', () => {
   const filter: Record<string, string> = {}
   if (status.value) filter.status = status.value
@@ -34,11 +34,21 @@ const papers = ref<InstanceType<typeof DriverPapers>>()
 const areas = ref<{ _id: string; name: string }[]>([])
 onMounted(() => {
   void reload(0)
-  void api<{ items: { _id: string; name: string }[] }>('areas').then(
-    (r) => (areas.value = r.items),
-    () => undefined,
-  )
+  void loadAreas()
 })
+const areaStatus = ref('loading'),
+  globalScope = ref(false)
+async function loadAreas() {
+  areaStatus.value = 'loading'
+  try {
+    const result = await api<{ global: boolean; items: typeof areas.value }>('driverAreas')
+    areas.value = result.items
+    globalScope.value = result.global
+    areaStatus.value = 'ready'
+  } catch {
+    areaStatus.value = 'failed'
+  }
+}
 const areaName = (id: unknown) => areas.value.find((a) => a._id === id)?.name || String(id || '')
 // Whether the driver receives calls at all, and the area they serve.
 const rulesDialog = ref<HTMLDialogElement>()
@@ -52,7 +62,13 @@ function editRules(row: Row) {
   })
   rulesDialog.value?.showModal()
 }
+const areaValid = computed(
+  () =>
+    areaStatus.value === 'ready' &&
+    (rules.areaId ? areas.value.some((a) => a._id === rules.areaId) : globalScope.value),
+)
 function saveRules() {
+  if (!areaValid.value) return
   void run(async () => {
     await api('driverRules', { id: rules.id, dispatchEnabled: rules.dispatchEnabled, areaId: rules.areaId })
     rulesDialog.value?.close()
@@ -136,7 +152,7 @@ async function toggle(row: Row) {
       <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
     </div>
   </header>
-  <section class="card records">
+  <section class="card records driver-records">
     <RecordTable
       :header="header"
       :items="items"
@@ -148,7 +164,12 @@ async function toggle(row: Row) {
       @go="reload"
     >
       <template #cell="{ row, column: key }">
-        <small v-if="key === 'name'">{{ row._id }}</small>
+        <small v-if="key === 'name'"
+          >{{ row._id }}
+          <router-link v-if="can('orders')" :to="{ path: '/orders', query: { driverId: row._id } }"
+            >行程记录</router-link
+          ></small
+        >
         <small v-if="key === 'status' && row.reason">{{ row.reason }}</small>
         <small v-if="key === 'status' && row.changed" class="badge">资料变更待审</small>
         <small v-if="key === 'status' && row.dispatchEnabled === false" class="flag">暂停派单</small>
@@ -159,10 +180,12 @@ async function toggle(row: Row) {
           <button :disabled="busy" @click="papers?.open(row._id)">证照</button>
           <button :disabled="busy" @click="edit(row)">编辑车辆</button>
           <button :disabled="busy" @click="editRules(row)">派单设置</button>
-          <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
-            {{ row.status === 'active' ? '停用' : '启用' }}
-          </button>
-          <button class="danger" :disabled="busy" @click="ban(row)">封禁</button>
+          <div class="restricted-actions" role="group" aria-label="账号状态操作">
+            <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
+              {{ row.status === 'active' ? '停用' : '启用' }}
+            </button>
+            <button class="danger" :disabled="busy" @click="ban(row)">封禁</button>
+          </div>
         </template>
         <button v-else-if="row.status === 'banned'" :disabled="busy" @click="toggle(row)">解除封禁</button>
         <router-link v-else-if="row.status === 'pending'" to="/applications">去审核</router-link>
@@ -176,17 +199,22 @@ async function toggle(row: Row) {
       <button @click="rulesDialog?.close()">关闭</button>
     </header>
     <form @submit.prevent="saveRules">
+      <p v-if="areaStatus === 'failed'" role="alert">
+        区域加载失败，已暂停保存。<button type="button" @click="loadAreas">重试</button>
+      </p>
+      <p v-else-if="areaStatus === 'loading'">正在加载区域…</p>
+      <p v-else-if="!areaValid" role="alert">当前区域不可用，请重新选择有效区域。</p>
       <label class="checks"
         ><input v-model="rules.dispatchEnabled" type="checkbox" />允许接收派单和查看订单大厅</label
       >
       <label
-        >服务区域<select v-model="rules.areaId">
-          <option value="">不限区域</option>
+        >服务区域<select :disabled="areaStatus !== 'ready'" v-model="rules.areaId">
+          <option v-if="globalScope" value="">不限区域</option>
           <option v-for="a in areas" :key="a._id" :value="a._id">{{ a.name }}</option>
         </select></label
       >
       <p>限定区域后，该司机只能接这个区域内的订单。暂停派单不影响已接的订单。</p>
-      <t-button type="submit" :loading="busy" block>保存</t-button>
+      <t-button type="submit" :disabled="!areaValid" :loading="busy" block>保存</t-button>
     </form>
   </dialog>
   <dialog ref="dialog">

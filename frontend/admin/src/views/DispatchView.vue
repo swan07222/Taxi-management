@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { api, loggedIn } from '../api'
+import { can, api, loggedIn } from '../api'
 import { beijingTime as time } from '../columns'
 import { signOut } from '../session'
 import {
@@ -126,6 +126,13 @@ onUnmounted(() => {
     </button>
     <t-button variant="outline" :loading="loading" @click="refresh">刷新</t-button>
   </header>
+  <div v-if="can('alerts') || can('orders')" class="tools">
+    <strong>待核实</strong>
+    <router-link v-if="can('orders')" to="/orders?status=overdue">接驾超时</router-link>
+    <router-link v-if="can('alerts')" to="/alerts?kind=silent">定位中断</router-link>
+    <router-link v-if="can('alerts')" to="/alerts?kind=longStop">长时间停留</router-link>
+    <router-link v-if="can('alerts')" to="/alerts?kind=sos">紧急求助</router-link>
+  </div>
   <p v-if="error" role="alert">暂时无法更新位置，已隐藏旧数据。请检查网络或重新刷新。</p>
   <p v-if="scoped && !points.length && !error">当前地图范围内暂无位置，请移动地图后刷新。</p>
   <p v-if="data?.truncated">仅展示最近更新的 99 台车辆和最新的 99 个进行中订单。</p>

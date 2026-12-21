@@ -9,7 +9,7 @@ import {
   TaskTimeIcon,
 } from 'tdesign-icons-vue-next'
 import { beijingTime } from '../columns'
-import { busy, run, sos } from '../session'
+import { busy, run, sos, counts, countFailed } from '../session'
 import HolidayScene from '../components/HolidayScene.vue'
 const stats = ref<Record<string, number | null>>({})
 const current = {
@@ -21,6 +21,10 @@ const current = {
 const totals = { calls: '叫车', completed: '完成', expired: '无人接单', cancelled: '已取消' }
 const rates = { acceptanceRate: '接单率', cancellationRate: '取消率', complaintRate: '投诉率' }
 const monitor = { delayed: '通知积压超过 1 分钟', expiryBacklog: '逾期未关闭超过 1 分钟' }
+function queueCount(key: 'pending' | 'alerts' | 'sos') {
+  if (!counts.value) return '—'
+  return counts.value[key].toLocaleString('zh-CN') + (countFailed.value ? '（上次）' : '')
+}
 function value(key: string) {
   const number = stats.value[key]
   if (number == null) return '—'
@@ -88,11 +92,12 @@ onUnmounted(() => {
     </div>
     <div class="queue">
       <router-link v-if="can('alerts')" to="/alerts?kind=sos" :class="{ alert: sos }">
-        <ErrorTriangleIcon aria-hidden="true" />紧急求助待处理
-        <b>{{ sos.toLocaleString('zh-CN') }}</b><ArrowRightIcon aria-hidden="true" />
+        <ErrorTriangleIcon aria-hidden="true" />紧急求助待处理 <b>{{ queueCount('sos') }}</b><ArrowRightIcon
+          aria-hidden="true"
+        />
       </router-link>
       <router-link v-if="can('applications')" to="/applications">
-        <UserCheckedIcon aria-hidden="true" />待审核司机 <b>{{ value('pending') }}</b><ArrowRightIcon
+        <UserCheckedIcon aria-hidden="true" />待审核司机 <b>{{ queueCount('pending') }}</b><ArrowRightIcon
           aria-hidden="true"
         />
       </router-link>
@@ -107,7 +112,7 @@ onUnmounted(() => {
       </router-link>
       <router-link v-if="can('alerts')" to="/alerts">
         <TaskTimeIcon aria-hidden="true" />异常提醒
-        <b :class="{ danger: stats.openAlerts }">{{ value('openAlerts') }}</b><ArrowRightIcon
+        <b :class="{ danger: counts?.alerts }">{{ queueCount('alerts') }}</b><ArrowRightIcon
           aria-hidden="true"
         />
       </router-link>
@@ -124,6 +129,7 @@ onUnmounted(() => {
       <div v-for="(label, key) in totals" :key="key">
         <p>{{ label }}</p>
         <strong>{{ value(key) }}</strong>
+        <small>昨日同期 {{ value('prior' + key) }}</small>
       </div>
     </div>
     <div class="quality">

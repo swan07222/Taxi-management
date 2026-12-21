@@ -14,11 +14,11 @@ export function navigate(place: Place) {
   if (simulator) return demo('启动导航')
   wx.openLocation({ ...place, address: place.name, scale: 18 })
 }
-// The SOS prompt waits at most this long for the address, so a weak network cannot hold up a call to 110.
+// The dialog remains usable while the optional address preview loads.
 const sosWait = 3000
 // Attempts to reach staff, with the wait before each retry.
 const sosRetries = [1000, 2000]
-async function where() {
+export async function sosAddress() {
   let timer: number | undefined
   const p = await Promise.race([
     address().catch(() => null),
@@ -45,31 +45,19 @@ export async function alertStaff(send: () => Promise<unknown>, waits = sosRetrie
     }
   }
 }
-const sosChoices = ['通知平台并拨打 110', '仅通知平台']
-// 紧急求助: the user confirms first; only then is staff alerted, and 110 dialled if chosen.
-export async function emergency(send: () => Promise<unknown>) {
-  wx.showLoading({ title: '正在获取位置', mask: true })
-  const place = await where()
-  wx.hideLoading()
-  const choice = await wx
-    .showActionSheet({
-      alertText: '紧急求助 · 当前位置：' + place + (simulator ? '（演示模式不会拨号）' : ''),
-      itemList: sosChoices,
-      itemColor: '#b62e31',
-    })
-    .then(
-      (res) => res.tapIndex,
-      () => -1,
-    )
-  if (choice < 0) return
+export type SosChoice = 'call' | 'notify'
+// Only an explicit choice in the SOS dialog can send an alert or open the dialler.
+export async function emergency(send: () => Promise<unknown>, choice: SosChoice) {
+  if (choice !== 'call' && choice !== 'notify') return
   const sending = alertStaff(send)
-  if (choice === 0) {
-    if (simulator) demo('拨打 110')
-    else wx.makePhoneCall({ phoneNumber: '110' })
-  }
+  if (choice === 'call' && !simulator) wx.makePhoneCall({ phoneNumber: '110' })
   const received = await sending
   wx.showToast({
-    title: received ? '平台已收到求助' : '未能通知平台，请直接拨打 110',
+    title: simulator
+      ? '演示模式，未通知平台或拨号'
+      : received
+        ? '平台已收到求助'
+        : '未能通知平台，请直接拨打 110',
     icon: 'none',
     duration: 3000,
   })

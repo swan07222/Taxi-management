@@ -307,6 +307,31 @@ async function workflows(db, staff, relay) {
       await call(user, 'duty', { online: true, location: pickup })
       await call(user, 'report', { location: pickup })
     }
+    process.env.REALTIME_SECRET = secret
+    const sosFeed = new WebSocket('ws://127.0.0.1:' + live.server.address().port + '/live', [
+      'jdl-admin',
+      (await admin('sosTicket')).ticket,
+    ])
+    await once(sosFeed, 'open')
+    const signal = once(sosFeed, 'message', { signal: AbortSignal.timeout(5000) })
+    await call('u0', 'sos', { location: pickup })
+    assert.equal(String((await signal)[0]), 'change')
+    sosFeed.close()
+    const queue = await admin('pendingCount', { includeIds: true })
+    assert.equal(queue.unacknowledged.length, 1)
+    const [incident] = (await admin('alerts', { filter: { kind: 'sos' } })).items
+    assert.equal(incident.unassigned, true)
+    assert.equal(incident.reporter, '乘客')
+    assert.doesNotMatch(incident.detail, /129\.5|广场/)
+    assert.deepEqual(await admin('sosContact', { id: incident._id }), {
+      phone: '13900000000',
+      point: '42.90000,129.50000',
+    })
+    await admin('handleAlert', { id: incident._id, stage: 'claimed' })
+    assert.deepEqual((await admin('pendingCount', { includeIds: true })).unacknowledged, [])
+    await admin('handleAlert', { id: incident._id, stage: 'resolved', note: '测试已核实' })
+    assert.equal((await admin('pendingCount')).sos, 0)
+    console.log('PASS pre-booking SOS push, callback, claim and resolution')
     const roster = (await admin('drivers')).items
     assert.equal(roster.length, 2)
     assert.ok(roster.every((row) => Number.isSafeInteger(row.createdAt) && !('boundOpenid' in row)))
@@ -421,6 +446,11 @@ async function workflows(db, staff, relay) {
     assert.equal((await admin('orderDetail', { id })).passengerPhone, '139****0000')
     const summary = await admin('dashboard')
     assert.equal(summary.completed, 1)
+    const daily = (await call(winner, 'login')).driver
+    assert.equal(daily.count, 1)
+    const finalFare = (await db.read('orders', id)).fare
+    assert.equal(daily.dailyFare, finalFare.total)
+    assert.equal(daily.dailyMeters, finalFare.meters)
     assert.equal(summary.waiting, 0)
     assert.equal(summary.overdue, 0)
     assert.equal(summary.expiryBacklog, 0)

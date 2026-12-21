@@ -11,6 +11,7 @@
   min-height: 0;
   background: var(--surface);
 }
+.shift-stats,.gps {padding: 6px var(--edge);flex-wrap:wrap;}
 .sound {
   min-height: 44px;
   padding: 0 12px;
@@ -201,6 +202,9 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.finish-panel > view, .finish-panel > button {
+  flex: none;
 }
 .finish-panel .lines {
   border-bottom: 1px solid var(--line);

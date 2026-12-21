@@ -23,8 +23,11 @@ export function offRoute(here: Place, route: { latitude: number; longitude: numb
   return !route.length || route.every((p) => distance(here, { ...p, name: '' }) > offRouteMeters)
 }
 // Offers still open at `at`. Never ring for a call that expired before the list arrived.
+export function deadline(o: Offer) {
+  return Math.min(o.expiresAt, o.assignedUntil ?? o.expiresAt)
+}
 export function openOffers(offers: Offer[], at: number) {
-  return offers.filter((o) => o.expiresAt > at)
+  return offers.filter((o) => deadline(o) > at)
 }
 // A break this long restarts the fatigue reminder's shift clock.
 export const restMinutes = 20

@@ -5,7 +5,7 @@ import { api, type Row } from '../api'
 import { columns, display, faults } from '../columns'
 import { confirmOnce, toFen, yuan } from '../confirm'
 import { usePagedList } from '../list'
-import { busy, run } from '../session'
+import { takeLookup, busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
 
 // 工单: complaints and appeals from the Mini Program and tickets staff open from calls.
@@ -14,7 +14,11 @@ const filters = reactive({ status: '', kind: '' })
 let applied = { ...filters }
 const { items, more, page, failed, total, reload, load } = usePagedList('tickets', () => applied)
 const header = columns.tickets!
-onMounted(() => reload(0))
+onMounted(async () => {
+  const id = takeLookup('tickets')
+  await reload(0)
+  if (id) open(id)
+})
 function search() {
   applied = { ...filters }
   void reload(0)

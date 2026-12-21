@@ -22,6 +22,18 @@ test.beforeEach(() => {
   const s = demo.load()
   demo.save({ ...s, driver: { ...s.driver, online: true } })
 })
+test('demo pickup names round-trip and unmapped points never get a made-up street', async () => {
+  const { local } = require('../.test-build/services/local')
+  for (const location of demo.places) {
+    assert.equal((await local.request('reverse', { location })).address, location.name)
+  }
+  for (const location of [
+    { latitude: 42.9, longitude: 129.5 },
+    { latitude: 42, longitude: 129 },
+  ]) {
+    assert.equal((await local.request('reverse', { location })).address, '')
+  }
+})
 test('an in-range pickup just across a cell edge wakes the driver', () => {
   const { cellsAround, cell, distance } = require('../.test-build/shared/domain/dispatch')
   const point = { latitude: 42.1875 - ((2499 / 6371000) * 180) / Math.PI, longitude: 129 }
@@ -162,4 +174,27 @@ test('the local adapter mirrors the server rules the screens depend on', async (
   await assert.rejects(local.request('contact', { id: o.id }), { code: 'STATE_CHANGED' })
   assert.deepEqual(await local.request('sos', {}), { received: true })
   assert.equal((await local.request('application', {})).status, 'none')
+})
+
+test('local settlement rejects combined extras before changing the trip or storing charges', async () => {
+  const { local } = require('../.test-build/services/local')
+  demo.call()
+  const { id } = demo.load().orders[0]
+  role('driver')
+  for (const action of ['accept', 'arrive', 'board']) demo.act(id, action)
+  const finish = (amount) =>
+    local.request('complete', {
+      id,
+      extras: [
+        { reason: '停车费', amount: 5000 },
+        { reason: '过路费', amount },
+      ],
+    })
+  await assert.rejects(finish(6000), { code: 'INVALID' })
+  await assert.rejects(finish(5001), { code: 'INVALID' })
+  assert.equal(demo.load().orders[0].status, 'riding')
+  assert.equal(demo.load().extras?.[id], undefined)
+  await finish(5000)
+  await assert.rejects(finish(5000))
+  assert.equal(demo.load().extras[id].length, 2)
 })

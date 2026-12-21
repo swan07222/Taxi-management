@@ -4,7 +4,6 @@ const assert = require('node:assert/strict')
 const storage = new Map()
 let navigation = '',
   registered,
-  modal,
   noise = 0
 const noop = () => {}
 global.wx = {
@@ -32,7 +31,6 @@ global.wx = {
   vibrateLong: () => noise++,
   createInnerAudioContext: () => ({ stop: noop, play: noop, destroy: noop }),
   showModal: async (opts) => {
-    modal = opts
     opts.success?.({ confirm: true })
     return { confirm: true }
   },
@@ -85,6 +83,45 @@ test.afterEach(() => {
   api.request = original
 })
 const verify = () => original('bindPhone', { phone: '13800138000', code: '123456' })
+test('a fresh preview turns off the persistent debug overlay', (t) => {
+  const switches = []
+  global.App = (app) => app.onLaunch()
+  wx.setEnableDebug = ({ enableDebug }) => switches.push(enableDebug)
+  t.after(() => {
+    delete global.App
+    delete wx.setEnableDebug
+  })
+  require('../.test-build/app')
+  assert.deepEqual(switches, [false])
+})
+test('the demo picker labels pickup and destination separately and a note survives collapse', async (t) => {
+  await verify()
+  const labels = []
+  t.mock.method(wx, 'showActionSheet', async ({ alertText }) => {
+    labels.push(alertText)
+    return { tapIndex: labels.length }
+  })
+  const p = page('passenger')
+  p.onLoad()
+  t.after(() => p.onUnload())
+  p.onShow()
+  await wait()
+  for (const kind of ['pickup', 'destination']) {
+    p.choose({ detail: { kind } })
+    await wait()
+  }
+  assert.deepEqual(labels, ['选择上车地点', '选择目的地'])
+  p.toggleSheet()
+  p.openNote()
+  p.noteInput({ detail: { value: '在路口等' } })
+  p.toggleSheet()
+  assert.equal(p.data.noted, true)
+  p.toggleSheet()
+  assert.equal(p.data.note, '在路口等')
+  assert.equal(p.data.note.length, 4)
+  p.home()
+  assert.equal(p.data.note, '')
+})
 test('pickup chosen before sign-in survives SMS binding and appears on the passenger map', async () => {
   const entry = page('entry')
   entry.onLoad()
@@ -232,10 +269,13 @@ test('demo booking, alert, role switching, driver contact, arrival, boarding and
     await d.c.show()
     await d.c.advance('complete', [{ amount: 500, reason: '停车费' }])
     assert.equal(d.data.phase, 'listening')
+    assert.ok(d.data.showReceipt)
+    assert.ok(d.data.summary.lines.some((l) => l.label.includes('停车费')))
     await d.c.duty()
     setRole('passenger')
     await p.c.show()
     assert.equal(p.data.phase, 'done')
+    assert.equal(d.data.summary.fare, p.data.trip.fare)
     assert.ok(
       p.data.trip.lines.some((l) => l.label.includes('停车费')),
       'the fare shows the driver extra',
@@ -389,21 +429,14 @@ test('simulated SOS never dials and a failed history request is retryable', asyn
   await verify()
   const { emergency, alertStaff } = require('../.test-build/services/device')
   const sent = []
-  const sheet = wx.showActionSheet,
-    toast = wx.showToast
+  const toast = wx.showToast
   let notice = ''
   wx.showToast = ({ title }) => (notice = title)
   try {
-    // The alert goes out only after the choice; 通知平台并拨打 110 shows the demo notice instead of dialling.
-    wx.showActionSheet = async () => ({ tapIndex: 0 })
-    modal = null
-    await emergency(async () => sent.push('sos'))
+    await emergency(async () => sent.push('sos'), 'call')
     assert.deepEqual(sent, ['sos'])
-    assert.equal(modal.showCancel, false)
-    assert.equal(notice, '平台已收到求助')
-    // Backing out sends nothing.
-    wx.showActionSheet = async () => Promise.reject(new Error('cancel'))
-    await emergency(async () => sent.push('sos'))
+    assert.equal(notice, '演示模式，未通知平台或拨号')
+    await emergency(async () => sent.push('sos'), 'cancel')
     assert.deepEqual(sent, ['sos'])
     // A failing alert is tried three times, then the user is told to dial 110 directly.
     let tries = 0
@@ -414,7 +447,6 @@ test('simulated SOS never dials and a failed history request is retryable', asyn
     assert.equal(await alertStaff(failing, [0, 0]), false)
     assert.equal(tries, 3)
   } finally {
-    wx.showActionSheet = sheet
     wx.showToast = toast
   }
   const p = page('account')

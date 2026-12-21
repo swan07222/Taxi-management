@@ -28,7 +28,7 @@ async function history(db, uid, input) {
     ])
   }
   const rows = await db.find('orders', query, {
-    fields: ['_id', 'createdAt', 'status', 'pickupAddress', 'destinationAddress'],
+    fields: ['_id', 'createdAt', 'status', 'pickupAddress', 'destinationAddress', 'fare'],
     sort: [
       ['createdAt', 'desc'],
       ['_id', 'desc'],

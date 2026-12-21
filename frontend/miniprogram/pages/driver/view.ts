@@ -4,7 +4,15 @@ import type { Detail, Offer, Session } from '../../shared/contracts/orders'
 import { cameraBounds } from '../../services/map-view'
 import { meters } from '../passenger/view'
 import { yuan } from '../../shared/domain/fare'
-import type { Phase } from './controller'
+import { deadline, openOffers, restMinutes, type Phase } from './rules'
+export function receipt(trip: NonNullable<Detail['trip']>) {
+  return {
+    distance: meters(trip.meters),
+    minutes: Math.max(1, Math.round(trip.seconds / 60)) + ' 分钟',
+    fare: yuan(trip.fare.total),
+    lines: trip.fare.lines.map((l) => ({ label: l.label, amount: yuan(l.amount) })),
+  }
+}
 
 function age(createdAt: number, now: number) {
   const m = Math.floor((now - createdAt) / 60000)
@@ -32,32 +40,45 @@ export function present(input: {
   route?: { latitude: number; longitude: number }[]
   // Hours on duty without a break of 20 minutes or more.
   dutyHours?: number
+  gpsAt?: number
+  pausedAt?: number
 }) {
   const { session, phase, order, offers, spotlight, current, updatedAt, connection, now } = input
   const seconds = updatedAt ? Math.floor((Date.now() - updatedAt) / 1000) : -1
   const stale = seconds > 45
   const separate = order && current && distance(current, order.pickup) > 25
-  const cards = offers
-    .filter((o) => o.expiresAt > now)
-    .map((o) => ({
-      id: o.id,
-      pickup: o.pickup,
-      destination: o.destination,
-      distance: meters(o.meters),
-      age: age(o.createdAt, now),
-      remaining: o.id === spotlight ? remaining(o.expiresAt, now) : '',
-      // Share of the grab window still open, for the countdown bar.
-      progress: Math.max(
-        0,
-        Math.min(100, Math.round(((o.expiresAt - now) / Math.max(1, o.expiresAt - o.createdAt)) * 100)),
+  const cards = openOffers(offers, now).map((o) => ({
+    id: o.id,
+    pickup: o.pickup,
+    destination: o.destination,
+    distance: meters(o.meters),
+    age: age(o.createdAt, now),
+    remaining: o.id === spotlight ? remaining(deadline(o), now) : '',
+    // Share of the grab window still open, for the countdown bar.
+    progress: Math.max(
+      0,
+      Math.min(
+        100,
+        Math.round(
+          ((deadline(o) - now) /
+            Math.max(
+              1,
+              Math.min(
+                deadline(o) - o.createdAt,
+                o.assignedUntil && o.answerSeconds ? o.answerSeconds * 1000 : Infinity,
+              ),
+            )) *
+            100,
+        ),
       ),
-      urgent: o.expiresAt - now <= 30000,
-      estimate: o.estimate ? meters(o.estimate.meters) + ' · 约 ' + yuan(o.estimate.fare) + ' 元' : '',
-      note: o.note || '',
-      // Assigned calls read 接单 and can be declined; open calls are grabbed.
-      assigned: !!o.assignedUntil && o.assignedUntil > now,
-    }))
-  const called = offers.find((o) => o.id === spotlight && o.expiresAt > now)
+    ),
+    urgent: deadline(o) - now <= 30000,
+    estimate: o.estimate ? meters(o.estimate.meters) + ' · 约 ' + yuan(o.estimate.fare) + ' 元' : '',
+    note: o.note || '',
+    // Assigned calls read 接单 and can be declined; open calls are grabbed.
+    assigned: !!o.assignedUntil && o.assignedUntil > now,
+  }))
+  const called = offers.find((o) => o.id === spotlight && deadline(o) > now)
   const at = called?.location && { ...called.location, name: called.pickup }
   const status = input.locationOff
     ? { tone: 'warn', text: '定位中断' }
@@ -78,6 +99,18 @@ export function present(input: {
       (phase === 'offline' || phase === 'paused'
         ? ''
         : ' · 今日完成 ' + (session.driver?.count || 0) + ' 单'),
+    daily:
+      session.driver?.dailyFare != null && session.driver.dailyMeters != null
+        ? '今日车费 ' + yuan(session.driver.dailyFare) + ' 元 · ' + meters(session.driver.dailyMeters)
+        : '今日车费和里程暂不可用',
+    gps: input.gpsAt ? '最近定位 ' + new Date(input.gpsAt).toTimeString().slice(0, 8) : '等待定位更新',
+    rest: input.pausedAt
+      ? '已休息 ' +
+        Math.max(0, Math.floor((Date.now() - input.pausedAt) / 60000)) +
+        ' 分钟 · 建议至少 ' +
+        restMinutes +
+        ' 分钟'
+      : '',
     today: session.driver?.count || 0,
     papers: session.driver?.papers?.expired.length
       ? '证照已过期，更新并通过审核后才能接单'
@@ -128,14 +161,7 @@ export function present(input: {
     nickname: order?.nickname || '',
     passengerNote: order?.note || '',
     // From boarding on, the metered trip; before that the estimate for the passenger's destination.
-    trip: order?.trip
-      ? {
-          distance: meters(order.trip.meters),
-          minutes: Math.max(1, Math.round(order.trip.seconds / 60)) + ' 分钟',
-          fare: yuan(order.trip.fare.total),
-          lines: order.trip.fare.lines.map((l) => ({ label: l.label, amount: yuan(l.amount) })),
-        }
-      : null,
+    trip: order?.trip ? receipt(order.trip) : null,
     estimate: order?.estimate
       ? meters(order.estimate.meters) + ' · 约 ' + yuan(order.estimate.fare) + ' 元'
       : '',

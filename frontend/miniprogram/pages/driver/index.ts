@@ -5,17 +5,41 @@ import { DriverController } from './controller'
 import { changes } from '../../services/task'
 import { reasons } from '../../shared/domain/dispatch'
 import { declineReasons } from '../../shared/domain/quality'
-import { extraReasons, maxExtra } from '../../shared/domain/fare'
+import { adjustmentInput, extraReasons, maxExtraTotal, yuan, type Fare } from '../../shared/domain/fare'
 
-import { emergency, navigate } from '../../services/device'
+import { emergency, navigate, type SosChoice } from '../../services/device'
 
 type Tap = WechatMiniprogram.CustomEvent<{ id?: string; index?: number }>
 let duty: DriverController
 let nightTimer: number | undefined
 type Theme = 'dark' | 'light'
+
+function reviewExtras(values: Record<string, string>, fare?: Fare) {
+  const extras: { amount: number; reason: string }[] = []
+  const prior = fare?.lines.reduce((n, line) => n + (line.kind === 'extra' ? line.amount : 0), 0) ?? 0
+  let added = 0
+  let error = ''
+  for (const [reason, text] of Object.entries(values)) {
+    if (!text) continue
+    const amount = Math.round(Number(text) * 100)
+    if (
+      !/^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(text) ||
+      !adjustmentInput({ reason, amount }, 'driver', Date.now())
+    ) {
+      error = reason + '请输入 0.01 至 ' + yuan(maxExtraTotal) + ' 元，最多两位小数'
+      break
+    }
+    extras.push({ reason, amount })
+    added += amount
+  }
+  if (prior + added > maxExtraTotal) error = '附加费合计不能超过 ' + yuan(maxExtraTotal) + ' 元，请修改金额'
+  const estimate = fare && !error ? yuan(fare.total + added) : ''
+  return { extras, added: yuan(added), estimate, error, remaining: yuan(Math.max(0, maxExtraTotal - prior)) }
+}
 Page({
   data: {
     ready: false,
+    sosOpen: false,
     error: '',
     busy: false,
     alertsEnabled: !!config.driverTemplateId && !simulator,
@@ -26,6 +50,8 @@ Page({
     declineReasons,
     declining: '',
     finishing: false,
+    draftOrder: '',
+    review: reviewExtras({}),
     extraReasons,
     extras: {} as Record<string, string>,
     font: typeScale(),
@@ -37,6 +63,9 @@ Page({
     text: '',
     meta: '',
     today: 0,
+    lastId: '',
+    showReceipt: false,
+    summary: null,
     focusMap: null,
     note: '',
     papers: '',
@@ -45,7 +74,25 @@ Page({
     duty = new DriverController({
       render: (data) => {
         if (data.phase === 'listening' || data.phase === 'offline') data.sheet = false
-        if (data.phase && data.phase !== 'riding') data.finishing = false
+        if (data.phase) {
+          const id = data.phase === 'riding' ? duty.order?.id || '' : ''
+          if (id !== this.data.draftOrder) {
+            data.draftOrder = id
+            data.finishing = false
+            data.extras = {}
+          }
+          if (this.data.finishing && id === this.data.draftOrder)
+            data.review = reviewExtras(this.data.extras, duty.order?.trip?.fare)
+        }
+        if (
+          this.data.declineSheet &&
+          Array.isArray(data.offers) &&
+          !data.offers.some((o) => o.id === this.data.declining && o.assigned)
+        ) {
+          data.declineSheet = false
+          data.declining = ''
+          toast('指派已结束，请查看最新订单')
+        }
         const diff = changes(this.data, data)
         if (Object.keys(diff).length) this.setData(diff)
       },
@@ -65,6 +112,7 @@ Page({
     void duty.show()
   },
   onHide() {
+    if (this.data.sosOpen) this.setData({ sosOpen: false })
     clearInterval(nightTimer)
     duty.leave()
   },
@@ -104,43 +152,72 @@ Page({
     void duty.actions.run(() => duty.advance('arrive'), duty.failed)
   },
   board() {
-    void duty.actions.run(() => duty.advance('board'), duty.failed)
+    const current = duty,
+      id = current.order?.id
+    if (!id || current.phase !== 'waiting') return
+    void current.actions.run(async () => {
+      const result = await wx.showModal({
+        title: '确认乘客已上车？',
+        content: '确认后将开始计费，请先核对乘客。',
+        confirmText: '开始计费',
+        cancelText: '继续等待',
+      })
+      if (result.confirm && current === duty && current.order?.id === id && current.phase === 'waiting')
+        await current.advance('board')
+    }, current.failed)
+  },
+  recent() {
+    if (this.data.lastId)
+      wx.navigateTo({ url: '/pages/account/index?page=detail&id=' + encodeURIComponent(this.data.lastId) })
+  },
+  dismissReceipt() {
+    this.setData({ showReceipt: false })
   },
   // 结束行程: optional 附加费 (tolls, parking) with their reason, then a final check of the amount.
   openFinish() {
-    this.setData({ finishing: true, extras: {} })
+    if (!duty.order || duty.phase !== 'riding' || duty.actions.running) return
+    const extras = this.data.draftOrder === duty.order.id ? this.data.extras : {}
+    this.setData({
+      finishing: true,
+      draftOrder: duty.order.id,
+      extras,
+      review: reviewExtras(extras, duty.order.trip?.fare),
+    })
   },
   closeFinish() {
-    this.setData({ finishing: false })
+    if (!duty.actions.running) this.setData({ finishing: false })
   },
   noop() {},
   extraInput(e: WechatMiniprogram.Input & { currentTarget: { dataset: { reason: string } } }) {
-    this.setData({ ['extras.' + e.currentTarget.dataset.reason]: e.detail.value })
+    if (duty.actions.running) return
+    const extras = { ...this.data.extras, [e.currentTarget.dataset.reason]: e.detail.value }
+    this.setData({ extras, review: reviewExtras(extras, duty.order?.trip?.fare) })
   },
   async finish() {
-    const extras: { amount: number; reason: string }[] = []
-    for (const [reason, text] of Object.entries(this.data.extras)) {
-      if (!text) continue
-      const amount = Math.round(Number(text) * 100)
-      if (!Number.isFinite(amount) || amount <= 0 || amount > maxExtra)
-        return toast(reason + '金额需在 0.01 至 ' + maxExtra / 100 + ' 元之间')
-      extras.push({ amount, reason })
-    }
-    const added = extras.reduce((sum, x) => sum + x.amount, 0)
-    const res = await wx.showModal({
-      title: '结束行程',
-      content:
-        '确认乘客已到达目的地？' +
-        (added
-          ? '附加费 ' + (added / 100).toFixed(2) + ' 元会计入车费，乘客可在订单中看到明细。'
-          : '车费按实际里程和时长计算。'),
-      confirmText: '结束行程',
-    })
-    if (!res.confirm) return
-    this.setData({ finishing: false })
-    void duty.actions.run(() => duty.advance('complete', extras), duty.failed)
+    const current = duty
+    const id = this.data.draftOrder
+    if (!this.data.finishing || !this.data.ready || current.order?.id !== id || current.phase !== 'riding')
+      return
+    const review = reviewExtras(this.data.extras, current.order.trip?.fare)
+    if (review.error) return this.setData({ review })
+    await current.actions.run(async () => {
+      const res = await wx.showModal({
+        title: '结束行程',
+        content:
+          '确认乘客已到达目的地？本次附加费 ' +
+          review.added +
+          ' 元。' +
+          (review.estimate ? '预计合计 ' + review.estimate + ' 元。' : '') +
+          '最终车费按实际里程和时长结算。',
+        confirmText: '结束行程',
+      })
+      if (!res.confirm || current !== duty || current.order?.id !== id || current.phase !== 'riding') return
+      await current.advance('complete', review.extras)
+      this.setData({ finishing: false, draftOrder: '', extras: {}, review: reviewExtras({}) })
+    }, current.failed)
   },
   decline(e: Tap) {
+    if (!duty.assigned(e.detail.id || '')) return toast('指派已结束')
     this.setData({ declineSheet: true, declining: e.detail.id || '' })
   },
   closeDecline() {
@@ -151,6 +228,7 @@ Page({
     const id = this.data.declining
     this.setData({ declineSheet: false, declining: '' })
     if (!reason || !id) return
+    if (!duty.assigned(id)) return toast('指派已结束')
     void duty.actions.run(() => duty.decline(id, reason), duty.failed)
   },
   reroute() {
@@ -202,7 +280,14 @@ Page({
     wx.navigateTo({ url: '/pages/account/index?page=guide' })
   },
   sos() {
-    void emergency(() => duty.sos())
+    if (this.data.finishing) wx.hideKeyboard?.()
+    this.setData({ sosOpen: true })
+  },
+  decideSos(e: WechatMiniprogram.CustomEvent<{ choice: SosChoice | 'cancel' }>) {
+    if (!this.data.sosOpen) return
+    this.setData({ sosOpen: false })
+    const current = duty
+    if (e.detail.choice !== 'cancel') return emergency(() => current.sos(), e.detail.choice)
   },
   profile() {
     wx.navigateTo({ url: '/pages/profile/index' })

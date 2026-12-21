@@ -554,6 +554,17 @@ test('8. the consistency check treats riding trips as active', () => {
   assert.match(sql, /a\.status IN \('accepted','arrived','riding'\)/)
 })
 
+test('passenger SOS without an order reaches the open alerts queue', async () => {
+  const { tables, call, user } = fixture()
+  user('p')
+  assert.deepEqual(await call('p', 'sos', {}), { received: true, reporter: 'passenger' })
+  const [alert] = Object.values(tables.alerts)
+  assert.equal(alert.kind, 'sos')
+  assert.equal(alert.handled, false)
+  assert.equal(alert.orderId, '')
+  assert.equal(alert.passengerOpenid, 'p')
+})
+
 test('9. the assigned driver of an open trip raises SOS as the reporter', async () => {
   const { tables, call, driver, user, order } = fixture()
   user('p')

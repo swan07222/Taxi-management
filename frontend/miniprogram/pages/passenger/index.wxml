@@ -1,4 +1,5 @@
 <page-meta page-style="{{font}}"/>
+<sos-dialog wx:if="{{sosOpen}}" class="emergency-dialog" bind:decision="decideSos"/>
 <view wx:if="{{!ready}}" class="state">
  <image class="logo" src="/assets/logo.png"/>
  <view class="t-xl">{{error?'暂时无法连接':'金达莱出行'}}</view>
@@ -13,27 +14,28 @@
    <button class="nav-icon center" aria-label="我的" bindtap="account"><app-icon name="user" size="22px" color="var(--ink)"/></button>
   </view>
  </nav-bar>
- <block wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed}}">
-  <place-row class="address-row" kind="pickup" label="上车地点" value="{{pickup}}" placeholder="点击选择上车地点" bind:choose="choose"/>
- </block>
- <view class="map-zone">
+ <view class="stage">
+ <!-- The map fills the screen; it ends under the panel's rounded top so the pin in its centre stays in sight. -->
+ <view class="map-zone" style="bottom:{{mapBottom}}px">
   <!-- Keep the fitted two-marker camera separate from the pickup picker. -->
   <map wx:if="{{(mapLat||mapLng)&&points.length}}" id="trip-map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" include-points="{{points}}" show-location="{{!localPreview}}"/>
-  <map wx:elif="{{mapLat||mapLng}}" id="map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" show-location="{{!localPreview}}" enable-scroll="{{phase!=='calling'}}" enable-zoom="{{phase!=='calling'}}" bindregionchange="region"/>
+  <map wx:elif="{{mapLat||mapLng}}" id="map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" show-location="{{!localPreview}}" enable-scroll="{{phase!=='calling'&&!busy}}" enable-zoom="{{phase!=='calling'&&!busy}}" bindregionchange="region"/>
   <view wx:else class="map center map-empty">
    <view class="gps-symbol center"><app-icon name="gps" size="32px" color="var(--brand)"/></view>
    <view class="muted">{{locationOff?'尚未选择上车点':'正在定位…'}}</view>
   </view>
   <view wx:if="{{phase==='idle'&&!blocked&&(mapLat||mapLng)}}" class="pin">
-   <view class="pin-label">{{unnamed?'请搜索上车地点':'在这里上车'}}</view>
-   <view class="pin-stem" aria-hidden="true"/>
-   <view class="pin-target" aria-hidden="true"/>
+   <!-- The same marker the trip map uses; its tip is the pickup. The label only asks for a search. -->
+   <view wx:if="{{unnamed}}" class="pin-label">请搜索上车地点</view>
+   <image class="pin-marker" src="/assets/pickup.png" mode="aspectFit" aria-hidden="true"/>
   </view>
   <view wx:if="{{phase==='calling'}}" class="pickup-pulse" aria-hidden="true"/>
-  <button wx:if="{{showSos}}" class="map-button emergency center" aria-label="紧急求助" bindtap="sos">SOS</button>
-  <button wx:if="{{phase==='idle'&&!blocked}}" class="map-button locate center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="23px" color="var(--ink)"/></button>
  </view>
- <view class="tray {{phase==='idle'?'idle-tray':''}}">
+ <view class="tray sheet {{phase==='idle'?'idle-tray':''}}">
+  <button class="map-button emergency center" aria-label="紧急求助" bindtap="sos">SOS</button>
+  <button wx:if="{{phase==='idle'&&!blocked}}" class="map-button locate center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="23px" color="var(--ink)"/></button>
+  <!-- Drag up or tap to show the extra options; drag down or tap again to hide them. -->
+  <view wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed}}" class="sheet-handle center" aria-role="button" aria-label="{{sheetOpen?'收起更多选项':'展开更多选项'}}" bindtap="toggleSheet" bindtouchstart="sheetStart" bindtouchend="sheetEnd"><view class="grabber"/></view>
   <view class="tray-body">
    <view wx:if="{{connection}}" class="network row">
     <text class="grow t-s">{{connection}}</text><button class="nav-action" bindtap="retry">重试</button>
@@ -41,27 +43,45 @@
    <view wx:if="{{blocked}}" class="problem">账号已停用，请联系客服。</view>
    <view wx:elif="{{locationOff||unnamed}}" class="notice card enter">
     <view class="t-xl">{{unnamed?'请确认上车地点':'暂时无法定位'}}</view>
-    <view class="muted">{{unnamed?'没有找到这里的地址，请搜索附近的地标或路口。':'请开启手机定位并允许微信使用位置，或直接搜索上车地点。'}}</view>
+    <view class="muted" wx:if="{{unnamed}}">没有找到这里的地址，请搜索附近的地标或路口。</view>
+    <view class="muted" wx:elif="{{locationDenied}}">请允许微信小程序使用位置信息，或手动选择上车点。</view>
+    <view class="muted" wx:else>请检查手机定位服务后重试，或手动选择上车点。</view>
     <button class="btn btn-primary" bindtap="searchPickup">手动选择上车点</button>
-    <button class="btn-text" bindtap="settings">打开定位设置</button>
+    <button wx:if="{{locationDenied}}" class="btn-text" bindtap="settings">打开定位设置</button>
+    <button wx:elif="{{locationOff}}" class="btn-text" bindtap="locate">重新定位</button>
    </view>
    <block wx:elif="{{phase==='idle'}}">
     <view wx:if="{{announcement}}" class="broadcast t-s wrap-text">{{announcement}}</view>
-    <place-row class="address-row" kind="destination" label="目的地" value="{{destination}}" placeholder="您要去哪儿？" clearable bind:choose="choose" bind:clear="clear"/>
+    <view class="stops">
+     <place-row class="address-row" kind="pickup" label="上车地点" value="{{pickup}}" placeholder="点击选择上车地点" bind:choose="choose"/>
+     <place-row class="address-row" kind="destination" label="目的地" value="{{destination}}" placeholder="您要去哪儿？" clearable bind:choose="choose" bind:clear="clear"/>
+    </view>
     <view class="near row" wx:if="{{pickup&&!connection}}">
      <image class="near-cab" mode="aspectFit" src="/assets/taxi.svg" aria-hidden="true"/>
      <text class="grow">{{resolving?'正在更新附近车辆…':nearby||'正在查找附近出租车…'}}</text>
     </view>
-    <scroll-view wx:if="{{spots.length}}" class="recent" scroll-x>
-     <text class="t-s muted">推荐上车点</text>
-     <button wx:for="{{spots}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickSpot"><text class="ellipsis">{{item}}</text></button>
-    </scroll-view>
-    <input wx:if="{{pickup&&noteOpen}}" class="note-input t-s" maxlength="40" focus="{{noteOpen}}" aria-label="给司机捎句话" placeholder="给司机捎句话（选填），如：在南门等、带行李" value="{{note}}" bindinput="noteInput"/>
-    <button wx:elif="{{pickup}}" class="previous note-link t-s" bindtap="openNote">+ 给司机捎句话</button>
-    <!-- Small screens show the recommended spots or the recent places, not both. -->
-    <scroll-view wx:if="{{recent.length}}" class="recent {{spots.length?'recent-extra':''}}" scroll-x>
-     <button wx:for="{{recent}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickRecent"><app-icon name="time" size="16px" color="var(--ink-2)"/><text class="ellipsis">{{item}}</text></button>
-    </scroll-view>
+    <view wx:if="{{sheetOpen}}" class="extras enter">
+     <view wx:if="{{spots.length&&!resolving}}">
+      <view class="t-s muted">推荐上车点</view>
+      <view class="row spot-list">
+       <button wx:for="{{spots}}" wx:key="*this" class="spot-chip t-s wrap-text" hover-class="spot-pressed" data-index="{{index}}" bindtap="pickSpot">{{item}}</button>
+      </view>
+     </view>
+     <view wx:if="{{pickup&&noteOpen}}" class="note-field">
+      <view class="row between t-s"><text class="link">给司机捎句话（选填）</text><text class="muted num">{{note.length}}/40</text></view>
+      <input class="note-input" maxlength="40" focus="{{noteOpen&&!sosOpen}}" aria-label="给司机捎句话" placeholder="例如：在南门等、带行李" value="{{note}}" bindinput="noteInput"/>
+     </view>
+     <button wx:elif="{{pickup}}" class="previous note-link t-s" bindtap="openNote">+ 给司机捎句话</button>
+     <scroll-view wx:if="{{recent.length}}" class="recent" scroll-x>
+      <button wx:for="{{recent}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickRecent"><app-icon name="time" size="16px" color="var(--ink-2)"/><text class="ellipsis">{{item}}</text></button>
+     </scroll-view>
+    </view>
+    <!-- A plain button as well as the handle, for anyone who does not think to drag. -->
+    <button wx:if="{{pickup}}" class="sheet-more row" disabled="{{resolving}}" bindtap="toggleSheet">
+     <text class="link">{{sheetOpen?'收起选项':'更多选项'}}</text>
+     <text class="grow t-s muted">{{sheetOpen?'':noted?'已捎话':spots.length?'推荐上车点、捎句话':'给司机捎句话'}}</text>
+     <view class="sheet-chevron {{sheetOpen?'sheet-chevron-up':''}}" aria-hidden="true"><app-icon name="chevron-right" size="22px" color="var(--ink)"/></view>
+    </button>
    </block>
    <view wx:elif="{{phase==='calling'}}" class="ride card enter">
     <view class="row between">
@@ -70,7 +90,11 @@
     </view>
     <view class="wait-bar" aria-hidden="true"><view class="wait-fill" style="width:{{progress}}%"/></view>
     <view wx:if="{{redispatched}}" class="redispatch t-s" role="alert">原司机因故取消，正在为你重新派单</view>
-    <view class="muted t-s">{{checking?'正在确认接单结果…':'超时后可重新叫车'}}</view>
+    <view wx:if="{{checking}}" class="muted t-s">正在确认接单结果…</view>
+    <block wx:else>
+     <view wx:if="{{!connection}}" class="dispatch-status">{{searchRadius?'正在为您寻找 '+searchRadius+' 内的空车':'正在为您寻找附近空车'}}</view>
+     <view class="muted t-s">超时无人接单将自动结束，您可以重新叫车。</view>
+    </block>
     <view class="trip row t-l"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
     <view wx:if="{{destination}}" class="row wait-end muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{destination}}</text></view>
    </view>
@@ -85,7 +109,6 @@
     <view class="row wrap-text trip-stop"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
     <view wx:if="{{driverScore}}" class="muted t-s">司机评分 {{driverScore}}</view>
     <view wx:if="{{estimate}}" class="muted t-s">{{estimate}}</view>
-    <button wx:if="{{canShare}}" class="btn-text" open-type="share">分享行程给家人</button>
    </view>
    <view wx:elif="{{phase==='riding'}}" class="ride card enter">
     <view class="t-xl">{{title}}</view>
@@ -96,7 +119,6 @@
     </view>
     <view class="vehicle row between"><view class="grow"><plate-badge plate="{{plate}}"/><view class="muted wrap-text">{{model}}　{{driverName}}</view></view></view>
     <view wx:if="{{destination}}" class="row wait-end muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{destination}}</text></view>
-    <button class="btn-text" open-type="share">分享行程给家人</button>
    </view>
    <view wx:elif="{{phase==='done'}}" class="ride card enter">
     <view class="t-xl">{{title}}</view>
@@ -121,10 +143,15 @@
     <view class="muted wrap-text">{{expired?'本次叫车已超时。您可以更改上车点或重新叫车。':reason?'取消原因：'+reason:'如需用车，可以重新叫车。'}}</view>
     <view class="trip t-l">{{pickup}}</view>
    </view>
+   <block wx:if="{{canShare}}">
+    <button wx:if="{{shareState==='ready'}}" class="btn-text" open-type="share">分享行程给家人</button>
+    <button wx:elif="{{shareState==='failed'}}" class="btn-text" bindtap="retryShare">分享链接生成失败，点此重试</button>
+    <view wx:else class="muted t-s">正在准备分享链接…</view>
+   </block>
   </view>
   <view class="tray-actions {{connection||!pickup?'action-gap':''}}" wx:if="{{!blocked&&!locationOff&&!unnamed}}">
    <block wx:if="{{phase==='idle'}}">
-    <t-button class="book" block theme="primary" size="large" disabled="{{busy||!pickup||resolving}}" loading="{{busy}}" bind:tap="callTaxi" content="{{busy?'正在提交':'一键叫车'}}">
+    <t-button class="book" block theme="primary" size="large" disabled="{{busy||!pickup||resolving}}" loading="{{busy}}" bind:tap="callTaxi" content="{{busy?'正在提交':resolving?'正在定位上车点…':'一键叫车'}}">
      <view slot="suffix" wx:if="{{!busy&&pickup&&!resolving}}" class="book-arrow center" aria-hidden="true"><app-icon name="arrow" size="26px" color="var(--ink)"/></view>
     </t-button>
    </block>
@@ -139,11 +166,12 @@
     <button class="btn btn-primary grow" disabled="{{busy}}" bindtap="rate">{{busy?'正在提交…':'提交评价'}}</button>
    </view>
    <button wx:elif="{{phase==='done'}}" class="btn btn-primary" bindtap="home">返回首页</button>
-   <view wx:else class="row pair">
-    <button class="btn-text" disabled="{{busy}}" bindtap="home">更改地点</button>
+   <view wx:else class="row pair rebook">
+    <button class="btn btn-outline grow" disabled="{{busy}}" bindtap="home">更改地点</button>
     <button class="btn btn-primary grow" disabled="{{busy}}" bindtap="again">{{busy?'提交中…':'重新叫车'}}</button>
    </view>
   </view>
+ </view>
  </view>
 </view>
 <view wx:if="{{complaining}}" class="sheet-mask" bindtap="closeComplaint">

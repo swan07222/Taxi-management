@@ -12,7 +12,7 @@ import { call } from '../../services/device'
 import { signIn } from '../../services/session'
 import { Subscription } from '../../services/subscription'
 import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
-import { present } from './view'
+import { present, receipt } from './view'
 import type { Place } from '../../shared/domain/dispatch'
 
 export type { Phase } from './rules'
@@ -34,7 +34,10 @@ export class DriverController {
   private offers: Offer[] = []
   private spotlight = ''
   private current: Place | null = null
+  private gpsAt = 0
+  private pausedAt = Number(wx.getStorageSync(pauseKey)) || 0
   private updatedAt = 0
+  private lastCompleted = ''
   private visible = false
   private away = false
   alertUntil = 0
@@ -83,6 +86,7 @@ export class DriverController {
     return phaseOf(this.order, this.online, !!this.session?.driver?.paused)
   }
   private tick() {
+    if (this.phase === 'paused') return this.paint()
     if (this.phase !== 'listening') return
     const fresh = openOffers(this.offers, now())
     if (fresh.length < this.offers.length) {
@@ -106,6 +110,8 @@ export class DriverController {
         offers: listening ? this.offers : [],
         spotlight: listening ? this.spotlight : '',
         current: this.current,
+        gpsAt: this.gpsAt,
+        pausedAt: this.pausedAt,
         updatedAt: this.updatedAt,
         connection: this.connection,
         locationOff: this.locationOff,
@@ -188,6 +194,7 @@ export class DriverController {
     this.hide(booked || alert)
   }
   close() {
+    this.lastCompleted = ''
     this.hide()
     this.alerts.stop()
   }
@@ -215,7 +222,9 @@ export class DriverController {
         (point) => {
           if (this.epoch.stale(token)) return
           const moved = !this.current || distance(this.current, point) >= 30
+          this.gpsAt = Date.now()
           this.current = point
+          if (!moved && !this.locationOff && !this.connection) this.paint()
           if (moved) this.positionRevision++
           this.presenceLost = false
           if (moved || this.locationOff || this.connection) {
@@ -361,13 +370,16 @@ export class DriverController {
     if (!paused) this.alerts.prepare()
     await request('pause', { paused })
     // A long enough break restarts the fatigue reminder.
-    if (paused) wx.setStorageSync(pauseKey, Date.now())
-    else if (restedSince(wx.getStorageSync(pauseKey), Date.now())) this.startDuty(Date.now())
+    if (paused) {
+      this.pausedAt = Date.now()
+      wx.setStorageSync(pauseKey, this.pausedAt)
+    } else if (restedSince(wx.getStorageSync(pauseKey), Date.now())) this.startDuty(Date.now())
     this.clearOffers()
     if (paused) this.closeFeed()
     if (this.visible) await this.show()
   }
   async accept(id: string) {
+    const offer = this.offers.find((o) => o.id === id)
     this.alerts.quiet()
     const token = this.epoch.current
     let location: Place
@@ -381,6 +393,10 @@ export class DriverController {
       return
     }
     if (this.epoch.stale(token)) return
+    if (offer?.assignedUntil && (!this.assigned(id) || offer.assignedUntil <= now())) {
+      this.poller.soon()
+      return toast('指派已结束，请查看最新订单')
+    }
     const ticket = await request('accept', { id, location })
     // Confirmation the driver can feel without looking at the screen.
     if (ticket.status === 'accepted') wx.vibrateShort?.({ type: 'heavy' })
@@ -399,7 +415,15 @@ export class DriverController {
       ticket = await request('arrive', location ? { id, location } : { id })
     } else ticket = await request(action, action === 'complete' ? { id, extras } : { id })
     if (ticket.status === 'completed') {
-      toast('行程已结束，继续听单')
+      this.lastCompleted = id
+      this.view.render({ lastId: id, summary: null, showReceipt: true })
+      void request('get', { id })
+        .then((detail) => {
+          if (this.lastCompleted === id && detail.trip) this.view.render({ summary: receipt(detail.trip) })
+        })
+        .catch(() => {
+          /* The receipt links to order detail for retry. */
+        })
       this.order = null
       this.dropRoute()
     }
@@ -412,6 +436,9 @@ export class DriverController {
     if (this.visible) await this.show()
   }
   // 拒单: counts against the acceptance rate only when the call was assigned to this driver.
+  assigned(id: string) {
+    return openOffers(this.offers, now()).some((o) => o.id === id && !!o.assignedUntil)
+  }
   async decline(id: string, reason: string) {
     this.alerts.quiet()
     await request('decline', { id, reason })

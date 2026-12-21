@@ -22,6 +22,8 @@ export interface Session {
     // On duty but taking a break: no calls until resumed.
     paused?: boolean
     count: number
+    dailyFare?: number
+    dailyMeters?: number
     // Papers past or near their end date; expired papers block taking calls.
     papers?: { expired: DatedKind[]; expiring: DatedKind[] }
     score?: number
@@ -103,6 +105,7 @@ export interface Offer {
   note?: string
   // Assigned to this driver: answer by this time or the call passes on.
   assignedUntil?: number
+  answerSeconds?: number
 }
 export interface History {
   _id: string
@@ -110,7 +113,7 @@ export interface History {
   destinationAddress?: string
   createdAt: number
   status: Status
-  fare?: number
+  fare?: { total: number }
   complained?: boolean
 }
 export interface TicketView {

@@ -5,6 +5,7 @@
   "backgroundColor": "#ffffff",
   "backgroundColorTop": "#ffce1f",
   "usingComponents": {
+    "sos-dialog": "/components/sos-dialog/index",
     "holiday-scene": "/components/holiday-scene/index",
     "nav-bar": "/components/nav-bar/index",
     "status-strip": "/components/status-strip/index",

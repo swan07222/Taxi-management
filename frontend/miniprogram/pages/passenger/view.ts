@@ -48,7 +48,7 @@ export function present(input: {
   destination: Place | null
   available: number | null
   resolving: boolean
-  locationOff: boolean
+  locationFailure: 'denied' | 'unavailable' | null
   recent: Place[]
   spots?: Spot[]
 }) {
@@ -76,7 +76,7 @@ export function present(input: {
     title,
     blocked: session.blocked,
     announcement: phase === 'idle' ? session.announcement : '',
-    pickup: resolving ? '正在获取地址…' : pickup?.name || '',
+    pickup: resolving ? '正在定位上车点…' : pickup?.name || '',
     destination: destination?.name || '',
     resolving,
     nearby:
@@ -86,13 +86,15 @@ export function present(input: {
           ? '附近 ' + meters(session.radius) + '内有 ' + available + ' 辆空车'
           : '附近暂无空车，仍可叫车',
     available,
+    searchRadius: phase === 'calling' && session.radius > 0 ? meters(session.radius) : '',
     ...(order && phase === 'calling' ? waitingTimes(order) : {}),
     plate: d?.plate || '',
     driverName: d?.name || '',
     model: d?.model || '',
     away: d?.location && start && phase === 'matched' ? meters(distance(d.location, start)) : '',
     expired: order?.status === 'expired',
-    locationOff: input.locationOff && !pickup && phase === 'idle',
+    locationOff: !!input.locationFailure && !pickup && phase === 'idle',
+    locationDenied: input.locationFailure === 'denied' && !pickup && phase === 'idle',
     recent: phase === 'idle' && !destination ? input.recent.map((p) => p.name) : [],
     step: phase === 'matched' ? 0 : phase === 'arrived' ? 1 : 2,
     spots: phase === 'idle' ? (input.spots || []).map((p) => p.name) : [],
@@ -112,8 +114,6 @@ export function present(input: {
     rated: !!order?.rated,
     complained: !!order?.complained,
     canShare: phase === 'matched' || phase === 'arrived' || phase === 'riding',
-    // SOS is offered only while a trip is under way, from the call to drop-off.
-    showSos: phase === 'calling' || phase === 'matched' || phase === 'arrived' || phase === 'riding',
     redispatched: phase === 'calling' && !!order?.redispatched,
     canContact: phase === 'done' && canContact(order, now()),
     reason: order?.reason && order.cancelBy === 'driver' ? order.reason : '',

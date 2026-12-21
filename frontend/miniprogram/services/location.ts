@@ -7,6 +7,16 @@ export async function position(driver = false): Promise<Place> {
   const p = await deadline(wx.getLocation({ type: 'gcj02' }), 12000)
   return { latitude: p.latitude, longitude: p.longitude, name: '当前位置' }
 }
+// A failed GPS fix alone doesn't mean WeChat permission was denied.
+export async function locationDenied(): Promise<boolean> {
+  if (simulator) return false
+  try {
+    const { authSetting } = await deadline(wx.getSetting({}), 2000)
+    return authSetting['scope.userLocation'] === false
+  } catch {
+    return false
+  }
+}
 // Name a point through the server-side map key. Falls back to a generic label.
 async function resolveAddress(location: Place): Promise<Place> {
   const info = await request('reverse', { location }).catch(() => ({ address: '' }))
@@ -19,10 +29,13 @@ export async function address(): Promise<Place> {
   return resolveAddress(await position())
 }
 // Search for a place. The simulator offers its sample places instead of the map picker.
-export async function choose(): Promise<Place> {
+export async function choose(kind: 'pickup' | 'destination' = 'pickup'): Promise<Place> {
   if (simulator) {
     const list = simulator.places.slice(0, 6)
-    const { tapIndex } = await wx.showActionSheet({ itemList: list.map((p) => p.name) })
+    const { tapIndex } = await wx.showActionSheet({
+      alertText: kind === 'pickup' ? '选择上车地点' : '选择目的地',
+      itemList: list.map((p) => p.name),
+    })
     return list[tapIndex]
   }
   const p = await wx.chooseLocation({})

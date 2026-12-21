@@ -25,7 +25,13 @@ psql -X -v ON_ERROR_STOP=1 -f backend/database/009_trips_and_service.sql
 psql -X -v ON_ERROR_STOP=1 -f backend/database/010_trip_metering.sql
 psql -X -v ON_ERROR_STOP=1 -f backend/database/011_dispatch_fixes.sql
 psql -X -v ON_ERROR_STOP=1 -f backend/database/012_staff_scope.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/013_review_fixes.sql
+psql -X -v ON_ERROR_STOP=1 -f backend/database/014_alert_response.sql
 ~~~
+
+Apply 014 before deploying the new orders and admin functions. Deploy the console with the admin function because closing an alert now requires an explicit claim and resolution. Refresh open console tabs. Ensure at least one on-duty role has platform-wide scope and both `alerts` and `sensitive`. An SOS without an area goes to the platform-wide queue. Only staff with both permissions can reveal the callback number and coordinates, and each reveal creates an audit entry.
+
+For live console alerts, configure the admin function with the same server-only `REALTIME_SECRET` as the live gateway and orders function. Set `VITE_ADMIN_REALTIME_URL` to the gateway's public `wss://` URL ending in `/live` when building the console. Permit this origin in the site's connect policy. Forward the WebSocket protocol header through the proxy and exclude it from logs because it carries a short-lived, single-use ticket. The gateway sends a change signal. The console reads the queue again through its authenticated API. With push disabled, disconnected or beyond the gateway limit of 30 area channels, the console still polls every five seconds while running. Browser background throttling can delay updates.
 
 Version 009 adds the 行程中 (riding) order status, metered trips and fares, ratings, tickets (complaints, appeals, fare disputes), risk alerts, areas and common pickup points, announcements targeting, the data dictionary, app versions, the blacklist, call recordings, maintenance jobs, staff roles and the staff login history. It is additive. Apply it, then deploy both functions and the console together: older clients cannot board a passenger, and the new driver app needs `board` before `complete`. Roles now live in `jdl."staffRoles"`. The migration seeds the four built-in roles with their old scope plus the new screens. Owners edit roles in 账号与角色. A role made of console sections can also be limited to areas, which limits the orders and drivers that role sees.
 
@@ -70,7 +76,7 @@ Use [.env.example](../.env.example) as a reference when provisioning the variabl
 | --- | --- | --- |
 | orders, admin, realtime | DATABASE_URL | Service-specific postgresql://user:password@host:5432/database without URL options. Encode credentials. Remote connections verify TLS. Use PG_CA_PEM for a private CA. |
 | orders, admin, realtime | PG_POOL_MAX | Optional positive integer per instance. Defaults to 4. Budget across all function instances and leave room for maintenance and a dedicated LISTEN session per gateway replica. Keep the gateway on a session connection if the functions use transaction pooling. |
-| orders, realtime | REALTIME_SECRET | Shared random key of at least 32 bytes, independent of SMS and staff keys. |
+| orders, realtime, admin (live SOS) | REALTIME_SECRET | Shared random key of at least 32 bytes, independent of SMS and staff keys. |
 | realtime | REDIS_URL | Private rediss:// URL with credentials. Only used to expire spent ticket IDs. |
 | realtime | APP_ENV, PORT | Set prod and the internal HTTP port, default 8080. |
 | orders | APP_ENV | Set `prod` for public release. Only `dev` allows the development SMS provider. Use `review` only in isolated reviewer environments. |

@@ -1,4 +1,4 @@
-const { authorize, roleOf, redact, inScope, scoped } = require('./operations')
+const { deny, authorize, roleOf, redact, inScope, scoped } = require('./operations')
 const { dispatchFlags, assignCandidates } = require('./orderops')
 const {
   authenticate,
@@ -26,7 +26,17 @@ const content = require('./content')
 
 // Read-only actions besides the generic lists in lists.js. Readers of area-bound records get
 // the role so a role limited to some areas sees only those.
+async function areaOptions(db, input, role) {
+  return {
+    global: !role.scope.length,
+    items: (await rules.areas(db)).items
+      .filter((a) => !role.scope.length || role.scope.includes(a._id))
+      .map(({ _id, name, kind, enabled }) => ({ _id, name, kind, enabled })),
+  }
+}
 const readers = {
+  driverAreas: areaOptions,
+  orderAreas: areaOptions,
   dispatch: (db, input, role) => dispatch(db, Date.now(), input.bounds, role.scope),
   assignCandidates: (db, input, role) => assignCandidates(db, input, role),
   dashboard: (db, input, role) => dashboard(db, Date.now(), role.scope),
@@ -45,6 +55,13 @@ const readers = {
   areas: (db) => rules.areas(db),
   spots: (db) => rules.spots(db),
   hotSpots: (db, input, role) => rules.hotSpots(db, Date.now(), role.scope),
+  // Publishing needs a scoped destination list, not access to the polygon editor.
+  announcementAreas: async (db, input, role) => ({
+    global: !role.scope.length,
+    items: (await rules.areas(db)).items
+      .filter((a) => !role.scope.length || role.scope.includes(a._id))
+      .map(({ _id, name }) => ({ _id, name })),
+  }),
   announcements: (db, input) => content.announcements(db, input),
   dictionary: (db) => content.dictionary(db),
   versions: (db, input) => content.versions(db, input),
@@ -53,10 +70,31 @@ const readers = {
 }
 
 // Badge counts for the console menu. Each is 0 for a section the role cannot open.
-async function pendingCount(db, role) {
+async function pendingCount(db, role, includeIds) {
   const can = (section) => role.permissions.includes(section)
   const open = (kind) => scoped(db, role, { handled: false, ...(kind ? { kind } : {}) })
+  const calls =
+    includeIds && can('alerts')
+      ? await db.find(
+          'alerts',
+          scoped(db, role, {
+            kind: 'sos',
+            handled: false,
+            responseState: db.command.in(['open', 'escalated']),
+          }),
+          {
+            fields: ['_id', 'responseState', 'respondedAt'],
+            sort: [['createdAt', 'desc']],
+            limit: 500,
+          },
+        )
+      : undefined
   return {
+    ...(calls
+      ? {
+          unacknowledged: calls.map((c) => c._id + ':' + (c.respondedAt || 0)),
+        }
+      : {}),
     pending: can('applications') ? await db.count('drivers', scoped(db, role, { status: 'pending' })) : 0,
     alerts: can('alerts') ? await db.count('alerts', open()) : 0,
     sos: can('alerts') ? await db.count('alerts', open('sos')) : 0,
@@ -202,10 +240,37 @@ async function handleAdmin(db, auth, input) {
   requireSession(admin, session)
   // An account given a new password must replace it before anything else.
   if (admin.mustChangePassword === true) requireValue(false, '请先修改初始密码')
-  if (action === 'pendingCount') return pendingCount(db, await roleOf(db, admin))
+  if (action === 'pendingCount') return pendingCount(db, await roleOf(db, admin), input.includeIds === true)
   const role = await authorize(db, admin, action)
   if (Object.hasOwn(readers, action)) return readers[action](db, input, role)
   switch (action) {
+    case 'sosTicket': {
+      const secret = process.env.REALTIME_SECRET
+      if (!secret || Buffer.byteLength(secret) < 32 || role.scope.length > 30) return { ticket: '' }
+      const channels = role.scope.length ? role.scope.map((id) => 'sos:' + id) : ['sos']
+      return {
+        ticket: require('jsonwebtoken').sign({ channels, browser: true }, secret, {
+          audience: 'jdl-live',
+          jwtid: require('node:crypto').randomUUID(),
+          expiresIn: 120,
+        }),
+      }
+    }
+    case 'sosContact': {
+      if (!role.permissions.includes('sensitive')) throw deny()
+      const row = await db.read('alerts', value(id, 100))
+      requireValue(row && row.kind === 'sos' && !row.handled, '求助不存在或已处理')
+      inScope(role, row.areaId)
+      const reporter = risk.reporterOf(row)
+      const driver = reporter === 'driver'
+      const reporterId = reporter && (driver ? row.driverId : row.passengerOpenid)
+      const person = reporterId && (await db.read(driver ? 'drivers' : 'users', reporterId))
+      const match = /（(-?\d{1,3}\.\d{5}),(-?\d{1,2}\.\d{5})）$/.exec(row.detail)
+      const point =
+        match && Math.abs(+match[1]) <= 180 && Math.abs(+match[2]) <= 90 ? match[2] + ',' + match[1] : ''
+      await log(db, admin._id, action, id)
+      return { phone: /^1\d{10}$/.test(person?.phone || '') ? person.phone : '', point }
+    }
     case 'driverDetail':
     case 'applicantDetail':
       return driverDetail(db, admin, role, id, action)

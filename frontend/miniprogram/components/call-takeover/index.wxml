@@ -4,7 +4,7 @@
    <view class="ct-wave row" aria-hidden="true"><view class="ct-bar"/><view class="ct-bar ct-mid"/><view class="ct-bar ct-tall"/><view class="ct-bar ct-mid"/><view class="ct-bar"/></view>
    <text class="t-xl">{{offer.assigned?'平台为你指派了订单':'附近有人叫车'}}</text>
   </view>
-  <text class="t-s muted">{{offer.age}}</text>
+  <text class="t-s muted">{{sound?'':'仅振动 · '}}{{offer.age}}</text>
  </view>
  <scroll-view class="ct-body" scroll-y>
   <view class="ct-route">
@@ -26,8 +26,8 @@
   </view>
   <view wx:if="{{offer.estimate}}" class="ct-extra t-l">全程约 {{offer.estimate}}</view>
   <view wx:if="{{offer.note}}" class="ct-extra muted wrap-text">乘客备注：{{offer.note}}</view>
- </scroll-view>
  <map wx:if="{{area}}" class="ct-map" latitude="{{area.latitude}}" longitude="{{area.longitude}}" markers="{{area.markers}}" include-points="{{area.points}}" scale="16" enable-scroll="{{false}}" enable-zoom="{{false}}" aria-label="乘客上车地点"/>
+ </scroll-view>
  <view class="ct-actions">
   <view class="ct-clock row between">
    <text class="muted">{{offer.assigned?'剩余应答时间':'剩余抢单时间'}}</text><text class="t-xl num {{offer.urgent?'ct-urgent':''}}">{{offer.remaining}}</text>

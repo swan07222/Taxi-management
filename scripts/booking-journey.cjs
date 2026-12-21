@@ -63,6 +63,8 @@ module.exports = async function booking({ screen, input, tap, check, destination
   await swap()
   await rider('done')
   await tap('.btn-primary')
+  await check((s) => s.rated && !s.busy, 'rating submitted')
+  await tap('.tray-actions .btn-primary')
   await rider('idle')
   await tap('.nav-icon')
   await screen('account', (s) => s.ready && !s.page && s.role === 'passenger', 'profile')

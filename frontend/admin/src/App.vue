@@ -22,12 +22,59 @@ import {
   VehicleIcon,
 } from 'tdesign-icons-vue-next'
 import { groupStarts, sections, type Section } from './columns'
-import { can, mustChangePassword } from './api'
+import { username, can, mustChangePassword } from './api'
 import PasswordDialog from './views/PasswordDialog.vue'
 import AskDialog from './components/AskDialog.vue'
 import Brand from './Brand.vue'
-import { alerts, busy, pending, refreshPending, signOut, sos, stopFlash } from './session'
+import {
+  quickFind,
+  subscribeSos,
+  connected,
+  busy,
+  counts,
+  countFailed,
+  refreshPending,
+  signOut,
+  sos,
+} from './session'
 const menus = computed(() => Object.entries(sections).filter(([key]) => can(key)) as [Section, string][])
+const directory = ref<HTMLDialogElement>()
+const search = ref(''),
+  category = ref('')
+const groups = [
+  ['运营', 'dashboard', 'dispatch'],
+  ['人员', 'applications', 'drivers', 'passengers'],
+  ['订单与客服', 'orders', 'tickets', 'alerts', 'feedback'],
+  ['业务配置', 'rules', 'areas', 'announcements', 'settings'],
+  ['系统', 'staff', 'system', 'logs'],
+]
+const visibleGroups = computed(() =>
+  groups
+    .map(([label, ...keys]) => ({
+      label,
+      links: menus.value.filter(([key, title]) => keys.includes(key) && title.includes(search.value)),
+    }))
+    .filter((g) => g.links.length),
+)
+const targets = computed(() =>
+  Object.entries({
+    orders: '订单编号',
+    drivers: '姓名、车牌或电话',
+    passengers: '乘客手机号',
+    tickets: '工单编号',
+  }).filter(([key]) => can(key)),
+)
+function openDirectory() {
+  category.value = ''
+  search.value = ''
+  directory.value?.showModal()
+}
+function lookup() {
+  if (category.value && search.value) {
+    quickFind(category.value, search.value)
+    directory.value?.close()
+  }
+}
 const icons = {
   dashboard: DashboardIcon,
   dispatch: MapLocationIcon,
@@ -65,27 +112,47 @@ function revealCurrentPage() {
   }
 }
 watch(() => route.path, revealCurrentPage, { flush: 'post' })
-// Counts refresh on every page change, every 60 s, and every 15 s while an SOS call is open.
+watch(
+  () => shell.value && can('alerts') && !mustChangePassword.value,
+  (enabled, _, cleanup) => {
+    if (enabled) {
+      const stop = subscribeSos()
+      if (stop) cleanup(stop)
+    }
+  },
+  { immediate: true },
+)
 let badgeTimer = 0
 async function poll() {
   window.clearTimeout(badgeTimer)
-  if (!document.hidden) await refreshPending()
+  if (!document.hidden || can('alerts')) await refreshPending()
   // Another poll may have started meanwhile; keep a single timer.
   window.clearTimeout(badgeTimer)
-  badgeTimer = window.setTimeout(poll, sos.value > 0 ? 15000 : 60000)
+  badgeTimer = window.setTimeout(poll, can('alerts') ? 5000 : 60000)
 }
 watch(() => route.fullPath, poll, { immediate: true })
-// Looking at 异常提醒 acknowledges the flashing title; the banner stays until the calls are handled.
-watch(
-  () => route.path === '/alerts' && sos.value > 0,
-  (seen) => seen && stopFlash(),
-)
+function foreground() {
+  if (!document.hidden) void poll()
+}
+function menuLabel(key: Section, text: string) {
+  if (key !== 'applications' && key !== 'alerts') return text
+  if (!counts.value) return text + '，待处理数量未知'
+  const value =
+    key === 'applications'
+      ? counts.value.pending + ' 条待审核'
+      : counts.value.alerts + ' 条待处理，其中 ' + sos.value + ' 条紧急求助'
+  return text + '，' + value + (countFailed.value ? '，数据可能已过时' : '')
+}
+// Clicking the banner again must reset filters and paging even at the same URL.
+const queueRevision = ref(0)
 onMounted(() => {
+  document.addEventListener('visibilitychange', foreground)
   revealCurrentPage()
   window.addEventListener('resize', revealCurrentPage)
 })
 onUnmounted(() => {
   window.clearTimeout(badgeTimer)
+  document.removeEventListener('visibilitychange', foreground)
   window.removeEventListener('resize', revealCurrentPage)
 })
 </script>
@@ -102,33 +169,84 @@ onUnmounted(() => {
         <LogoutIcon aria-hidden="true" />退出登录
       </button>
     </div>
-    <nav ref="navigation" aria-label="后台导航">
-      <router-link
-        v-for="[key, text] in menus"
-        :key="key"
-        :to="'/' + key"
-        active-class="selected"
-        :class="{ group: groupStarts.has(key) }"
-        :aria-label="text"
-      >
-        <component :is="icons[key]" aria-hidden="true" />
-        {{ text }}<span v-if="key === 'applications' && pending" class="badge">{{ pending }}</span
-        ><span v-if="key === 'alerts' && sos" class="badge" :title="sos + ' 条紧急求助未处理'">{{ sos }}</span
-        ><span v-else-if="key === 'alerts' && alerts" class="badge quiet" :title="alerts + ' 条异常待处理'">{{
-          alerts
-        }}</span>
-      </router-link>
+    <nav aria-label="后台导航">
+      <button class="find-menu" @click="openDirectory">菜单与搜索</button>
+      <div class="links" ref="navigation">
+        <router-link
+          v-for="[key, text] in menus"
+          :key="key"
+          :to="'/' + key"
+          active-class="selected"
+          :class="{ group: groupStarts.has(key) }"
+          :aria-label="menuLabel(key, text)"
+        >
+          <component :is="icons[key]" aria-hidden="true" />
+          {{ text
+          }}<span v-if="key === 'applications' && counts?.pending" class="badge">{{ counts.pending }}</span
+          ><span v-if="key === 'alerts' && sos" class="badge" :title="sos + ' 条紧急求助未处理'">{{
+            sos
+          }}</span
+          ><span
+            v-else-if="key === 'alerts' && counts?.alerts"
+            class="badge quiet"
+            :title="counts.alerts + ' 条异常待处理'"
+            >{{ counts.alerts }}</span
+          >
+        </router-link>
+      </div>
     </nav>
+    <dialog ref="directory" class="directory" @close="search = ''">
+      <header>
+        <h2>菜单与搜索</h2>
+        <button @click="directory?.close()">关闭</button>
+      </header>
+      <form class="tools" @submit.prevent="lookup">
+        <select aria-label="搜索范围" v-model="category" @change="search = ''">
+          <option value="">查找菜单</option>
+          <option v-for="[key, label] in targets" :key="key" :value="key">{{ label }}</option>
+        </select>
+        <input
+          autofocus
+          aria-label="搜索内容"
+          :placeholder="targets.find(([key]) => key === category)?.[1] || '输入菜单名称'"
+          v-model.trim="search"
+          :maxlength="category === 'passengers' ? 11 : category === 'drivers' ? 30 : 100"
+        />
+        <button v-if="category" :disabled="!search" type="submit">搜索</button>
+      </form>
+      <template v-if="!category">
+        <p v-if="!visibleGroups.length">未找到匹配菜单</p>
+        <section v-for="group in visibleGroups" :key="group.label">
+          <h3>{{ group.label }}</h3>
+          <router-link
+            v-for="[key, label] in group.links"
+            :key="key"
+            :to="'/' + key"
+            @click="directory?.close()"
+            >{{ label }}</router-link
+          >
+        </section>
+      </template>
+    </dialog>
     <main class="work">
-      <router-link
-        v-if="sos && route.path !== '/alerts'"
-        to="/alerts?kind=sos"
-        class="sos-banner"
-        role="alert"
+      <small v-if="can('alerts')" class="live-status"
+        >{{ connected ? '求助实时连接正常' : '求助提醒每 5 秒轮询' }} · {{ username }}</small
       >
-        <ErrorTriangleIcon aria-hidden="true" />有 {{ sos }} 条紧急求助未处理，请立即查看并联系乘客和司机 →
-      </router-link>
-      <router-view :key="route.fullPath" />
+      <p v-if="countFailed" role="alert">
+        {{ counts ? '待处理数量更新失败，显示上次结果' : '暂时无法获取待处理数量' }}
+        <button type="button" @click="poll">重试</button>
+      </p>
+      <div v-if="can('alerts') && sos" class="sos-notice" role="alert">
+        <router-link
+          to="/alerts?kind=sos"
+          class="sos-banner"
+          @click="route.fullPath === '/alerts?kind=sos' && queueRevision++"
+        >
+          <ErrorTriangleIcon aria-hidden="true" />{{ countFailed ? '上次记录' : '有' }}
+          {{ sos }} 条紧急求助未处理，请立即查看并联系求助人 →
+        </router-link>
+      </div>
+      <router-view :key="route.fullPath + ':' + queueRevision" />
     </main>
     <PasswordDialog ref="password" />
   </div>

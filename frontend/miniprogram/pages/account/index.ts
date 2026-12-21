@@ -97,6 +97,7 @@ Page({
       tone: string
       time: string
       end: string
+      fare: string
     }[],
   },
   onLoad({ page, id }) {
@@ -269,6 +270,7 @@ Page({
             tone: tone(o),
             time: new Date(o.createdAt).toLocaleString('zh-CN'),
             end: o.destinationAddress || '',
+            fare: o.status === 'completed' && typeof o.fare?.total === 'number' ? yuan(o.fare.total) : '',
           })),
         ],
       })
