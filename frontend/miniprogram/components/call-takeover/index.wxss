@@ -29,6 +29,12 @@
 }
 .ct-route { padding: 5vh var(--edge) 16px; }
 .ct-with-map .ct-route { padding-top: 20px; }
+/* With a map, the address takes only the room it needs and the map fills the rest. */
+.ct-with-map .ct-body {
+  flex: none;
+  height: auto;
+  max-height: 46%;
+}
 .ct-origin, .ct-end {
   position: relative;
   padding-left: 26px;
