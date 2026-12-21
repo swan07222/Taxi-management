@@ -113,10 +113,23 @@ test('production checks reject a mismatched policy, dev SMS and an invalid provi
     ADMIN_TOKEN_SECRET: 'y'.repeat(32),
     ADMIN_ORIGIN: 'https://admin.example.invalid',
     TERMS_VERSION: 'v1',
+    PAPER_STORAGE_ROOT: 'cloud://test.bucket',
     ACCEPT_TEMPLATE_ID: 'booking',
     ACCEPT_TEMPLATE_FIELDS: '{"thing1":"plate"}',
   }
   assert.deepEqual(preflight(client, env), [])
+  assert.ok(preflight({ ...client, templates: { accepted: 'wrong' } }, env).includes('ACCEPT_TEMPLATE_ID'))
+  assert.ok(
+    preflight({ ...client, templates: { accepted: 'booking', arrived: 'booking' } }, env).includes(
+      'Duplicate template IDs',
+    ),
+  )
+  assert.ok(
+    preflight(
+      { ...client, templates: { accepted: 'booking', closed: 'end' } },
+      { ...env, CLOSED_TEMPLATE_ID: 'end', CLOSED_TEMPLATE_FIELDS: '{"thing1":"unknown"}' },
+    ).includes('CLOSED_TEMPLATE_FIELDS'),
+  )
   assert.ok(preflight(null, env).includes('TERMS_VERSION'))
   assert.ok(preflight({ ...client, termsVersion: 42 }, env).includes('TERMS_VERSION'))
   assert.deepEqual(preflight(client, { ...env, TEST_CODE: 'fixture' }), ['TEST_PHONE/TEST_CODE'])

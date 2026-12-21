@@ -41,6 +41,7 @@ test('staff snapshot shows only available location data and hides expired calls 
       order,
       { ...order, status: 'arrived' },
       { ...order, status: 'accepted' },
+      { ...order, status: 'riding' },
       { ...order, status: 'completed' },
       { ...order, expiresAt: now },
     ],
@@ -49,7 +50,7 @@ test('staff snapshot shows only available location data and hides expired calls 
   assert.deepEqual(
     data.points.map((p) => p.kind),
     // A driver on a break (presence online: false) still shows, greyed as paused.
-    ['free', 'busy', 'paused', 'pending', 'arrived', 'accepted'],
+    ['free', 'busy', 'paused', 'pending', 'arrived', 'accepted', 'riding'],
   )
   assert.equal(data.points[2].paused, true)
   assert.equal(data.points[0].latitude, car.latitude)

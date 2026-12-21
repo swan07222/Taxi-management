@@ -50,6 +50,16 @@ function tripRepo(order) {
   }
 }
 
+test('record computes each new leg once and keeps its fractional metres', async (t) => {
+  const order = { id: 'trip', status: 'riding', route: [[129, 42, 0]], tripMeters: 12.5 }
+  const repo = tripRepo(order)
+  const arcs = t.mock.method(Math, 'asin')
+  await record(repo, order, at(1), 10000)
+  assert.equal(order.route.length, 2)
+  assert.ok(Math.abs(order.tripMeters - 123.694927) < 0.00001)
+  assert.equal(arcs.mock.callCount(), 1)
+})
+
 test('the running distance never drops when a long route is thinned, and neither does the fare', async () => {
   const start = Date.parse('2026-01-01T12:00:00+08:00')
   const order = { id: 'o1', status: 'riding', boardedAt: start, route: [], fareRule: defaultFareRule }

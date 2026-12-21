@@ -55,3 +55,12 @@ test('a break of 20 minutes or more restarts the fatigue clock', () => {
   assert.equal(rules.restedSince(0, at), true)
   assert.equal(rules.restedSince(undefined, at), true)
 })
+
+test('a failed refresh is classified before the page reacts', () => {
+  const state = { hasOrder: false, listening: true, outdated: false }
+  assert.deepEqual(rules.refreshFailure('FORBIDDEN', { ...state, hasOrder: true }), { kind: 'reassigned' })
+  assert.deepEqual(rules.refreshFailure('NETWORK', { ...state, outdated: true }), { kind: 'ignore' })
+  assert.deepEqual(rules.refreshFailure('STATE_CHANGED', state), { kind: 'show', retry: true, leave: '' })
+  assert.equal(rules.refreshFailure('TERMS_REQUIRED', state).leave, '/pages/entry/index')
+  assert.equal(rules.refreshFailure('DRIVER_REVOKED', state).leave, '/pages/passenger/index')
+})

@@ -51,6 +51,15 @@ test('live tickets can only wake their own audience once per handshake', { timeo
   const browser = (token) =>
     new WebSocket('ws://127.0.0.1:' + live.server.address().port + '/live', ['jdl-admin', token])
   await assert.rejects(once(browser(key), 'open'), /401/)
+  for (const channels of [[], ['sos', 'sos'], ['sos', 'order:owned'], ['sos', null]]) {
+    const invalid = jwt.sign({ browser: true, channels }, secret, {
+      audience: 'jdl-live',
+      jwtid: 'invalid',
+      expiresIn: 60,
+    })
+    await assert.rejects(once(browser(invalid), 'open'), /401/)
+    assert.equal(seen.has('invalid'), false)
+  }
   const admin = browser(signed)
   await once(admin, 'open')
   const alert = once(admin, 'message')

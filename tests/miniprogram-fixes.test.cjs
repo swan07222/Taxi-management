@@ -152,6 +152,26 @@ test('empty token can be retried and a finished trip never shares its cached tok
   assert.equal(await c.share(), '')
 })
 
+test('malformed share replies allow a retry without issuing duplicate requests', async (t) => {
+  const shares = deferred()
+  t.mock.method(api, 'request', async (action) => {
+    assert.equal(action, 'share')
+    return shares.next()
+  })
+  const { c, data } = passenger(t)
+  c.order = ride('a')
+  const first = c.share()
+  assert.equal(c.share(), first)
+  shares.list[0].resolve({ token: 7 })
+  assert.equal(await first, '')
+  assert.equal(data.shareState, 'failed')
+  const retry = c.share()
+  shares.list[1].resolve({ token: ' valid ' })
+  assert.equal(await retry, 'valid')
+  assert.equal(c.currentShareToken, 'valid')
+  assert.equal(shares.list.length, 2)
+})
+
 test('a new booking drops the old trip share link and rating form, even mid-request', async (t) => {
   let id = 'a'
   const shares = deferred()
@@ -179,6 +199,39 @@ test('a new booking drops the old trip share link and rating form, even mid-requ
   assert.equal(c.shareToken, 'new')
   assert.equal(await c.share(), 'new')
   assert.equal(shares.list.length, 2)
+})
+
+test('changing the pickup drops its notice immediately, even if availability fails or arrives late', async (t) => {
+  const login = { ...session, announcement: 'global' }
+  const replies = deferred()
+  t.mock.method(api, 'request', async (action) => {
+    if (action === 'login') return login
+    if (action === 'availability') return replies.next()
+    if (action === 'spots') return [elsewhere]
+    return { address: '广场' }
+  })
+  const { c, data } = passenger(t)
+  await c.show()
+  const first = c.refresh()
+  replies.list[0].resolve({ available: 1, announcement: 'area A' })
+  await first
+  assert.equal(data.announcement, 'area A')
+  assert.equal(login.announcement, 'global')
+  const late = c.refresh()
+  c.pickSpot(0)
+  assert.equal(data.announcement, 'global')
+  replies.list[1].resolve({ available: 1, announcement: 'stale' })
+  await late
+  const failed = c.refresh()
+  replies.list[2].reject(new Error('offline'))
+  await failed
+  assert.equal(data.announcement, 'global')
+  const second = c.refresh()
+  replies.list[3].resolve({ available: 2, announcement: 'area B' })
+  await second
+  assert.equal(data.announcement, 'area B')
+  await c.moved(location)
+  assert.equal(data.announcement, 'global')
 })
 
 test('recommended spots are kept only for the pickup they were asked for and retried after a failure', async (t) => {
@@ -484,7 +537,7 @@ test('a search with no configured radius makes no distance claim', () => {
 
 test('the passenger map always offers SOS and requires a choice before alerting or dialling', async (t) => {
   const template = require('node:fs').readFileSync('frontend/miniprogram/pages/passenger/index.wxml', 'utf8')
-  const buttons = template.match(/<button\b[^>]*bindtap="sos"[^>]*>SOS<\/button>/g)
+  const buttons = template.match(/<button\b[^>]*bindtap="sos"[^>]*>紧急求助<\/button>/g)
   assert.equal(buttons?.length, 1)
   assert.match(buttons[0], /aria-label="紧急求助"/)
   assert.doesNotMatch(buttons[0], /wx:if|wx:elif|hidden|disabled/)
@@ -513,12 +566,86 @@ test('the passenger map always offers SOS and requires a choice before alerting 
 
   page.sos()
   await decide('notify')
-  assert.deepEqual(sent, [['sos', { id: undefined, location: { ...location, name: '当前位置' } }]])
+  await flush()
+  assert.equal(sent.length, 2)
+  assert.equal(sent[0][1].id, undefined)
+  assert.equal(sent[0][1].incidentId, sent[1][1].incidentId)
+  assert.deepEqual(sent[1][1].location, { ...location, name: '当前位置' })
   assert.deepEqual(dialled, [])
   page.sos()
   await Promise.all([decide('call'), decide('call')])
   assert.deepEqual(dialled, ['110'])
+  await flush()
+  assert.equal(sent.length, 4)
+  assert.notEqual(sent[0][1].incidentId, sent[2][1].incidentId)
+  assert.equal(sent[2][1].incidentId, sent[3][1].incidentId)
+})
+
+test('both roles send before GPS resolves and a late fix keeps the original trip and confirmation', async (t) => {
+  const sent = []
+  t.mock.method(api, 'request', async (action, input) => {
+    assert.equal(action, 'sos')
+    sent.push(input)
+    return { received: true }
+  })
+  const fixes = deferred()
+  wx.getLocation = fixes.next
+  for (const c of [passenger(t).c, new DriverController({ render: noop, leave: assert.fail })]) {
+    c.order = ride('trip', 'riding')
+    const start = sent.length
+    const sending = c.sos()
+    await flush()
+    assert.equal(sent.length, start + 1)
+    assert.ok(sent[start].incidentId)
+    c.order = ride('replacement')
+    fixes.list.at(-1).resolve(location)
+    await sending
+    await flush()
+    assert.equal(sent.length, start + 2)
+    assert.equal(sent.at(-1).id, 'trip')
+    assert.equal(sent.at(-1).incidentId, sent[start].incidentId)
+    assert.equal(sent.at(-1).freshFix, true)
+    assert.equal(sent.at(-1).location.latitude, location.latitude)
+  }
+})
+
+test('a lost SOS reply retries the same ID even after switching trips', async (t) => {
+  const sent = []
+  const { c } = passenger(t)
+  c.order = ride('original')
+  wx.getLocation = async () => {
+    throw Error('no GPS')
+  }
+  t.mock.method(api, 'request', async (action, input) => {
+    assert.equal(action, 'sos')
+    sent.push(input)
+    if (sent.length === 1) {
+      c.order = ride('new')
+      throw Error('reply lost')
+    }
+    return { received: true }
+  })
+  assert.equal(await c.sos(), true)
   assert.equal(sent.length, 2)
+  assert.equal(sent[0].id, 'original')
+  assert.ok(sent[0].incidentId)
+  assert.deepEqual(sent[1], sent[0])
+})
+
+test('an SOS acknowledgement wins over a failed location update and an out-of-order reply', async (t) => {
+  const { c } = passenger(t)
+  const first = Promise.withResolvers()
+  let updateFirst = true
+  t.mock.method(api, 'request', async (_, input) => {
+    if (updateFirst) return input.freshFix ? { received: true } : first.promise
+    if (input.freshFix) throw Error('GPS upload failed')
+    return { received: true }
+  })
+  assert.equal(await c.sos(), true)
+  first.resolve({ received: true })
+  updateFirst = false
+  assert.equal(await c.sos(location), true)
+  await flush()
 })
 
 test('passenger SOS links only an active trip and still sends without GPS', async (t) => {
@@ -527,12 +654,14 @@ test('passenger SOS links only an active trip and still sends without GPS', asyn
   const { c } = passenger(t)
   c.order = ride('active', 'riding')
   await c.sos()
+  await flush()
   c.order = ride('ended', 'completed')
   wx.getLocation = async () => {
     throw new Error('denied')
   }
   await c.sos()
   assert.deepEqual(sent, [
+    ['sos', 'active', undefined],
     ['sos', 'active', { ...location, name: '当前位置' }],
     ['sos', undefined, undefined],
   ])
@@ -547,7 +676,11 @@ test('the driver emergency button alerts staff with the trip and position like t
   const c = new DriverController({ render: noop, leave: assert.fail })
   c.order = ride('a', 'riding')
   await c.sos()
-  assert.deepEqual(sent, [['sos', { id: 'a', location: { ...location, name: '当前位置' } }]])
+  await flush()
+  assert.equal(sent.length, 2)
+  assert.equal(sent[0][1].id, 'a')
+  assert.equal(sent[0][1].incidentId, sent[1][1].incidentId)
+  assert.deepEqual(sent[1][1].location, { ...location, name: '当前位置' })
 })
 
 test('the shared trip keeps polling through network errors and stops only when the link is dead', async (t) => {
@@ -759,6 +892,51 @@ test('boarding requires confirmation and a pending modal cannot board another or
   await flush()
   assert.equal(boards, 0)
 })
+test('a refreshed fee dictionary drops hidden amounts and keeps valid drafts on the same trip', async (t) => {
+  Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
+  let reasons = ['停车费', '过路费', '行李费']
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'request', async (action) => {
+    if (action === 'login')
+      return {
+        ...session,
+        driverOrder: 'trip',
+        driver: { online: false },
+        options: { extraReasons: reasons },
+      }
+    if (action === 'get')
+      return {
+        ...ride('trip', 'riding'),
+        trip: { meters: 1000, seconds: 120, fare: { total: 800, lines: [] } },
+      }
+    return {}
+  })
+  const page = open('driver')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  page.openFinish()
+  for (const reason of reasons)
+    page.extraInput({ detail: { value: '1' }, currentTarget: { dataset: { reason } } })
+  assert.equal(page.data.review.estimate, '11.00')
+  page.onHide()
+  reasons = reasons.slice(1)
+  page.onShow()
+  await flush()
+  assert.deepEqual(page.data.extras, { 过路费: '1', 行李费: '1' })
+  assert.equal(page.data.review.estimate, '10.00')
+  assert.equal(page.data.review.error, '')
+  page.closeFinish()
+  page.onHide()
+  reasons = reasons.slice(1)
+  page.onShow()
+  await flush()
+  page.openFinish()
+  assert.deepEqual(page.data.review.extras, [{ reason: '行李费', amount: 100 }])
+  assert.equal(page.data.review.estimate, '9.00')
+})
+
 test('driver checks combined extras, preserves rejected drafts and serializes confirmation', async (t) => {
   Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
   let id = 'ride1',
@@ -817,4 +995,125 @@ test('driver checks combined extras, preserves rejected drafts and serializes co
   assert.equal(attempts, 2)
   assert.deepEqual(page.data.extras, {})
   assert.equal(page.data.finishing, false)
+})
+
+test('SOS accepts a late acknowledgement and retries with the newest fix', async (t) => {
+  const { sendSos } = require('../.test-build/services/device')
+  const gpsFix = t.mock.method(require('../.test-build/services/location'), 'sosPosition', async () => {
+    throw Error('GPS')
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const first = Promise.withResolvers()
+  const request = t.mock.method(api, 'request', () => first.promise)
+  const delivered = sendSos('trip')
+  await flush()
+  t.mock.timers.tick(5500)
+  await flush()
+  first.resolve({})
+  assert.equal(await delivered, true)
+  gpsFix.mock.mockImplementation(async () => elsewhere)
+  const sent = []
+  request.mock.mockImplementation(async (action, input) => {
+    sent.push(input)
+    if (sent.length < 3) throw Error('offline')
+    return {}
+  })
+  const retry = sendSos('trip', location)
+  await flush()
+  t.mock.timers.tick(1000)
+  await flush()
+  assert.equal(await retry, true)
+  assert.deepEqual(
+    sent.map((s) => s.location),
+    [location, elsewhere, elsewhere],
+  )
+  assert.equal(new Set(sent.map((s) => s.incidentId)).size, 1)
+  assert.equal(sent[2].freshFix, true)
+})
+
+test('delayed acknowledgement cannot make an old GPS fix recent', async (t) => {
+  const tracker = new DutyTracker()
+  t.after(() => tracker.stop())
+  let time = Date.now()
+  t.mock.method(Date, 'now', () => time)
+  t.mock.method(api, 'request', async () => {
+    time += 10000
+    return {}
+  })
+  await tracker.start(assert.fail, noop)
+  assert.ok(tracker.recent())
+  time += 21000
+  assert.equal(tracker.recent(), undefined)
+})
+
+test('direct offers win over nearby open calls and a renewed deadline rings again', (t) => {
+  const alerts = new (require('../.test-build/services/alerts').Alerts)()
+  t.after(() => alerts.stop())
+  const grab = { id: 'near', text: 'near' }
+  const direct = { id: 'far', text: 'far', assignedUntil: Date.now() + 5000 }
+  assert.equal(alerts.offers([grab, direct]), direct)
+  assert.equal(alerts.offers([{ ...grab, id: 'new' }, direct]), null)
+  assert.equal(alerts.offers([grab, { ...direct, assignedUntil: direct.assignedUntil + 1 }]).id, 'far')
+})
+
+test('a reassigned trip clears the driver screen and reloads ownership', async (t) => {
+  const c = new DriverController({ render: noop, leave: assert.fail })
+  c.session = session
+  c.order = ride('a')
+  c.route = [location]
+  const show = t.mock.method(c, 'show', async () => {})
+  t.mock.method(api, 'request', async () => {
+    throw new api.ApiError('已改派', 'FORBIDDEN')
+  })
+  await c.refresh()
+  assert.equal(c.order, null)
+  assert.deepEqual(c.route, [])
+  assert.equal(show.mock.callCount(), 1)
+})
+
+test('shared trip keeps polling through a hand-back and stops on completion', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const states = ['pending', 'accepted', 'completed']
+  const mock = t.mock.method(api, 'request', async () => ({ status: states.shift() }))
+  const page = open('share')
+  page.onLoad({ token: 'temporary' })
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  for (const status of ['accepted', 'completed', 'completed']) {
+    t.mock.timers.tick(15000)
+    await flush()
+    assert.equal(page.data.trip.status, status)
+  }
+  assert.equal(mock.mock.callCount(), 3)
+})
+
+test('late feedback does not overwrite the next booking', async (t) => {
+  const { c } = passenger(t)
+  const saved = Promise.withResolvers()
+  t.mock.method(api, 'request', () => saved.promise)
+  c.order = ride('old', 'completed')
+  const work = [c.rate(4, [], ''), c.complain('绕路', '原订单')]
+  c.order = ride('new')
+  saved.resolve({})
+  await Promise.all(work)
+  assert.equal(c.order.rated, undefined)
+  assert.equal(c.order.complained, undefined)
+})
+
+test('minimum version uses numeric segments and waits for an idle session', async (t) => {
+  const { olderVersion, signIn } = require('../.test-build/services/session')
+  assert.equal(olderVersion('1.10.0', '1.9.9'), false)
+  assert.equal(olderVersion('1.9.10', '1.10.0'), true)
+  wx.getAccountInfoSync = () => ({ miniProgram: { version: '1.9.10' } })
+  const prompts = []
+  wx.showModal = (m) => prompts.push(m)
+  const state = { ...session, passengerOrder: 'a', version: { minimum: '1.10.0', notes: '新版本' } }
+  t.mock.method(api, 'request', async () => state)
+  await signIn()
+  assert.equal(prompts.length, 0)
+  state.passengerOrder = ''
+  await signIn()
+  await signIn()
+  assert.equal(prompts.length, 1)
 })

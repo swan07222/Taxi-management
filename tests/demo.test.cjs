@@ -172,7 +172,10 @@ test('the local adapter mirrors the server rules the screens depend on', async (
   await local.request('cancel', { id: o.id, reason: '叫错地点' })
   assert.equal(demo.load().orders[0].reason, '叫错地点')
   await assert.rejects(local.request('contact', { id: o.id }), { code: 'STATE_CHANGED' })
-  assert.deepEqual(await local.request('sos', {}), { received: true })
+  assert.deepEqual(await local.request('sos', { incidentId: 'local-test' }), {
+    received: true,
+    reporter: local.role(),
+  })
   assert.equal((await local.request('application', {})).status, 'none')
 })
 

@@ -40,6 +40,8 @@ function fixture() {
     feedback: {},
     ratings: {},
     tickets: {},
+    uploads: {},
+    retiredBindings: {},
     deletionLog: {},
   }
   const calls = { candidates: [] }
@@ -51,6 +53,7 @@ function fixture() {
   const db = {
     point: ({ longitude, latitude }) => ({ longitude, latitude }),
     command: {
+      in: (values) => (y) => values.includes(y),
       lte: (x) => (y) => y <= x,
       lt: (x) => (y) => y < x,
       gte: (x) => (y) => y >= x,
@@ -78,6 +81,17 @@ function fixture() {
       await db.set(t, id, values)
       return id
     },
+    eraseDriverSos: async () => {},
+    async recordDeletion(uid, at) {
+      await db.set('deletionLog', uid, {
+        requestedAt: Math.max(at, tables.deletionLog[uid]?.requestedAt || 0),
+      })
+    },
+    async detachUploads(uid) {
+      const files = Object.keys(tables.uploads).filter((id) => tables.uploads[id].owner === uid)
+      for (const id of files) Object.assign(tables.uploads[id], { owner: null, deleting: true })
+      return files
+    },
     anonymize: async () => {},
     add: async (t, id, values) => {
       tables[t] ||= {}
@@ -89,10 +103,10 @@ function fixture() {
     find: async (t, q, { limit = 20, fields } = {}) =>
       Object.values(tables[t])
         .filter((r) => matches(r, q))
-        .slice(0, limit)
+        .slice(0, limit ?? undefined)
         .map((r) => (fields ? Object.fromEntries(fields.map((k) => [k, r[k]])) : structuredClone(r))),
     // Mirrors the SQL in backend/common/postgres.cjs.
-    async candidates(point, radius, cutoff, exclude, uid, now) {
+    async candidates(point, radius, cutoff, exclude, uid, now, areaId) {
       calls.candidates.push({ exclude, now })
       return Object.values(tables.drivers)
         .filter((d) => {
@@ -103,6 +117,7 @@ function fixture() {
           return (
             p?.online &&
             d.online &&
+            (!areaId || !d.areaId || areaId === d.areaId) &&
             !d.paused &&
             d.status === 'active' &&
             d.dispatchEnabled !== false &&
@@ -121,17 +136,20 @@ function fixture() {
           since: 0,
           meters: distance(point, { ...tables.driverPresence[d._id].location, name: '' }),
         }))
+        .sort((a, b) => a.meters - b.meters)
+        .slice(0, 50)
     },
-    async nearby(availability, point, radius, cutoff, uid, driverId, assignedOnly) {
+    async nearby(availability, point, radius, cutoff, uid, driverId, assignedOnly, areaId, mode) {
       return Object.values(tables.orders)
         .filter(
           (o) =>
             o.status === 'pending' &&
             o.expiresAt > cutoff &&
             o.passengerOpenid !== uid &&
-            (assignedOnly
+            (!areaId || !o.areaId || areaId === o.areaId) &&
+            (assignedOnly || (tables.areas[o.areaId]?.dispatch?.mode || mode) === 'assign'
               ? o.assignedTo === driverId && o.assignedUntil > cutoff
-              : !o.assignedTo || o.assignedTo === driverId) &&
+              : !o.assignedTo || o.assignedTo === driverId || o.assignedUntil <= cutoff) &&
             !tables.declines[o._id + ':' + driverId],
         )
         .map((o) => ({ ...structuredClone(o), meters: distance(point, { ...o.pickup, name: '' }) }))
@@ -218,6 +236,8 @@ test('1. deleting a driver erases papers, pending changes and profile, and delet
     areaId: 'area1',
     online: false,
   })
+  for (const id of [...Object.values(photos), 'cloud://env/papers/new-car.jpg', 'cloud://env/avatar/d.jpg'])
+    tables.uploads[id] = { owner: 'd' }
   delete tables.driverPresence.dr1
   Object.assign(tables.users.d, { nickname: '老王', stats: { orders: 2 } })
   const removed = []
@@ -239,10 +259,12 @@ test('1. deleting a driver erases papers, pending changes and profile, and delet
     removed.sort(),
     [...Object.values(photos), 'cloud://env/papers/new-car.jpg', 'cloud://env/avatar/d.jpg'].sort(),
   )
-  // Without a storage client the IDs are logged for manual cleanup.
+  // The queue survives outages without exposing raw IDs in logs.
+  for (const id of Object.values(photos)) tables.uploads[id] = { owner: 'e' }
   driver('e', 'dr2', { photos, online: false })
   await call('e', 'deleteAccount')
-  assert.ok(logged.some((line) => line.includes('deletion.files_queued') && line.includes(photos.face)))
+  assert.equal(tables.uploads[photos.face].deleting, true)
+  assert.ok(!logged.some((line) => line.includes(photos.face)))
 })
 
 test('1. a deleted blocked account keeps only its restriction markers', async () => {
@@ -280,6 +302,128 @@ test('2. nearby follows each call’s own area dispatch mode', async () => {
 })
 
 const assignRules = { mode: 'assign', assignSeconds: 20, weights: { distance: 1, score: 0, idle: 0 } }
+
+test('a new offer alerts its driver once, after the handoff commits', async (t) => {
+  quiet(t, 'info')
+  for (const [key, value] of Object.entries({
+    DRIVER_TEMPLATE_ID: 'test',
+    DRIVER_TEMPLATE_FIELD: 'thing1',
+  })) {
+    const original = process.env[key]
+    process.env[key] = value
+    t.after(() => {
+      if (original === undefined) delete process.env[key]
+      else process.env[key] = original
+    })
+  }
+  for (const action of ['decline', 'pause', 'duty', 'get', 'timeout', 'retry']) {
+    const { tables, db, user, driver, order, call } = fixture()
+    tables.settings.default.dispatch = assignRules
+    user('p')
+    if (action !== 'retry') driver('d1', 'dr1')
+    driver('d2', 'dr2')
+    const expired = action === 'get' || action === 'timeout'
+    const row = order('o1', {
+      assignedTo: action === 'retry' ? '' : 'dr1',
+      assignedUntil: action === 'retry' ? null : Date.now() + (expired ? -1 : 20000),
+      assignTried: ['dr1'],
+      alertsChecked: true,
+    })
+    const claims = []
+    const sent = []
+    const wechat = { openapi: { subscribeMessage: { send: async ({ touser }) => sent.push(touser) } } }
+    const run = db.runTransaction
+    let committed = false
+    db.runTransaction = async (work, options) => {
+      const result = await run((tx) => work({ ...tx, readOnly: !!options?.readOnly }))
+      committed = !options?.readOnly
+      return result
+    }
+    db.claimAlerts = async (id, now, assignment) => {
+      claims.push({ id, assignment, committed, checked: row.alertsChecked })
+      row.alertsChecked = true
+      return [{ recipient: 'd2' }]
+    }
+    if (action === 'timeout' || action === 'retry') {
+      db.staleAssignments = async () => (expired ? ['o1'] : [])
+      db.unassignedCalls = async () => (expired ? [] : ['o1'])
+      await assign.sweepAssignments(db, wechat)
+    } else if (action === 'get') {
+      await call('p', 'get', { id: 'o1' }, wechat)
+    } else if (action === 'decline') {
+      for (let i = 0; i < 2; i++) await call('d1', action, { id: 'o1', reason: '距离太远' }, wechat)
+    } else {
+      await call('d1', action, action === 'pause' ? { paused: true } : { online: false }, wechat)
+    }
+    assert.equal(row.assignedTo, 'dr2', action)
+    assert.deepEqual(
+      claims,
+      [
+        {
+          id: 'o1',
+          committed: true,
+          checked: false,
+          assignment: { driverId: 'dr2', assignedUntil: row.assignedUntil },
+        },
+      ],
+      action,
+    )
+    assert.deepEqual(sent, ['d2'], action)
+  }
+})
+
+test('one area query prices a full offer page and preserves an extra assigned call', async (t) => {
+  const { tables, db, driver, order, call } = fixture()
+  driver('mine', 'd')
+  for (let i = 0; i < 50; i++) {
+    const areaId = 'area' + i
+    if (i !== 49) tables.areas[areaId] = { _id: areaId, enabled: false, fare: { base: 900 + i } }
+    order('call' + i, { areaId, estimateMeters: 1000, createdAt: Date.parse('2026-01-01T12:00:00+08:00') })
+  }
+  tables.areas.area0.dispatch = { mode: 'grab', assignSeconds: 35 }
+  order('assigned', { areaId: 'area0', assignedTo: 'd', assignedUntil: Date.now() + 60000 })
+  const read = t.mock.method(db, 'read')
+  const find = t.mock.method(db, 'find')
+  const offers = await call('mine', 'nearby', { location: pickup })
+  assert.equal(offers.length, 51)
+  assert.equal(offers[0].id, 'assigned')
+  assert.equal(offers[0].answerSeconds, 35)
+  assert.equal(offers[1].estimate.fare, 972)
+  assert.equal(offers[49].estimate.fare, 1020)
+  assert.equal(offers[50].estimate.fare, 872)
+  const lookups = [...read.mock.calls, ...find.mock.calls].filter((c) => c.arguments[0] === 'areas')
+  assert.equal(lookups.length, 1)
+})
+
+test('dispatch and open orders pass area and global mode before the 50 row limit', async () => {
+  const { tables, db, driver, order, call } = fixture()
+  tables.settings.default.dispatch = assignRules
+  tables.areas.a = { _id: 'a', dispatch: { mode: 'grab' } }
+  for (let i = 0; i < 50; i++) {
+    driver('d' + i, 'other' + i, { areaId: 'b' })
+    order('other' + i, { areaId: 'b' })
+  }
+  driver('mine', 'eligible', { areaId: 'a' })
+  const eligible = order('target', { areaId: 'a' })
+  const current = { ...eligible, id: 'target', pickup, passenger: 'p' }
+  const visible = async () => (await call('mine', 'nearby', { location: pickup })).map((row) => row.id)
+  assert.deepEqual(await visible(), ['target'])
+  tables.drivers.eligible.areaId = ''
+  assert.deepEqual(await visible(), ['target'])
+  tables.drivers.eligible.areaId = 'a'
+  assert.equal(
+    await assign.assignNext(db, current, tables.settings.default, assignRules, Date.now()),
+    'eligible',
+  )
+  tables.drivers.eligible.areaId = ''
+  tables.settings.default.dispatch = { ...assignRules, mode: 'grab' }
+  const all = await visible()
+  assert.equal(all.length, 51)
+  assert.equal(all.filter((id) => id === 'target').length, 1)
+  tables.orders.other0.assignedTo = 'eligible'
+  tables.orders.other0.assignedUntil = Date.now() + 20000
+  assert.equal((await visible()).filter((id) => id === 'other0').length, 1)
+})
 
 test('3. a driver holding a live offer is not offered a second call', async () => {
   const { tables, db, driver, order, calls } = fixture()
@@ -435,7 +579,7 @@ test('5. the acceptance message never carries the driver’s own number', async 
     const order = { pickupAddress: '广场', passengerOpenid: 'p' }
     await notify(cloud, order, d)
     assert.deepEqual(Object.keys(sent[0].data), ['thing1'])
-    await notify(cloud, { ...order, privacyNumber: '17000000000' }, d)
+    await notify(cloud, { ...order, privacyUntil: Date.now() + 60000, privacyNumber: '17000000000' }, d)
     assert.equal(sent[1].data.phone_number2.value, '17000000000')
     assert.ok(!JSON.stringify(sent).includes(d.phone))
   } finally {
@@ -494,6 +638,7 @@ test('5b. the order view hides real numbers while masked numbers are configured 
   })
   assert.equal((await call('p', 'get', { id: 'o1' })).driver.phone, '')
   assert.equal((await call('d', 'get', { id: 'o1' })).phone, '')
+  tables.orders.o1.privacyUntil = Date.now() + 60000
   tables.orders.o1.privacyNumber = '17000000000'
   assert.equal((await call('p', 'get', { id: 'o1' })).driver.phone, '17000000000')
   assert.equal((await call('d', 'get', { id: 'o1' })).phone, '17000000000')
@@ -554,6 +699,39 @@ test('8. the consistency check treats riding trips as active', () => {
   assert.match(sql, /a\.status IN \('accepted','arrived','riding'\)/)
 })
 
+test('one SOS survives retries, a claim and an out-of-order location update', async () => {
+  const { tables, call, user } = fixture()
+  user('p')
+  user('q')
+  const input = { incidentId: 'unique-1234' }
+  const send = (fields = {}) => call('p', 'sos', { ...input, ...fields })
+  await Promise.all([send(), send()])
+  const list = () => Object.values(tables.alerts)
+  assert.equal(list().length, 1)
+  const [row] = list()
+  Object.assign(row, { responseState: 'claimed', handledBy: 'staff', respondedAt: 10 })
+  await send({ freshFix: true, location: pickup })
+  await send({ freshFix: true, location: { ...pickup, longitude: 0 } })
+  await send()
+  assert.equal(row.location.longitude, pickup.longitude)
+  assert.equal(row.locationVersion, 2)
+  assert.equal(row.handledBy, 'staff')
+  assert.equal(row.respondedAt, 10)
+  assert.equal(row.responseState, 'claimed')
+  assert.doesNotMatch(JSON.stringify(row.detail), /129|广场/)
+  await call('q', 'sos', input)
+  await send({ incidentId: 'unique-1235' })
+  assert.equal(list().length, 3)
+  list()[2].handled = true
+  await send({ incidentId: 'unique-1235', freshFix: true, location: pickup })
+  assert.ok(!list()[2].location)
+  await send({ incidentId: 'unique-1236', freshFix: true, location: pickup })
+  await send({ incidentId: 'unique-1236', location: { ...pickup, longitude: 0 } })
+  assert.equal(list().length, 4)
+  assert.equal(list()[3].location.longitude, pickup.longitude)
+  await assert.rejects(send({ incidentId: '' }), { code: 'INVALID' })
+})
+
 test('passenger SOS without an order reaches the open alerts queue', async () => {
   const { tables, call, user } = fixture()
   user('p')
@@ -581,7 +759,8 @@ test('9. the assigned driver of an open trip raises SOS as the reporter', async 
   assert.equal(alert.passengerOpenid, 'p')
   // Staff filter alerts by area: the order's, else the reporting driver's.
   assert.equal(alert.areaId, 'north')
-  assert.match(alert.detail, /^司机发起紧急求助，位置 当前位置/)
+  assert.equal(alert.detail, '司机发起紧急求助')
+  assert.deepEqual(alert.location, { longitude: pickup.longitude, latitude: pickup.latitude })
   // Another driver cannot attach their alert to this trip.
   await call('x', 'sos', { id: 'o1' })
   const other = Object.values(tables.alerts)[1]
@@ -607,4 +786,55 @@ test('7. a failed assignment pass is counted, not only logged', async (t) => {
     },
   }
   assert.deepEqual(await assign.sweepAssignments(db), { passed: 0, assignFailures: 2 })
+})
+
+test('an expired number is renewed and a late replacement response is retired', async (t) => {
+  const { tables, call, driver, user, order } = fixture()
+  user('p')
+  driver('d', 'dr1')
+  driver('e', 'dr2')
+  order('o', {
+    status: 'accepted',
+    driverId: 'dr1',
+    acceptedAt: Date.now(),
+    privacyNumber: 'old',
+    privacyUntil: Date.now() - 1,
+    privacyBinding: 'expired',
+  })
+  t.mock.method(privacy, 'configured', () => true)
+  const mock = t.mock.method(privacy, 'bind', async () => ({ number: '17000000000', bindingId: 'new' }))
+  assert.equal((await call('p', 'contact', { id: 'o' })).phone, '17000000000')
+  tables.orders.o.privacyUntil = Date.now() - 1
+  mock.mock.mockImplementation(async () => {
+    Object.assign(tables.orders.o, { driverId: 'dr2', redispatches: 1, privacyBinding: null })
+    return { number: '17000000001', bindingId: 'abandoned' }
+  })
+  await assert.rejects(call('p', 'contact', { id: 'o' }), { code: 'STATE_CHANGED' })
+  assert.ok(tables.retiredBindings.abandoned.expiresAt > Date.now())
+  assert.equal(tables.orders.o.privacyBinding, null)
+})
+
+test('masked-number revocation retries a transient failure and skips expired bindings', async (t) => {
+  const { db, tables } = fixture()
+  const now = Date.now()
+  Object.assign(process.env, {
+    PRIVACY_REVOKE_URL: 'https://example.test/revoke',
+    PRIVACY_NUMBER_TOKEN: 'token',
+  })
+  t.after(() => {
+    delete process.env.PRIVACY_REVOKE_URL
+    delete process.env.PRIVACY_NUMBER_TOKEN
+  })
+  await db.add('retiredBindings', 'old', { retryAt: 0, expiresAt: now - 1 })
+  await db.add('retiredBindings', 'new', { retryAt: 0, expiresAt: now + 120000 })
+  const sent = []
+  t.mock.method(global, 'fetch', async (url, { body }) => {
+    sent.push(JSON.parse(body).bindingId)
+    return { ok: sent.length === 2 }
+  })
+  assert.equal(await privacy.drainBindings(db, now), 1)
+  assert.deepEqual(Object.keys(tables.retiredBindings), ['new'])
+  assert.equal(await privacy.drainBindings(db, now + 61000), 0)
+  assert.deepEqual(sent, ['new', 'new'])
+  assert.deepEqual(tables.retiredBindings, {})
 })

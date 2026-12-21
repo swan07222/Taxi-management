@@ -433,7 +433,10 @@ test('simulated SOS never dials and a failed history request is retryable', asyn
   let notice = ''
   wx.showToast = ({ title }) => (notice = title)
   try {
-    await emergency(async () => sent.push('sos'), 'call')
+    await emergency(async () => {
+      sent.push('sos')
+      return true
+    }, 'call')
     assert.deepEqual(sent, ['sos'])
     assert.equal(notice, '演示模式，未通知平台或拨号')
     await emergency(async () => sent.push('sos'), 'cancel')
@@ -545,7 +548,6 @@ test('an SMS reply after unload cannot start a new countdown', async (t) => {
   assert.equal(interval.mock.callCount(), 0)
   assert.equal(entry.data.wait, 0)
 })
-
 test('passenger profile saves a display name and rejects phone numbers before sending', async () => {
   await verify()
   const personal = page('account')

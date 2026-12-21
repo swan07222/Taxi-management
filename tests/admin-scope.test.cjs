@@ -60,6 +60,32 @@ function fixture() {
       contains: (text) => (y) => typeof y === 'string' && y.includes(text),
       range: (lo, hi) => (y) => y >= lo && y < hi,
     },
+    scopedPresence: (scope) => (p) => {
+      const d = tables.drivers[p._id]
+      return d?.status === 'active' && d.online && scope.includes(d.areaId)
+    },
+    hotSpots: async (since, scope) => ({
+      orders: Object.values(tables.orders).filter((o) => o.boardedAt >= since && scope.includes(o.areaId))
+        .length,
+    }),
+    async dailyCalls(midnight, now, counts, scope) {
+      const allowed = (r) => !scope.length || scope.includes(r.areaId)
+      const today = Object.values(tables.orders).filter((r) => allowed(r) && r.createdAt >= midnight)
+      const accepted = today.filter((r) => r.acceptedAt)
+      const metrics = {}
+      for (const [key, [table, query]] of Object.entries(counts)) {
+        metrics[key] = Object.values(tables[table]).filter((r) => {
+          const owner = table === 'driverPresence' ? tables.drivers[r._id] : r
+          return owner && allowed(owner) && matches(r, query)
+        }).length
+      }
+      return {
+        ...metrics,
+        calls: today.length,
+        cancelled: today.filter((r) => r.status === 'cancelled').length,
+        accepted: accepted.length,
+      }
+    },
     runTransaction(fn) {
       const result = lock.then(() => fn(db))
       lock = result.catch(() => undefined)
@@ -93,7 +119,7 @@ function fixture() {
         return 0
       })
       return rows
-        .slice(offset, offset + limit)
+        .slice(offset, limit === null ? undefined : offset + limit)
         .map((r) => structuredClone(fields ? Object.fromEntries(fields.map((k) => [k, r[k]])) : r))
     },
   }
@@ -230,6 +256,15 @@ test('unassigned SOS contacts require scoped sensitive access and leave no numbe
   assert.deepEqual(await handleAdmin(db, owner, body), { phone: '13800000000', point: '42.12345,129.12345' })
   assert.ok(Object.values(tables.adminLogs).some((l) => l.target === 'u' && l.action === 'sosContact'))
   assert.doesNotMatch(JSON.stringify(tables.adminLogs), /13800000000/)
+  Object.assign(tables.alerts.u, { location: { latitude: 42.99, longitude: 129.88 }, locationVersion: 2 })
+  assert.equal((await handleAdmin(db, owner, body)).point, '42.99000,129.88000')
+  const row = (await handleAdmin(db, owner, { action: 'alerts' })).items.find((r) => r._id === 'u')
+  assert.equal(row.locationVersion, 2)
+  assert.doesNotMatch(JSON.stringify(row), /42\.99|129\.88|129\.12345/)
+  assert.deepEqual(
+    (await pending()).filter((id) => id.startsWith('u:')),
+    ['u:0'],
+  )
   const act = (who, stage) => handleAdmin(db, who, { action: 'handleAlert', stage, id: 'u', note: '已核实' })
   await assert.rejects(act(owner, 'resolved'), /接手/)
   await act(owner, 'claimed')
@@ -336,6 +371,14 @@ test('area-limited roles read only their areas in tickets, alerts, maps, dashboa
   seed(tables)
   const auth = await account(tables, 'north', 'north')
   const call = (input) => handleAdmin(db, auth, input)
+  Object.assign(tables.areas.n, { kind: 'city', enabled: true, polygon: [[1, 1]], fare: { base: 800 } })
+  for (const action of ['driverAreas', 'orderAreas']) {
+    const options = await call({ action })
+    assert.deepEqual(options, {
+      global: false,
+      items: [{ _id: 'n', name: '北区', kind: 'city', enabled: true }],
+    })
+  }
   assert.deepEqual(
     (await call({ action: 'tickets' })).items.map((r) => r._id),
     ['tn'],
@@ -352,6 +395,8 @@ test('area-limited roles read only their areas in tickets, alerts, maps, dashboa
     (await call({ action: 'passengerDetail', id: 'p' })).tickets.map((r) => r._id),
     ['tn'],
   )
+  assert.equal((await call({ action: 'hotSpots' })).orders, 0)
+  for (const o of Object.values(tables.orders)) o.boardedAt = Date.now()
   assert.equal((await call({ action: 'hotSpots' })).orders, 1)
   // Active calls on the map: the south call is hidden, and so is the south driver.
   const now = Date.now()

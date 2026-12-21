@@ -176,8 +176,8 @@ test('administrators approve or reject applications but can never create a drive
     admins: { a: admin },
     users: { u: { _id: 'u', status: 'active', phone, driverId: '', applicationId: 'd', role: 'passenger' } },
     drivers: {
-      d: { status: 'pending', phone, boundOpenid: 'u' },
-      r: { status: 'pending', phone: '13900000000', boundOpenid: 'v' },
+      d: { reviewRevision: 'first', status: 'pending', phone, boundOpenid: 'u' },
+      r: { reviewRevision: 'first', status: 'pending', phone: '13900000000', boundOpenid: 'v' },
     },
     adminLogs: [],
   }
@@ -191,9 +191,15 @@ test('administrators approve or reject applications but can never create a drive
   }
   await assert.rejects(handleAdmin(fake, token, { action: 'saveDriver', data: { name: '新司机' } }))
   await assert.rejects(handleAdmin(fake, token, { action: 'reviewDriver', id: 'r', approve: false }))
-  await handleAdmin(fake, token, { action: 'reviewDriver', id: 'r', approve: false, reason: '资料不全' })
+  await handleAdmin(fake, token, {
+    action: 'reviewDriver',
+    id: 'r',
+    revision: 'first',
+    approve: false,
+    reason: '资料不全',
+  })
   assert.equal(db.drivers.r.status, 'rejected')
-  await handleAdmin(fake, token, { action: 'reviewDriver', id: 'd', approve: true })
+  await handleAdmin(fake, token, { action: 'reviewDriver', id: 'd', revision: 'first', approve: true })
   assert.equal(db.drivers.d.status, 'active')
   assert.deepEqual([db.users.u.role, db.users.u.driverId], ['driver', 'd'])
   await assert.rejects(handleAdmin(fake, token, { action: 'reviewDriver', id: 'd', approve: true }))

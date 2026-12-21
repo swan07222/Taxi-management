@@ -6,7 +6,7 @@ Maps each area of the refactoring brief (§3) to the tests that exercise it. Sta
 - **Manual**: needs WeChat DevTools, a device or staging; see the linked guide.
 - **Gap**: no test found. Listed so it can be scheduled.
 
-`unit` means `npm test` (195 tests). `pg` means `npm run test:postgres` (19 checks). `load` means `npm run test:load`.
+`unit` means `npm test` (including review regressions). `pg` means `npm run test:postgres` (isolated database). `load` means `npm run test:load`.
 
 | Area | Case | Status | Where |
 | --- | --- | --- | --- |
@@ -41,6 +41,8 @@ Maps each area of the refactoring brief (§3) to the tests that exercise it. Sta
 | | Retry after settlement | Pass | orders: *late completion is scoped to the original driver…* |
 | Safety and privacy | Masked numbers, no real number on failed bind | Pass | dispatch-fixes 5, 5b; orders: *losing driver cannot read contact*, *stale reservations never disclose…* |
 | | Shared trip: owner-only, stable token, hides numbers, expiry | Pass (new) | integration: *a trip share link is owner-only…*; miniprogram-fixes: client share handling |
+| | SOS delivery before GPS, retry identity, late fixes, staff access and erasure | Pass | miniprogram-fixes, dispatch-fixes, admin-scope, PostgreSQL and admin-ux fixtures |
+| | Area filtering before the 50-result limit and regional counts beyond 5,000 orders and 2,000 drivers | Pass | dispatch-fixes and PostgreSQL dense area fixture |
 | | SOS by either party, never dials in demo | Pass | dispatch-fixes 9; journeys: *simulated SOS never dials…*; miniprogram-fixes: driver emergency button |
 | | Detour, long stop, frequent-cancel alerts | Pass | metering: *a route far longer…*; dispatch-fixes 4 |
 | | Audio, vibration, notification refusal on device | Manual | docs/mini-program-ux.md |
@@ -51,7 +53,7 @@ Maps each area of the refactoring brief (§3) to the tests that exercise it. Sta
 | | Area scope on every read and mutation | Pass | admin-scope: first two tests |
 | | Exports masked, audited, stable under inserts | Pass | security: *order lists and exports cannot disclose…*; admin-scope: *every export page is audited…*; integration: *admin exports preserve filters…* |
 | | Role hierarchy, ban confirmation | Pass | admin-scope: *staff accounts and roles…*; integration: *banning needs a second confirmation…* |
-| | Browser smoke of console | Manual | scripts/admin-smoke.cjs (needs Playwright) |
+| | Browser smoke and SOS pagination | Pass | scripts/admin-smoke.cjs and scripts/admin-ux.cjs with local fixtures |
 | Real time and lifecycle | Ticket single use, shutdown during claim | Pass | gateway: both tests |
 | | Disconnect, reconnect, stale offers, hide/show | Pass | recovery: all tests; realtime: *failed watchers back off…* |
 | | Committed PostgreSQL notification over WebSocket | Pass | pg: *committed PostgreSQL notification through authenticated WebSocket* |
@@ -63,6 +65,31 @@ Maps each area of the refactoring brief (§3) to the tests that exercise it. Sta
 | | Small screens, font scaling, contrast, night mode | Manual | docs/mini-program-ux.md |
 | Data protection | Backup restore, grants, role change rechecked | Pass | pg: *pg_dump restore…*, *read and write permissions rechecked…*, *independent service logins…* |
 | | Pool saturation bounded | Pass | pg: *bounded pool rejects excess work…* |
+
+## Review regression coverage
+
+Numbers refer to the 36 findings in the project-wide review. The checks below use fixtures unless the deployment guide calls for staging.
+
+| Findings | Change | Where to verify |
+| --- | --- | --- |
+| 1, 16, 17 | Late SOS replies count until the overall deadline. Retries keep the newest fix and freshness uses acquisition time. | `miniprogram-fixes.test.cjs` |
+| 2 | Alerts, tickets and announcements use the same timestamp and ID cursor as other console lists. | `integration.test.cjs` row 21 and `admin-ux.cjs` |
+| 3, 22 | Both reassignment paths clear masked numbers. The service rejects stale replies, queues revocation and renews expired numbers. | `dispatch-fixes.test.cjs`, `integration.test.cjs`, PostgreSQL trigger test |
+| 4, 24 | The server issues file IDs per owner and document kind. The ledger tracks pending, current and retired files for cleanup. | Ownership and deletion tests in `integration.test.cjs` and `dispatch-fixes.test.cjs`, PostgreSQL document rejection |
+| 5, 21 | Shared views check the live reservation in a consistent snapshot and keep polling through reassignment. | `integration.test.cjs`, `miniprogram-fixes.test.cjs` |
+| 6–8, 29 | The control schema keeps job history and the latest erasure request. Queue admission is serialized. Restored drivers wait for booking reconciliation before full erasure. | Loopback `test-postgres.cjs` runs the actual backup and restore worker twice against one snapshot. |
+| 9, 10, 20 | SQL excludes ineligible recipients before limiting results. Staff and automatic assignment recheck eligibility under lock. | PostgreSQL dense area and opt-in tests, staff dispatch integration test |
+| 11–13 | Staff must identify the reviewed assignment. Former drivers clear the trip. Direct offers take priority and keep their response controls. | Staff dispatch integration test and `miniprogram-fixes.test.cjs` |
+| 14, 23 | A revision identifies the reviewed submission. Replacing identity images clears face verification. | Document replacement integration test |
+| 15, 33, 36 | The UI uses configured choices. Completed trips include complaint state. Duplicate and late feedback responses respect the current trip. | Metered trip integration test and late feedback controller test |
+| 18, 19 | Notification completions check a unique attempt token. The watchdog rechecks silence while holding the order lock. | Delayed acceptance and silent trip integration tests |
+| 25 | Audit targets omit phone blacklist keys. Historical display redacts phone numbers. | PostgreSQL blacklist removal and console log projection |
+| 26–28 | Booking checks all enabled areas. Map scope is applied before limiting results. Seven-day rankings aggregate boarded trips. | Area 201 integration test and PostgreSQL cases for driver 2,051 and 5,001 pickups |
+| 30 | Shared dispatch point types include riding, with a console label, colour and filter. | `dispatch-review.test.cjs` and console type check |
+| 31, 32 | Active notices block area deletion. Withdrawn notices are archived. Targeting considers the pickup before selecting a message. | PostgreSQL area removal test and regional announcement integration test |
+| 34, 35 | Idle clients compare numeric versions. Production checks use effective template IDs and validate field mappings. | `miniprogram-fixes.test.cjs` and `package.test.cjs` |
+
+- Staging still needs a private bucket with independent identities, real notification templates, masked-number provider expiry and revocation, and an isolated recovery drill using managed backups.
 
 ## Open gaps
 
