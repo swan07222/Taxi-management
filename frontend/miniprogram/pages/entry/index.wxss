@@ -3,18 +3,20 @@
 }
 .entry-intro {
   background: var(--mast);
-  padding: 24px var(--edge) 14px;
+  padding: 18px var(--edge) 0;
   gap: 8px;
 }
 .entry-intro .t-xxl {
   font-weight: 800;
 }
-.entry-car {
-  width: 32%;
-  max-width: 148px;
-  height: 46px;
-  transform: scaleX(-1);
+.entry-panel {
+  margin: 14px var(--gutter) var(--safe);
+  border-radius: var(--r-l);
+  padding-top: 20px;
 }
+.entry-scene { position: relative; height: 14vh; max-height: 145px; }
+.entry-sky { height: 100%; width: 100%; }
+.entry-car { position: absolute; width: 42%; height: 56%; left: 29%; bottom: 0; }
 .entry-content {
   padding: 20px var(--edge) var(--safe);
 }
@@ -76,7 +78,8 @@
 @media (max-height: 610px), (max-width: 355px) {
   .entry-intro { padding: 8px var(--edge); }
   .entry-intro .t-xxl { font-size: var(--fs-xl); }
-  .entry-car { width: 26%; height: 32px; }
+  .entry-scene { display: none; }
+  .entry-panel { padding-top: 6px; margin-top: 8px; }
   .entry-content { padding-top: 12px; }
   .rationale { margin-bottom: 12px; }
   .consent { margin-top: 8px; margin-bottom: 12px; }

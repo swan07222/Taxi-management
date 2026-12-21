@@ -39,6 +39,7 @@ import {
 } from './session'
 const menus = computed(() => Object.entries(sections).filter(([key]) => can(key)) as [Section, string][])
 const directory = ref<HTMLDialogElement>()
+const profile = ref<HTMLDialogElement>()
 const search = ref(''),
   category = ref('')
 const groups = [
@@ -94,6 +95,10 @@ const icons = {
   logs: HistoryIcon,
 } satisfies Record<Section, unknown>
 const password = ref<InstanceType<typeof PasswordDialog>>()
+function changePassword() {
+  profile.value?.close()
+  password.value?.open(false)
+}
 // After a reset the account must pick its own password before using the console.
 watch(
   () => mustChangePassword.value && shell.value,
@@ -162,6 +167,9 @@ onUnmounted(() => {
       <Brand />
       <span class="mast-label">运营管理后台</span>
       <span class="mast-gap"></span>
+      <button class="logout operator" aria-label="管理员资料" @click="profile?.showModal()">
+        <UserIcon aria-hidden="true" /><span>{{ username || '管理员资料' }}</span>
+      </button>
       <button :disabled="busy" class="logout" @click="password?.open(false)">
         <LockOnIcon aria-hidden="true" />修改密码
       </button>
@@ -195,6 +203,23 @@ onUnmounted(() => {
         </router-link>
       </div>
     </nav>
+    <dialog ref="profile" class="operator-profile" aria-label="管理员资料">
+      <header>
+        <h2>管理员资料</h2>
+        <button @click="profile?.close()">关闭</button>
+      </header>
+      <div class="operator-id">
+        <UserIcon aria-hidden="true" /><strong>{{ username }}</strong>
+      </div>
+      <h3>可用功能</h3>
+      <div class="access-list">
+        <span v-for="[key, label] in menus" :key="key">{{ label }}</span>
+      </div>
+      <footer>
+        <t-button variant="outline" :disabled="busy" @click="changePassword">修改密码</t-button>
+        <router-link v-if="can('staff')" to="/staff" @click="profile?.close()">账号与角色</router-link>
+      </footer>
+    </dialog>
     <dialog ref="directory" class="directory" @close="search = ''">
       <header>
         <h2>菜单与搜索</h2>
@@ -229,9 +254,9 @@ onUnmounted(() => {
       </template>
     </dialog>
     <main class="work">
-      <small v-if="can('alerts')" class="live-status"
-        >{{ connected ? '求助实时连接正常' : '求助提醒每 5 秒轮询' }} · {{ username }}</small
-      >
+      <small v-if="can('alerts')" class="live-status">{{
+        connected ? '求助实时连接正常' : '求助提醒每 5 秒轮询'
+      }}</small>
       <p v-if="countFailed" role="alert">
         {{ counts ? '待处理数量更新失败，显示上次结果' : '暂时无法获取待处理数量' }}
         <button type="button" @click="poll">重试</button>

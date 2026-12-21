@@ -3,8 +3,9 @@
   background: var(--plate);
   color: var(--on-plate);
   padding: 4px 12px;
-  font-size: var(--fs-xxl);
-  font-weight: 600;
+  font-size: var(--fs-xl);
+  box-shadow: inset 0 0 0 2px var(--plate), inset 0 0 0 3px rgba(255,255,255,.85);
+  font-weight: 750;
   letter-spacing: 1px;
   line-height: 1.4;
   border-radius: 5px;

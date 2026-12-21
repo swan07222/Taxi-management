@@ -9,6 +9,7 @@
 .ct-head {
   padding: 10px var(--edge) 16px;
   background: var(--mast);
+  color: var(--success);
   flex-wrap: wrap;
 }
 .ct-title { gap: 12px; }
@@ -28,7 +29,7 @@
   overflow: hidden;
 }
 .ct-route { padding: 5vh var(--edge) 16px; }
-.ct-with-map .ct-route { padding-top: 20px; }
+.ct-with-map .ct-route { padding-top: 14px; }
 .ct-origin, .ct-end {
   position: relative;
   padding-left: 26px;
@@ -59,7 +60,8 @@
 .ct-to { margin-top: 4px; }
 .ct-map {
   width: 100%;
-  height: 26vh;
+  height: 30vh;
+  display: block;
   min-height: 110px;
   background: var(--canvas);
 }
@@ -82,7 +84,9 @@
 }
 .ct-urgent { color: var(--danger); }
 .ct-urgent-fill { background: var(--danger); }
-.ct-later { margin-bottom: 8px; }
+.ct-choice { gap: 12px; align-items: stretch; }
+.ct-later { flex: 1; padding: 8px; font-size: var(--fs-m); }
+.ct-choice .ct-grab { flex: 1.65; margin: 0; }
 .ct-grab {
   min-height: 68px;
   font-size: var(--fs-xxl);
@@ -96,7 +100,7 @@
   .ct-address { font-size: var(--fs-xxl); margin-top: 4px; padding-bottom: 10px; }
   .ct-clock { padding: 10px 0; }
   .ct-grab { min-height: var(--tap-l); font-size: var(--fs-xl); }
-  .ct-map { flex: .9; }
+  .ct-map { height: 22vh; }
 }
 @media (max-height: 650px) {
   .ct-map { height: 120px; }
@@ -104,5 +108,15 @@
 }
 
 .ct-extra {
-  margin-top: 8px;
+  padding: 10px 12px;
+  margin: 6px var(--edge);
+  background: var(--canvas);
+  border-radius: var(--r-s);
+}
+.ct-head, .ct-actions { flex: none; }
+.ct-title { min-width: 0; }
+@media (max-height: 630px) {
+  .ct-map { height: 15vh; min-height: 72px; }
+  .ct-head { padding-block: 4px; }
+  .ct-choice .ct-later { font-size: var(--fs-s); }
 }

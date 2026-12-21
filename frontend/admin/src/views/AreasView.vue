@@ -8,6 +8,7 @@ import { useRead } from '../read'
 import ReadState from '../components/ReadState.vue'
 import AreaEditor from '../components/AreaEditor.vue'
 import SpotEditor from '../components/SpotEditor.vue'
+import AreaOverview from '../components/AreaOverview.vue'
 
 // 区域与地图: service cities, key areas with their own rules, no-service zones, recommended
 // pickup points and the busiest pickup spots of the last week.
@@ -86,6 +87,11 @@ async function removeSpot(s: Spot) {
   </div>
   <ReadState :state="reads[tab].state.value" :label="labels[tab]" @retry="retry" />
   <template v-if="reads[tab].state.value === 'ready'">
+    <AreaOverview
+      :areas="tab === 'areas' ? areas : []"
+      :spots="tab === 'spots' ? spots : []"
+      :hot="tab === 'hot' ? hot : []"
+    />
     <section v-if="tab === 'areas'" class="card records">
       <p>
         设置了服务城市边界后，边界外不能叫车；禁止服务区内任何时候都不能叫车；重点区域可单独设置派单方式和价格。接单半径和等待时限在「平台设置」中修改。

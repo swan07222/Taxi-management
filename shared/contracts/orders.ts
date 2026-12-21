@@ -272,7 +272,7 @@ export interface Operations {
   nickname: [{ nickname: string }, unknown]
   spots: [{ location: Place }, Spot[]]
   help: [Record<string, never>, { faq: { q: string; a: string }[]; hotline: string }]
-  history: [{ before?: { createdAt: number; id: string } }, History[]]
+  history: [{ driver?: boolean; before?: { createdAt: number; id: string } }, History[]]
   driverAlert: [Record<string, never>, unknown]
   feedback: [{ content: string }, unknown]
   deleteAccount: [Record<string, never>, { deleted: true }]

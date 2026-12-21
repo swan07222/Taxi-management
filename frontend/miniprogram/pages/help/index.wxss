@@ -1,5 +1,5 @@
 .help {
-  padding: 12px;
+  padding: 14px var(--gutter) var(--safe);
 }
 .faq {
   padding: 12px 16px;
@@ -16,3 +16,9 @@
   border-radius: var(--r-s);
   background: var(--canvas);
 }
+.help .group { overflow: hidden; }
+.help .menu { width: 100%; }
+.faq .row { gap: 10px; }
+.answer { background: var(--canvas); border-radius: var(--r-s); padding: 12px; }
+.appeal-text { padding: 12px; font-size: var(--fs-m); }
+.faq .btn-text { color: var(--info); }

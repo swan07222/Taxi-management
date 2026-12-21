@@ -14,10 +14,10 @@ export function typeScale() {
 
 // Keep the native status bar and overscroll area in sync with the day and night headers.
 export function paintChrome(dark: boolean) {
-  const backgroundColor = dark ? '#15212c' : '#ffce1f'
+  const backgroundColor = dark ? '#15212c' : '#ffffff'
   wx.setNavigationBarColor({ frontColor: dark ? '#ffffff' : '#000000', backgroundColor })
   wx.setBackgroundColor({
-    backgroundColor: dark ? '#0d1620' : '#f6f6f3',
+    backgroundColor: dark ? '#0d1620' : '#f4f5f7',
     backgroundColorTop: backgroundColor,
   })
 }

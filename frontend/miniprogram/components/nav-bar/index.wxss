@@ -1,6 +1,6 @@
 .nb-bar {
   background: var(--mast);
-  padding-left: var(--edge);
+  padding-left: var(--gutter);
   padding-bottom: 4px;
   min-height: 48px;
 }
@@ -16,7 +16,7 @@
 }
 .nb-name {
   line-height: 44px;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 800;
   letter-spacing: 0.3px;
 }

@@ -27,11 +27,11 @@
      </button>
     </status-strip>
     <view wx:if="{{phase!=='offline'}}" class="muted t-s gps">{{gps}}</view>
-    <view wx:if="{{theme!=='dark'}}" class="taxi-stripe" aria-hidden="true"/>
     <scroll-view wx:if="{{offers.length}}" class="offer-list" scroll-y enhanced show-scrollbar="{{false}}" bindtouchstart="silence">
      <offer-card class="request" wx:for="{{offers}}" wx:key="id" offer="{{item}}" busy="{{busy}}" bind:grab="grab"/>
     </scroll-view>
     <scroll-view wx:else scroll-y enhanced show-scrollbar="{{false}}" class="rest">
+     <map wx:if="{{dutyPoint&&!focus&&!sheet&&!declineSheet&&!sosOpen&&!showReceipt}}" class="duty-map" latitude="{{dutyPoint.latitude}}" longitude="{{dutyPoint.longitude}}" scale="15" markers="{{dutyPoint.markers}}" aria-label="当前听单位置"/>
      <view wx:if="{{showReceipt}}" class="recovery card">
       <view class="t-xl">行程已结束{{summary?' · '+summary.fare+' 元':''}}</view>
       <block wx:if="{{summary}}">
@@ -42,7 +42,7 @@
       <view class="row between"><button class="btn-text" bindtap="recent">订单详情</button><button class="btn-text" bindtap="dismissReceipt">{{phase==='listening'?'继续听单':'收起'}}</button></view>
      </view>
      <view class="row between shift-stats"><text class="muted t-s">{{daily}}</text><button wx:if="{{lastId&&!showReceipt}}" class="btn-text" bindtap="recent">上一单</button></view>
-     <view class="shift row {{phase==='listening'?'on-duty':''}}" wx:if="{{phase==='offline'||(!locationOff&&!connection)}}">
+     <view class="shift row {{phase==='listening'?'on-duty':''}}" wx:if="{{phase==='offline'||(!dutyPoint&&!locationOff&&!connection)}}">
       <view wx:if="{{phase==='offline'}}" class="today">
        <view class="muted">今日完成</view>
        <view><text class="today-count num">{{today}}</text><text class="muted"> 单</text></view>
@@ -84,7 +84,7 @@
       </view>
       <button class="nav-action" bindtap="guide">查看接单步骤<app-icon name="chevron-right" dark="{{theme==='dark'}}" size="16px" color="var(--ink)"/></button>
      </view>
-     <view wx:else class="recovery">
+     <view wx:else class="recovery card">
       <view class="t-xl">{{searching?'正在查找附近叫车…':'附近暂无叫车'}}</view>
       <view class="muted">请保持本页打开，有新单会{{sound?'响铃并振动':'振动提醒'}}。</view>
      </view>
@@ -102,6 +102,7 @@
    </block>
    <block wx:elif="{{phase==='riding'}}">
     <scroll-view class="job" scroll-y enhanced show-scrollbar="{{false}}">
+     <map wx:if="{{tripMap&&!finishing&&!sosOpen}}" id="trip-map" class="pickup-map" latitude="{{tripMap.latitude}}" longitude="{{tripMap.longitude}}" markers="{{tripMap.markers}}" polyline="{{tripRoute}}" include-points="{{tripMap.points}}" scale="15" aria-label="行程路线"/>
      <view class="job-summary">
       <view class="job-state row"><view class="job-dot"/>行程中</view>
       <view class="t-s">{{gps}}</view>
@@ -115,7 +116,6 @@
       <view class="t-xxl job-address">{{destination||'乘客未填写，请按乘客指引行驶'}}</view>
      </view>
      <view wx:if="{{fatigue}}" class="recovery card">{{fatigue}}</view>
-     <map wx:if="{{tripMap&&!finishing&&!sosOpen}}" id="trip-map" class="pickup-map" latitude="{{tripMap.latitude}}" longitude="{{tripMap.longitude}}" markers="{{tripMap.markers}}" polyline="{{tripRoute}}" include-points="{{tripMap.points}}" scale="15" aria-label="行程路线"/>
      <view class="contact row between">
       <view class="grow"><view class="muted t-s">乘客</view><view class="t-l wrap-text">{{nickname||'乘客'}}</view><view wx:if="{{passengerNote}}" class="muted t-s wrap-text">备注：{{passengerNote}}</view></view>
       <button class="btn btn-outline" bindtap="callPassenger"><app-icon dark="{{theme==='dark'}}" name="call" size="19px" color="var(--ink)"/>联系乘客</button>
@@ -132,6 +132,7 @@
    </block>
    <block wx:else>
     <scroll-view class="job" scroll-y enhanced show-scrollbar="{{false}}">
+     <map wx:if="{{pickupPoint&&!sheet&&!sosOpen}}" id="pickup-map" class="pickup-map" latitude="{{pickupPoint.latitude}}" longitude="{{pickupPoint.longitude}}" markers="{{pickupMarkers}}" polyline="{{tripRoute}}" include-points="{{pickupBounds}}" scale="16" enable-scroll="{{false}}" enable-zoom="{{false}}" aria-label="乘客上车地点与司机位置"/>
      <view class="job-summary">
       <view class="job-state row"><view class="job-dot"/>{{phase==='enRoute'?'已接单，请前往上车点':'已到达，等待乘客上车'}}</view>
       <view class="t-s">{{gps}}</view>
@@ -140,8 +141,6 @@
       <view class="t-xxl job-address">{{pickup}}</view>
       <view wx:if="{{destination}}" class="job-end row"><view class="route-stop route-end"/><text class="grow wrap-text">去 {{destination}}</text></view>
      </view>
-     <view wx:if="{{theme!=='dark'}}" class="taxi-stripe" aria-hidden="true"/>
-     <map wx:if="{{pickupPoint&&!sheet&&!sosOpen}}" id="pickup-map" class="pickup-map" latitude="{{pickupPoint.latitude}}" longitude="{{pickupPoint.longitude}}" markers="{{pickupMarkers}}" polyline="{{tripRoute}}" include-points="{{pickupBounds}}" scale="16" enable-scroll="{{false}}" enable-zoom="{{false}}" aria-label="乘客上车地点与司机位置"/>
      <view class="contact row between">
       <view class="grow"><view class="muted t-s">{{nickname||'乘客'}}</view><view class="t-l num wrap-text">{{phone}}</view><view wx:if="{{passengerNote}}" class="muted t-s wrap-text">备注：{{passengerNote}}</view><view wx:if="{{estimate}}" class="muted t-s">全程约 {{estimate}}</view></view>
       <button class="btn btn-outline" bindtap="callPassenger"><app-icon dark="{{theme==='dark'}}" name="call" size="19px" color="var(--ink)"/>联系乘客</button>

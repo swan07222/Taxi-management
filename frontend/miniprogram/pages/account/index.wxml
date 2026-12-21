@@ -8,15 +8,15 @@
  <block wx:if="{{!page}}">
   <view class="profile row">
    <image src="/assets/flower.png" class="profile-logo"/>
-   <view class="grow"><view class="t-xl">{{role==='driver'?driverName:'乘客'}}</view><view class="muted num">{{phone}}</view></view>
-   <button wx:if="{{isDriver&&canSwap}}" class="nav-action row" bindtap="swap"><app-icon name="swap" dark="{{driverDark}}" size="18px" color="var(--ink)"/>切换{{role==='driver'?'乘客端':'司机端'}}</button>
+   <view class="grow"><view class="t-xl">{{role==='driver'?driverName:nickname}}</view><view class="muted num">{{phone}}</view></view>
+   <button wx:if="{{role==='passenger'}}" class="personal-link t-s" data-page="personal" bindtap="open">查看个人资料 ›</button>
   </view>
   <holiday-scene wx:if="{{showGreeting&&!driverDark}}" variant="profile-greeting"/>
-  <view wx:if="{{!driverDark}}" class="taxi-stripe" aria-hidden="true"/>
   <view class="group surface">
    <view wx:if="{{role==='driver'}}" class="menu row between"><text class="t-l num">{{plate}}</text><text class="muted">今日完成 {{count}} 单</text></view>
    <button wx:if="{{role==='driver'}}" class="menu row" bindtap="profile"><app-icon name="taxi" dark="{{driverDark}}" size="22px" color="var(--ink)"/><text class="grow">司机资料与证照</text><text class="{{papersNote==='证照已过期'?'problem':'muted'}} t-s">{{papersNote}}</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
    <button wx:else class="menu row" data-page="history" bindtap="open"><app-icon name="time" dark="{{driverDark}}" size="22px" color="var(--ink)"/><text class="grow">我的行程</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+   <button wx:if="{{role==='driver'}}" class="menu row" data-page="jobs" bindtap="open"><app-icon name="time" dark="{{driverDark}}" size="22px" color="var(--ink)"/><text class="grow">接单记录</text><app-icon name="chevron-right" dark="{{driverDark}}" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" wx:if="{{role==='passenger'&&!isDriver}}" bindtap="apply"><app-icon name="taxi" dark="{{driverDark}}" size="22px" color="var(--ink)"/><text class="grow">{{application?'司机申请进度':'申请成为司机'}}</text><text class="muted t-s">{{application}}</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
   </view>
   <view class="group surface">
@@ -26,16 +26,36 @@
    <button class="menu row" data-page="feedback" bindtap="open"><app-icon name="feedback" dark="{{driverDark}}" size="22px" color="var(--ink)"/><text class="grow">意见反馈</text><app-icon name="chevron-right" dark="{{driverDark}}" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" data-page="settings" bindtap="open"><app-icon name="settings" dark="{{driverDark}}" size="22px" color="var(--ink)"/><text class="grow">设置</text><app-icon name="chevron-right" dark="{{driverDark}}" size="19px" color="var(--ink-3)"/></button>
   </view>
+  <button wx:if="{{isDriver&&canSwap}}" class="nav-action row" bindtap="swap"><app-icon name="swap" dark="{{driverDark}}" size="18px" color="var(--ink)"/>切换{{role==='driver'?'乘客端':'司机端'}}</button>
   <button wx:if="{{resettable}}" class="btn-text" bindtap="reset">重置演示数据</button>
+ </block>
+ <block wx:elif="{{page==='personal'}}">
+  <view class="profile row"><image src="/assets/flower.png" class="profile-logo"/><view class="grow"><view class="t-xl wrap-text">{{nickname}}</view><view class="num">{{phone}}</view></view></view>
+  <view class="group surface">
+   <view class="menu row between"><text>账号身份</text><text>乘客</text></view>
+   <view class="nickname-box">
+    <view class="t-s muted">司机接单后看到的称呼</view>
+    <view class="form-row">
+     <input class="grow" maxlength="20" disabled="{{busy}}" aria-label="乘客称呼" placeholder="乘客" value="{{draftNickname}}" bindinput="changeNickname"/>
+     <button class="btn-text link" disabled="{{busy}}" bindtap="saveNickname">{{busy?'保存中':'保存'}}</button>
+    </view>
+    <view wx:if="{{error}}" class="problem" role="alert">{{error}}</view>
+   </view>
+   <button class="menu row" data-page="settings" bindtap="open"><text class="grow">消息与设置</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+   <button class="menu row" data-page="privacy" bindtap="open"><text class="grow">隐私政策</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+   <button class="menu row" bindtap="service"><text class="grow">联系客服</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+  </view>
  </block>
  <block wx:elif="{{page==='settings'}}">
   <view class="group surface">
-   <button class="menu row between holiday-toggle" bindtap="toggleHoliday"><view>节日装饰</view><text class="{{holidayEnabled?'is-status':'muted'}}">{{holidayEnabled?'已开':'已关'}}</text></button>
-   <button wx:if="{{role==='driver'}}" class="menu row between night-mode" bindtap="toggleDark"><text>夜间模式</text><text class="{{driverDark?'is-status':'muted'}}">{{driverDark?'已开':'已关'}}</text></button>
-   <button wx:if="{{role==='driver'}}" class="menu row between night-auto" bindtap="toggleNight"><view><view>自动夜间模式</view><view class="t-s muted">19:00 至次日 06:00 · 手动切换后关闭</view></view><text class="{{autoNight?'is-status':'muted'}}">{{autoNight?'已开':'已关'}}</text></button>
+   <button class="menu row between holiday-toggle" bindtap="toggleHoliday"><view>节日装饰</view><view class="toggle row {{holidayEnabled?'enabled':''}}"><text class="t-s">{{holidayEnabled?'已开':'已关'}}</text><view class="track"><view/></view></view></button>
+   <button wx:if="{{role==='driver'}}" class="menu row between night-mode" bindtap="toggleDark"><text>夜间模式</text><view class="toggle row {{driverDark?'enabled':''}}"><text class="t-s">{{driverDark?'已开':'已关'}}</text><view class="track"><view/></view></view></button>
+   <button wx:if="{{role==='driver'}}" class="menu row between night-auto" bindtap="toggleNight"><view><view>自动夜间模式</view><view class="t-s muted">19:00 至次日 06:00 · 手动切换后关闭</view></view><view class="toggle row {{autoNight?'enabled':''}}"><text class="t-s">{{autoNight?'已开':'已关'}}</text><view class="track"><view/></view></view></button>
    <button wx:if="{{role==='driver'}}" class="menu row between" bindtap="toggleNav"><view><view>导航方式</view><view class="t-s muted">{{navMode==='inapp'?'在小程序内显示路线，偏离后自动重新规划':'打开微信地图，可选择已安装的导航应用'}}</view></view><text class="is-status">{{navMode==='inapp'?'小程序内':'地图应用'}}</text></button>
-   <button wx:if="{{role==='driver'}}" class="menu row between" bindtap="toggleVoice"><view><view>新单语音播报</view><view class="t-s muted">关闭后新单只振动</view></view><text class="{{voice?'is-status':'muted'}}">{{voice?'已开':'已关'}}</text></button>
-   <button class="menu row between" bindtap="toggleNotify"><view><view>订单消息提醒</view><view class="t-s muted">{{role==='driver'?'听单时询问订阅附近叫车提醒':'叫车时询问订阅接单和到达提醒'}}</view></view><text class="{{notify?'is-status':'muted'}}">{{notify?'已开':'已关'}}</text></button>
+   <button wx:if="{{role==='driver'}}" class="menu row between" bindtap="toggleVoice"><view><view>新单语音播报</view><view class="t-s muted">关闭后新单只振动</view></view><view class="toggle row {{voice?'enabled':''}}"><text class="t-s">{{voice?'已开':'已关'}}</text><view class="track"><view/></view></view></button>
+   <button class="menu row between" bindtap="toggleNotify"><view><view>订单消息提醒</view><view class="t-s muted">{{role==='driver'?'听单时询问订阅附近叫车提醒':'叫车时询问订阅接单和到达提醒'}}</view></view><view class="toggle row {{notify?'enabled':''}}"><text class="t-s">{{notify?'已开':'已关'}}</text><view class="track"><view/></view></view></button>
+   </view>
+  <view class="group surface">
    <button class="menu row" bindtap="permissions"><text class="grow">微信权限设置</text><app-icon name="chevron-right" dark="{{driverDark}}" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" data-page="service" bindtap="open"><text class="grow">服务协议</text><app-icon name="chevron-right" dark="{{driverDark}}" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" data-page="privacy" bindtap="open"><text class="grow">隐私政策</text><app-icon name="chevron-right" dark="{{driverDark}}" size="19px" color="var(--ink-3)"/></button>
@@ -44,9 +64,9 @@
   <button class="btn-text surface" bindtap="logout">退出登录</button>
   <button class="btn-text btn-danger" bindtap="deleteAccount">注销账号</button>
  </block>
- <block wx:elif="{{page==='history'}}">
-  <view class="group surface" wx:if="{{items.length}}">
-   <button wx:for="{{items}}" wx:key="id" class="trip" data-id="{{item.id}}" bindtap="detailPage">
+ <block wx:elif="{{page==='history'||page==='jobs'}}">
+  <view class="history-list" wx:if="{{items.length}}">
+   <button wx:for="{{items}}" wx:key="id" class="trip surface" data-id="{{item.id}}" bindtap="detailPage">
     <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="tone-{{item.tone}}">{{item.fare?'¥'+item.fare+'　':''}}{{item.label}}</text></view>
     <view class="address t-l row"><view class="route-stop"/><text class="grow">{{item.name}}</text></view>
     <view wx:if="{{item.end}}" class="address muted row wrap-text"><view class="route-stop route-end"/><text class="grow">{{item.end}}</text></view>
@@ -54,7 +74,7 @@
   </view>
   <view wx:if="{{busy}}" class="center muted">正在加载行程…</view>
   <button wx:elif="{{error}}" class="btn-text" bindtap="history">{{error}}，点此重试</button>
-  <view wx:elif="{{!items.length}}" class="blank"><view class="t-xl">暂无行程</view><text class="muted">叫车后可在这里查看记录。</text></view>
+  <view wx:elif="{{!items.length}}" class="blank"><view class="t-xl">暂无行程</view><text class="muted">{{page==='jobs'?'接单后可在这里查看记录。':'叫车后可在这里查看记录。'}}</text></view>
   <button wx:elif="{{more}}" class="btn-text" bindtap="history">加载更多</button>
  </block>
  <view wx:elif="{{page==='detail'&&detail}}" class="section surface">

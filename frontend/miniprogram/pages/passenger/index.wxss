@@ -49,13 +49,13 @@
   align-items: center;
 }
 .pin-label {
-  color: var(--on-pickup);
-  background: var(--pickup);
+  color: var(--surface);
+  background: var(--ink);
   padding: 7px 16px;
   font-size: var(--fs-m);
   line-height: 1.4;
   font-weight: 700;
-  border-radius: 9px;
+  border-radius: 24px;
   white-space: nowrap;
   box-shadow: 0 2px 4px rgba(15, 37, 52, .14);
 }
@@ -78,8 +78,7 @@
 }
 .emergency {
   left: 16px;
-  background: var(--danger-fill);
-  color: var(--on-danger);
+  color: var(--danger);
   font-size: 15px;
   font-weight: 800;
   border: 2px solid var(--on-danger);
@@ -101,8 +100,8 @@
   bottom: 0;
   z-index: 2;
   max-height: calc(100% - 72px);
-  border-radius: var(--r-l) var(--r-l) 0 0;
-  box-shadow: 0 -4px 16px rgba(15, 37, 52, 0.16);
+  border-radius: var(--sheet) var(--sheet) 0 0;
+  box-shadow: 0 -4px 18px rgba(15, 37, 52, 0.08);
 }
 .sheet-handle {
   flex: none;
@@ -115,19 +114,25 @@
   border-radius: 3px;
   background: var(--line);
 }
-.stops {
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
+.stops { position: relative; }
+.stops::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: calc(50% - 16px);
+  height: 32px;
+  width: 2px;
+  background: var(--line);
 }
 .sheet-more {
-  width: 100%;
-  min-height: var(--tap);
-  gap: 8px;
-  padding: 6px 10px;
-  margin: 4px 0 10px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 4px;
+  gap: 3px;
+  font-size: var(--fs-s);
   border-radius: var(--r-s);
-  background: var(--canvas);
+  color: var(--ink);
+  margin-left: auto;
 }
 .sheet-more.button-hover {
   background: var(--pressed);
@@ -212,8 +217,8 @@
 }
 .near {
   min-height: 52px;
-  padding: 8px 0;
-  font-size: calc(var(--fs-s) + 1px);
+  padding: 3px 0 6px;
+  font-size: var(--fs-s);
   line-height: 1.4;
   color: var(--ink-2);
   gap: 10px;
@@ -256,9 +261,9 @@
   width: 96px;
   height: 96px;
   margin: -48px 0 0 -48px;
-  border: 2px solid var(--pickup);
+  border: 2px dashed var(--action-down);
   border-radius: 50%;
-  background: rgba(213, 48, 25, 0.14);
+  background: rgba(255, 206, 31, .22);
   animation: pulse 1.8s ease-out infinite;
 }
 @keyframes pulse {
@@ -280,8 +285,8 @@
 }
 .vehicle {
   background: var(--canvas);
-  padding: 14px;
-  margin: 16px 0;
+  padding: 10px 12px;
+  margin: 12px 0;
   border-radius: var(--r-s);
   gap: 8px;
 }
@@ -364,14 +369,14 @@
   gap: 6px;
 }
 .picked {
-  background: var(--ink) !important;
-  color: var(--surface);
+  background: var(--brand-tint);
+  color: var(--ink);
 }
 .rating .previous,
 .complaint-sheet .previous {
   padding: 0 12px;
   margin-right: 0;
-  border-radius: 999px;
+  border-radius: var(--r-s);
   border: 1px solid var(--border);
 }
 .sheet-mask {
@@ -384,17 +389,48 @@
 }
 .complaint-sheet {
   width: 100%;
+  max-height: 95vh;
+  overflow-y: auto;
   padding: var(--edge) var(--edge) var(--safe);
   background: var(--surface);
-  border-radius: var(--r-l) var(--r-l) 0 0;
+  border-radius: var(--sheet) var(--sheet) 0 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+.complaint-categories {
+  max-height: 40vh;
+  min-height: 44px;
+}
+.complaint-sheet .previous {
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-all;
+}
+.complaint-sheet .btn,
+.complaint-sheet .btn-text {
+  flex-shrink: 0;
+}
 .complaint-text {
   width: auto;
   height: 120px;
+  min-height: 60px;
   padding: 10px;
   border-radius: var(--r-s);
   background: var(--canvas);
+}
+.calling-car { width: 54px; height: 24px; margin-right: 10px; }
+.matched-car { width: 32%; max-width: 112px; height: 48px; }
+.trip-stop { margin-bottom: 8px; }
+.extras { padding-bottom: 10px; }
+.stars { justify-content: center; }
+.tray .trip-facts { gap: 10px; flex-wrap: wrap; }
+.rating .picked, .complaint-sheet .picked { border-color: var(--action-down); }
+@media (max-width: 355px) {
+  .matched-car, .calling-car { display: none; }
+  .near-cab { width: 28px; }
+}
+@media (max-height: 580px) {
+  .pin-label { display: none; }
+  .near { padding: 0; }
 }

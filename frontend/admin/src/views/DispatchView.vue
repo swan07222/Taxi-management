@@ -202,14 +202,14 @@ i {
 }
 .board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 264px;
+  grid-template-columns: minmax(0, 1fr) clamp(250px, 23vw, 340px);
   padding: 0;
   overflow: hidden;
 }
 .viewport {
   position: relative;
-  min-height: 420px;
-  background: #f1f1ed;
+  min-height: clamp(420px, 60vh, 760px);
+  background: #eef2f6;
   overflow: hidden;
   display: grid;
   place-items: center;

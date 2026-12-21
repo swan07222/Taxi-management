@@ -12,7 +12,7 @@
   max-height: 82vh;
   overflow-y: auto;
   padding: 12px var(--edge) var(--safe);
-  border-radius: var(--r-l) var(--r-l) 0 0;
+  border-radius: var(--sheet) var(--sheet) 0 0;
 }
 .as-option {
   min-height: 54px;

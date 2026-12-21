@@ -62,6 +62,7 @@ function execute(input: Command): unknown {
         .map((o) => metered(s, o)?.fare)
       return {
         uid: 'local',
+        nickname: s.nickname ?? '张女士',
         phone: s.verified ? '139****1234' : '',
         verified: s.verified,
         application: s.application ? { status: s.application, reason: '' } : null,
@@ -96,7 +97,7 @@ function execute(input: Command): unknown {
           : {}),
         driver: order.driverId ? { ...d, location: d.place, rating: 4.9 } : undefined,
         phone: '139****1234',
-        nickname: '张女士',
+        nickname: s.nickname ?? '张女士',
         note: s.notes?.[order.id] || '',
         estimate: estimateOf(order),
         trip: metered(s, order),
@@ -373,6 +374,8 @@ function execute(input: Command): unknown {
       // Nothing reaches staff in the demo; device.emergency says so and never dials.
       return { received: true }
     case 'nickname':
+      s.nickname = input.nickname.trim()
+      save(s)
       return {}
     case 'spots':
       return places
@@ -396,6 +399,7 @@ function execute(input: Command): unknown {
       }
     case 'history':
       return s.orders
+        .filter((o) => !input.driver || o.driverId === d.id)
         .filter(
           (o) =>
             !input.before ||
@@ -405,6 +409,7 @@ function execute(input: Command): unknown {
         .slice(0, 20)
         .map((o) => ({
           _id: o.id,
+          fare: o.status === 'completed' ? metered(s, o)?.fare : undefined,
           pickupAddress: o.pickup.name,
           destinationAddress: o.destination?.name,
           status: o.status,

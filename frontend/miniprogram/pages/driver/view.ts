@@ -118,6 +118,14 @@ export function present(input: {
         ? '证照即将到期，请及时更新'
         : '',
     searching: seconds < 0,
+    dutyPoint:
+      (phase === 'listening' || phase === 'paused') && !input.locationOff && !connection && current
+        ? {
+            latitude: current.latitude,
+            longitude: current.longitude,
+            markers: [{ id: 2, ...current, iconPath: '/assets/driver.png', width: 30, height: 30 }],
+          }
+        : null,
     note:
       phase !== 'listening' || connection || input.locationOff
         ? ''
@@ -183,7 +191,7 @@ export function present(input: {
     // Drawn on the pickup map before boarding and on the trip map after.
     tripRoute:
       (phase === 'riding' || phase === 'enRoute' || phase === 'waiting') && input.route?.length
-        ? [{ points: input.route, color: '#1f6feb', width: 6 }]
+        ? [{ points: input.route, color: '#ffce1f', width: 5, borderColor: '#785815', borderWidth: 1 }]
         : [],
     fatigue:
       (input.dutyHours || 0) >= 4

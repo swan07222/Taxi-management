@@ -1,5 +1,6 @@
 .ss-strip {
-  padding: 6px var(--edge) 16px;
+  padding: 8px var(--gutter) 12px;
+  border-radius: 0 0 var(--r-l) var(--r-l);
   background: var(--mast);
 }
 .ss-dot {
@@ -10,9 +11,9 @@
   background: var(--ink-2);
   flex: none;
 }
-.ss-dot.live { background: var(--success); }
+.ss-dot.live { background: var(--success); box-shadow: 0 0 0 4px var(--success-tint); }
 .ss-dot.warn { background: var(--danger); }
-.ss-label { font-weight: 800; }
+.ss-label { font-size: var(--fs-xl); font-weight: 750; }
 .ss-meta {
   display: flex;
   flex-wrap: wrap;

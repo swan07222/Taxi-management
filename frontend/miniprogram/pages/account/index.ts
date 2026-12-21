@@ -10,6 +10,8 @@ import { driverSteps } from '../../services/guide'
 import { forget, preferredRole, signIn, switchRole } from '../../services/session'
 
 const sections: Record<string, string> = {
+  personal: '乘客资料',
+  jobs: '接单记录',
   guide: '接单帮助',
   detail: '行程详情',
   settings: '设置',
@@ -68,6 +70,8 @@ Page({
     role: 'passenger',
     phone: '',
     driverName: '',
+    nickname: '',
+    draftNickname: '',
     plate: '',
     count: 0,
     papersNote: '',
@@ -137,7 +141,7 @@ Page({
         })
       }
       this.setData({ ready: true })
-      if (this.data.page === 'history') await this.history()
+      if (this.data.page === 'history' || this.data.page === 'jobs') await this.history()
     } catch (e) {
       this.setData({ ready: false, error: message(e) })
     }
@@ -159,6 +163,8 @@ Page({
       autoNight: preference === 'auto',
       canSwap: !!simulator || (!s.driverOrder && !s.passengerOrder && !s.driver?.online),
       phone: s.phone,
+      nickname: s.nickname || '乘客',
+      draftNickname: s.nickname || '',
       isDriver: !!s.driver,
       driverName: s.driver?.name || '',
       plate: s.driver?.plate || '',
@@ -170,6 +176,25 @@ Page({
           : '',
       application: s.driver ? '已通过' : a ? (a.status === 'pending' ? '审核中' : '未通过') : '',
     })
+  },
+  changeNickname(e: WechatMiniprogram.Input) {
+    this.setData({ draftNickname: e.detail.value, error: '' })
+  },
+  async saveNickname() {
+    if (this.data.busy) return
+    const nickname = this.data.draftNickname.trim()
+    if (nickname.length > 20 || /[0-9]{5,}/.test(nickname))
+      return this.setData({ error: '昵称最多 20 个字，不能包含手机号' })
+    this.setData({ busy: true, error: '' })
+    try {
+      await request('nickname', { nickname })
+      this.setData({ nickname: nickname || '乘客', draftNickname: nickname })
+      toast('称呼已保存')
+    } catch (e) {
+      this.setData({ error: message(e) })
+    } finally {
+      this.setData({ busy: false })
+    }
   },
   profile() {
     wx.navigateTo({ url: '/pages/profile/index' })
@@ -254,10 +279,10 @@ Page({
     this.setData({ busy: true, error: '' })
     try {
       const last = this.data.items[this.data.items.length - 1]
-      const rows = await request(
-        'history',
-        last ? { before: { createdAt: last.createdAt, id: last.id } } : {},
-      )
+      const rows = await request('history', {
+        ...(this.data.page === 'jobs' ? { driver: true } : {}),
+        ...(last ? { before: { createdAt: last.createdAt, id: last.id } } : {}),
+      })
       this.setData({
         more: rows.length === 20,
         items: [

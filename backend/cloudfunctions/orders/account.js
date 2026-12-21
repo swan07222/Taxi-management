@@ -1,4 +1,5 @@
 const { check } = require('./errors')
+const { driverFor } = require('./drivers')
 const { transact } = require('./repository')
 
 async function member(db, uid) {
@@ -8,10 +9,13 @@ async function member(db, uid) {
 }
 
 async function history(db, uid, input) {
-  await member(db, uid)
+  const user = await member(db, uid)
+  // Only the authenticated, still-bound driver can see this side of an order.
+  const owner =
+    input.driver === true ? { driverId: (await driverFor(db, uid, user))._id } : { passengerOpenid: uid }
   const { before, offset = 0 } = input
   check(Number.isSafeInteger(offset) && offset >= 0, '分页参数无效', 'INVALID')
-  let query = { passengerOpenid: uid }
+  let query = owner
   if (before !== undefined) {
     check(
       Number.isSafeInteger(before?.createdAt) &&
@@ -23,8 +27,8 @@ async function history(db, uid, input) {
       'INVALID',
     )
     query = db.command.or([
-      { passengerOpenid: uid, createdAt: db.command.lt(before.createdAt) },
-      { passengerOpenid: uid, createdAt: before.createdAt, _id: db.command.lt(before.id) },
+      { ...owner, createdAt: db.command.lt(before.createdAt) },
+      { ...owner, createdAt: before.createdAt, _id: db.command.lt(before.id) },
     ])
   }
   const rows = await db.find('orders', query, {
@@ -36,7 +40,7 @@ async function history(db, uid, input) {
     offset,
     limit: 20,
   })
-  if (!rows.length) return rows
+  if (!rows.length || input.driver === true) return rows
   // Trips the passenger complained about are marked in the list.
   const complaints = await db.find(
     'tickets',

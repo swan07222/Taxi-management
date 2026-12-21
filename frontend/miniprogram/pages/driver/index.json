@@ -3,7 +3,7 @@
   "navigationStyle": "custom",
   "navigationBarTextStyle": "black",
   "backgroundColor": "#ffffff",
-  "backgroundColorTop": "#ffce1f",
+  "backgroundColorTop": "#ffffff",
   "usingComponents": {
     "sos-dialog": "/components/sos-dialog/index",
     "holiday-scene": "/components/holiday-scene/index",

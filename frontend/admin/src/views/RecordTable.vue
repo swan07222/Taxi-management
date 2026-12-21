@@ -31,7 +31,15 @@ defineEmits<{ go: [page: number] }>()
     <tbody>
       <tr v-for="row in items" :key="row._id" :class="rowClass(row)">
         <td v-for="(label, key) in header" :key="key" :data-label="label">
-          {{ text(row, String(key)) }}
+          <span v-if="key === 'status'" :class="['pill', 'pill-' + row.status]">{{
+            text(row, String(key))
+          }}</span>
+          <span
+            v-else-if="key === 'online' || key === 'handled'"
+            :class="['pill', row[key] ? 'pill-completed' : key === 'handled' ? 'pill-pending' : '']"
+            >{{ text(row, String(key)) }}</span
+          >
+          <template v-else>{{ text(row, String(key)) }}</template>
           <slot name="cell" :row="row" :column="String(key)" />
         </td>
         <td v-if="actions" class="actions"><slot name="actions" :row="row" /></td>

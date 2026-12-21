@@ -25,8 +25,8 @@
    <view class="muted">{{locationOff?'尚未选择上车点':'正在定位…'}}</view>
   </view>
   <view wx:if="{{phase==='idle'&&!blocked&&(mapLat||mapLng)}}" class="pin">
-   <!-- The same marker the trip map uses; its tip is the pickup. The label only asks for a search. -->
-   <view wx:if="{{unnamed}}" class="pin-label">请搜索上车地点</view>
+   <!-- The pickup stays at the tip, independent of the label height. -->
+   <view class="pin-label">{{unnamed?'请搜索上车地点':'上车地点'}}</view>
    <image class="pin-marker" src="/assets/pickup.png" mode="aspectFit" aria-hidden="true"/>
   </view>
   <view wx:if="{{phase==='calling'}}" class="pickup-pulse" aria-hidden="true"/>
@@ -56,9 +56,16 @@
      <place-row class="address-row" kind="pickup" label="上车地点" value="{{pickup}}" placeholder="点击选择上车地点" bind:choose="choose"/>
      <place-row class="address-row" kind="destination" label="目的地" value="{{destination}}" placeholder="您要去哪儿？" clearable bind:choose="choose" bind:clear="clear"/>
     </view>
-    <view class="near row" wx:if="{{pickup&&!connection}}">
-     <image class="near-cab" mode="aspectFit" src="/assets/taxi.svg" aria-hidden="true"/>
-     <text class="grow">{{resolving?'正在更新附近车辆…':nearby||'正在查找附近出租车…'}}</text>
+    <view class="near row" wx:if="{{pickup}}">
+     <block wx:if="{{!connection}}">
+      <image class="near-cab" mode="aspectFit" src="/assets/taxi.svg" aria-hidden="true"/>
+      <text class="grow">{{resolving?'正在更新附近车辆…':nearby||'正在查找附近出租车…'}}</text>
+     </block>
+     <button class="sheet-more row" disabled="{{resolving}}" bindtap="toggleSheet" aria-label="{{sheetOpen?'收起选项':'更多选项，推荐上车点和给司机捎话'}}">
+      <app-icon wx:if="{{!sheetOpen}}" name="plus" size="17px" color="var(--ink)"/>
+      <text>{{sheetOpen?'收起选项':noted?'已捎话':'更多选项'}}</text>
+      <view class="sheet-chevron {{sheetOpen?'sheet-chevron-up':''}}" aria-hidden="true"><app-icon name="chevron-right" size="16px" color="var(--ink)"/></view>
+     </button>
     </view>
     <view wx:if="{{sheetOpen}}" class="extras enter">
      <view wx:if="{{spots.length&&!resolving}}">
@@ -76,16 +83,10 @@
       <button wx:for="{{recent}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickRecent"><app-icon name="time" size="16px" color="var(--ink-2)"/><text class="ellipsis">{{item}}</text></button>
      </scroll-view>
     </view>
-    <!-- A plain button as well as the handle, for anyone who does not think to drag. -->
-    <button wx:if="{{pickup}}" class="sheet-more row" disabled="{{resolving}}" bindtap="toggleSheet">
-     <text class="link">{{sheetOpen?'收起选项':'更多选项'}}</text>
-     <text class="grow t-s muted">{{sheetOpen?'':noted?'已捎话':spots.length?'推荐上车点、捎句话':'给司机捎句话'}}</text>
-     <view class="sheet-chevron {{sheetOpen?'sheet-chevron-up':''}}" aria-hidden="true"><app-icon name="chevron-right" size="22px" color="var(--ink)"/></view>
-    </button>
    </block>
    <view wx:elif="{{phase==='calling'}}" class="ride card enter">
     <view class="row between">
-     <view class="t-xl grow">{{title}}</view>
+     <view class="t-xl grow">{{title}}</view><image class="calling-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
      <text class="num t-xxl">{{remaining}}</text>
     </view>
     <view class="wait-bar" aria-hidden="true"><view class="wait-fill" style="width:{{progress}}%"/></view>
@@ -105,6 +106,7 @@
      <plate-badge plate="{{plate}}"/>
      <view class="muted wrap-text">{{model}}　{{driverName}}</view>
      </view>
+     <image class="matched-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
     </view>
     <view class="row wrap-text trip-stop"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
     <view wx:if="{{driverScore}}" class="muted t-s">司机评分 {{driverScore}}</view>
@@ -177,7 +179,9 @@
 <view wx:if="{{complaining}}" class="sheet-mask" bindtap="closeComplaint">
  <view class="complaint-sheet" catchtap="noop">
   <view class="t-xl">投诉</view>
-  <view class="row tags"><button wx:for="{{complaintCategories}}" wx:key="*this" class="previous t-s {{category===item?'picked':''}}" data-c="{{item}}" bindtap="pickCategory">{{item}}</button></view>
+  <scroll-view class="complaint-categories" scroll-y>
+   <view class="row tags"><button wx:for="{{complaintCategories}}" wx:key="*this" class="previous t-s {{category===item?'picked':''}}" data-c="{{item}}" bindtap="pickCategory">{{item}}</button></view>
+  </scroll-view>
   <textarea class="complaint-text t-s" maxlength="300" placeholder="请描述具体情况" value="{{complaint}}" bindinput="complaintInput"/>
   <button class="btn btn-primary" disabled="{{busy}}" bindtap="complain">提交投诉</button>
   <button class="btn-text" bindtap="closeComplaint">取消</button>

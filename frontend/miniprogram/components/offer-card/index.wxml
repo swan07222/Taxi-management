@@ -1,5 +1,5 @@
 <view class="oc-line row">
- <view class="grow">
+ <view class="grow oc-details">
   <view class="row oc-meta"><text class="t-l num">直线 {{offer.distance}}</text><text class="t-s muted">{{offer.age}}</text></view>
   <view class="oc-address row t-xl"><view class="route-stop"/><text class="grow">{{offer.pickup}}</text></view>
   <view wx:if="{{offer.destination}}" class="oc-address row muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{offer.destination}}</text></view>

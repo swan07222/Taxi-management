@@ -1,39 +1,43 @@
 <page-meta page-style="{{font}}"/>
-<view wx:if="{{view==='bind'||view==='privacy'}}" class="entry surface">
+<view wx:if="{{view==='bind'||view==='privacy'}}" class="entry">
  <nav-bar/>
- <view class="entry-intro row between">
-  <view class="grow t-xxl">{{view==='privacy'?'使用前请了解':renewal?'协议更新':'绑定手机号'}}</view>
-  <image class="entry-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
- </view>
- <view class="taxi-stripe" aria-hidden="true"/>
- <view class="entry-content">
-  <block wx:if="{{view==='bind'}}">
-   <view class="muted rationale">{{renewal?'请阅读更新后的服务协议和隐私政策，无需重新验证手机号。':'已通过微信登录。绑定手机号后，司机和乘客可在接单后电话联系。'}}</view>
-   <block wx:if="{{!renewal}}">
-    <view class="form-row {{invalid==='phone'?'invalid':''}}">
-     <text class="prefix num">+86</text>
-     <input disabled="{{busy}}" class="auth-input grow num" type="number" maxlength="11" cursor-spacing="100" placeholder="请输入手机号" aria-label="手机号码" placeholder-class="hint" data-field="phone" value="{{phone}}" bindinput="input"/>
+ <view class="entry-panel surface">
+  <view class="entry-scene">
+   <image class="entry-sky" src="/assets/skyline.svg" mode="scaleToFill" aria-hidden="true"/>
+   <image class="entry-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
+  </view>
+  <view class="entry-intro row between">
+   <view class="grow t-xxl">{{view==='privacy'?'使用前请了解':renewal?'协议更新':'绑定手机号'}}</view>
+  </view>
+  <view class="entry-content">
+   <block wx:if="{{view==='bind'}}">
+    <view class="muted rationale">{{renewal?'请阅读更新后的服务协议和隐私政策，无需重新验证手机号。':'已通过微信登录。绑定手机号后，司机和乘客可在接单后电话联系。'}}</view>
+    <block wx:if="{{!renewal}}">
+     <view class="form-row {{invalid==='phone'?'invalid':''}}">
+      <text class="prefix num">+86</text>
+      <input disabled="{{busy}}" class="auth-input grow num" type="number" maxlength="11" cursor-spacing="100" placeholder="请输入手机号" aria-label="手机号码" placeholder-class="hint" data-field="phone" value="{{phone}}" bindinput="input"/>
+     </view>
+     <view class="form-row {{invalid==='code'?'invalid':''}}">
+      <input disabled="{{busy}}" class="auth-input grow num" type="number" maxlength="6" cursor-spacing="150" placeholder="短信验证码" aria-label="短信验证码" placeholder-class="hint" data-field="code" value="{{code}}" bindinput="input"/>
+      <button class="nav-action num" disabled="{{busy||wait>0}}" bindtap="send">{{sending?'发送中…':wait?wait+' 秒后重发':'获取验证码'}}</button>
+     </view>
+    </block>
+    <view class="consent row">
+     <button class="check center" aria-label="{{agreed?'已同意，点按取消':'点按同意服务协议和隐私政策'}}" bindtap="toggleAgree"><view class="square {{agreed?'checked':''}}"><view wx:if="{{agreed}}" class="tick"/></view></button>
+     <view class="grow t-s muted"><text bindtap="toggleAgree">我已阅读并同意</text><text class="link" bindtap="read" data-page="service">《服务协议》</text>和<text class="link" bindtap="read" data-page="privacy">《隐私政策》</text></view>
     </view>
-    <view class="form-row {{invalid==='code'?'invalid':''}}">
-     <input disabled="{{busy}}" class="auth-input grow num" type="number" maxlength="6" cursor-spacing="150" placeholder="短信验证码" aria-label="短信验证码" placeholder-class="hint" data-field="code" value="{{code}}" bindinput="input"/>
-     <button class="nav-action num" disabled="{{busy||wait>0}}" bindtap="send">{{sending?'发送中…':wait?wait+' 秒后重发':'获取验证码'}}</button>
-    </view>
+    <view class="problem" wx:if="{{error}}">{{error}}</view>
+    <button class="btn btn-primary btn-xl" disabled="{{busy}}" bindtap="bind">{{busy&&!sending&&!choosing?'正在验证…':renewal?'同意并继续':'同意并绑定'}}</button>
+    <button wx:if="{{!renewal}}" class="btn-text pickup-first wrap-text" disabled="{{busy}}" bindtap="selectPickup">{{chosenPickup?'上车点：'+chosenPickup+'（更改）':'先选上车点'}}<view class="arrow" aria-hidden="true"/></button>
    </block>
-   <view class="consent row">
-    <button class="check center" aria-label="{{agreed?'已同意，点按取消':'点按同意服务协议和隐私政策'}}" bindtap="toggleAgree"><view class="square {{agreed?'checked':''}}"><view wx:if="{{agreed}}" class="tick"/></view></button>
-    <view class="grow t-s muted"><text bindtap="toggleAgree">我已阅读并同意</text><text class="link" bindtap="read" data-page="service">《服务协议》</text>和<text class="link" bindtap="read" data-page="privacy">《隐私政策》</text></view>
-   </view>
-   <view class="problem" wx:if="{{error}}">{{error}}</view>
-   <button class="btn btn-primary btn-xl" disabled="{{busy}}" bindtap="bind">{{busy&&!sending&&!choosing?'正在验证…':renewal?'同意并继续':'同意并绑定'}}</button>
-   <button wx:if="{{!renewal}}" class="btn-text pickup-first wrap-text" disabled="{{busy}}" bindtap="selectPickup">{{chosenPickup?'上车点：'+chosenPickup+'（更改）':'先选上车点'}}<view class="arrow" aria-hidden="true"/></button>
-  </block>
-  <block wx:else>
-   <view class="rationale">我们使用位置确定上车点、查找附近出租车。司机接单期间会更新车辆位置。</view>
-   <view class="rationale">接单后，乘客和司机可通过手机号联系。</view>
-   <button class="nav-action" bindtap="privacyGuide">查看《用户隐私保护指引》</button>
-   <button class="btn btn-primary btn-xl" id="consent" open-type="agreePrivacyAuthorization" bindagreeprivacyauthorization="agree">同意并继续</button>
-   <button class="btn-text" bindtap="decline">暂不同意</button>
-  </block>
+   <block wx:else>
+    <view class="rationale">我们使用位置确定上车点、查找附近出租车。司机接单期间会更新车辆位置。</view>
+    <view class="rationale">接单后，乘客和司机可通过手机号联系。</view>
+    <button class="nav-action" bindtap="privacyGuide">查看《用户隐私保护指引》</button>
+    <button class="btn btn-primary btn-xl" id="consent" open-type="agreePrivacyAuthorization" bindagreeprivacyauthorization="agree">同意并继续</button>
+    <button class="btn-text" bindtap="decline">暂不同意</button>
+   </block>
+  </view>
  </view>
 </view>
 <view wx:else class="state">

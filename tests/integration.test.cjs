@@ -1187,3 +1187,28 @@ test('staff search drivers by name, plate or phone and lists report a total', as
   assert.equal((await list('不存在')).total, 0)
   assert.equal((await handleAdmin(db, auth, { action: 'drivers' })).total, 2)
 })
+
+test('driver history checks the binding, isolates passenger trips and scopes every cursor page', async () => {
+  const { call, tables, verify, becomeDriver } = fixture()
+  await verify('p', passengerPhone)
+  await becomeDriver('d', driverPhone)
+  const driverId = tables.users.d.driverId
+  for (let n = 100; n <= 120; n++) {
+    tables.orders[n] = { _id: String(n), passengerOpenid: 'p', driverId, createdAt: 10 }
+  }
+  tables.orders.other = { _id: 'other', passengerOpenid: 'd', driverId: 'other', createdAt: 9 }
+  await assert.rejects(call('p', 'history', { driver: true, driverId }))
+  const first = await call('d', 'history', { driver: true, driverId: 'other' })
+  assert.equal(first.length, 20)
+  const next = await call('d', 'history', { driver: true, before: { id: first.at(-1)._id, createdAt: 10 } })
+  assert.deepEqual(
+    next.map((o) => o._id),
+    ['100'],
+  )
+  assert.deepEqual(
+    (await call('d', 'history')).map((o) => o._id),
+    ['other'],
+  )
+  tables.drivers[driverId].boundOpenid = 'p'
+  await assert.rejects(call('d', 'history', { driver: true }), { code: 'DRIVER_REVOKED' })
+})

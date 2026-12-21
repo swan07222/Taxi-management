@@ -30,6 +30,7 @@ const key = 'jdl-demo-v3'
 const passenger = 'demo-rider'
 interface DemoState {
   verified: boolean
+  nickname?: string
   application: null | 'pending' | 'rejected'
   // What the demo applicant last submitted, so the form can be filled again.
   applied?: Application

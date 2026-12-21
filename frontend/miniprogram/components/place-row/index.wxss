@@ -12,12 +12,12 @@
 .pr-pressed {
   background: var(--canvas);
 }
-/* Lets a long place name end in … instead of pushing 更改 off the row. */
+/* Reserve room for the change action when a landmark wraps. */
 .pr-text {
   min-width: 0;
 }
 .pr-address {
-  font-size: calc(var(--fs-l) + 1px);
+  font-size: var(--fs-xl);
   font-weight: 800;
   line-height: 1.35;
 }
@@ -42,4 +42,11 @@
 }
 @media (max-width: 360px), (max-height: 680px) {
   .pr-button { min-height: 48px; gap: 8px; padding: 4px 0; }
+}
+.pr-empty { font-size: var(--fs-l); font-weight: 400; color: var(--ink-3); }
+.pr-address {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }

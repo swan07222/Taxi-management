@@ -1,7 +1,10 @@
 .oc-line {
-  padding: 18px var(--edge);
+  padding: 16px;
+  margin: 10px var(--gutter);
+  background: var(--surface);
+  border-radius: var(--r-l);
   gap: 12px;
-  border-bottom: 1px solid var(--line);
+  box-shadow: 0 2px 6px rgba(15,37,52,.05);
 }
 .oc-address {
   margin-top: 8px;
@@ -24,7 +27,8 @@
 }
 @media (max-width: 355px) {
   .oc-address { font-size: var(--fs-l); }
-  .oc-line { gap: 8px; }
+  .oc-line { gap: 8px; padding: 12px; flex-wrap: wrap; }
+  .oc-details { min-width: 122px; }
   .oc-grab { min-width: 80px; }
 }
 

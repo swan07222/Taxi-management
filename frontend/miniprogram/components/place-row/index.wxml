@@ -2,8 +2,7 @@
  <button hover-class="pr-pressed" class="pr-button row" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，点按更改">
   <view class="route-stop"/>
   <view class="grow pr-text">
-   <view class="t-s muted">{{label}}</view>
-   <view class="pr-address ellipsis">{{value||placeholder}}</view>
+   <view class="pr-address wrap-text">{{value||placeholder}}</view>
   </view>
   <text class="pr-change t-s">更改</text>
   <app-icon name="chevron-right" size="18px" color="var(--ink-3)"/>
@@ -11,10 +10,9 @@
 </view>
 <view wx:else class="pr-destination row">
  <button class="pr-button row grow" bindtap="choose" aria-label="{{label}}，{{value||placeholder}}，{{value?'点按更改':'选填'}}">
-  <view wx:if="{{value}}" class="route-stop route-end"/>
-  <app-icon wx:else name="plus" size="25px" color="var(--ink)"/>
+  <view class="route-stop route-end"/>
   <view class="row grow pr-prompt">
-   <text class="pr-value wrap-text">{{value||placeholder}}</text>
+   <text class="pr-value grow wrap-text {{value?'':'pr-empty'}}">{{value||placeholder}}</text>
    <text wx:if="{{!value}}" class="t-s muted">选填</text>
   </view>
   <app-icon wx:if="{{!clearable||!value}}" name="chevron-right" size="18px" color="var(--ink-3)"/>

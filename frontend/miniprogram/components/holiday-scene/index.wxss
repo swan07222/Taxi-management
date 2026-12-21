@@ -38,8 +38,10 @@
   margin: auto;
 }
 .festival-profile-greeting {
-  padding: 0 var(--edge) 16px;
-  background: var(--mast);
+  padding: 10px 12px;
+  margin-top: 12px;
+  border-radius: var(--r-l);
+  background: var(--surface);
 }
 .festival-profile-greeting .picture {
   width: 36%;

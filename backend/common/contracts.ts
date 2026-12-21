@@ -79,7 +79,9 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
   nickname: (v) => text(v.nickname, 20),
   spots: hasLocation,
   help: () => true,
-  history: (v) => v.before === undefined || (!!v.before && typeof v.before === 'object'),
+  history: (v) =>
+    (v.driver === undefined || typeof v.driver === 'boolean') &&
+    (v.before === undefined || (!!v.before && typeof v.before === 'object')),
   driverAlert: () => true,
   feedback: (v) => typeof v.content === 'string',
 }

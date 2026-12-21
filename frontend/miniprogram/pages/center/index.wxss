@@ -1,22 +1,25 @@
 .center-page {
-  padding: 12px;
+  padding: 14px var(--gutter) var(--safe);
 }
 .score {
+  background: linear-gradient(140deg, #ffe787, var(--action));
+  color: var(--on-action);
   text-align: center;
   padding: var(--edge);
-  border-radius: var(--r-s);
+  border-radius: var(--r-l);
   margin-bottom: 12px;
 }
+.score .muted { color: var(--on-action); }
 .score-value {
   font-size: 56px;
   font-weight: 700;
 }
 .facts {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   padding: 16px;
-  border-radius: var(--r-s);
+  border-radius: var(--r-l);
   margin-bottom: 12px;
   text-align: center;
 }
@@ -27,3 +30,6 @@
 .star {
   color: var(--action-down);
 }
+.fact { overflow-wrap: anywhere; }
+.center-page .group { overflow: hidden; }
+@media (max-width: 355px) { .facts { grid-template-columns: 1fr 1fr; } }

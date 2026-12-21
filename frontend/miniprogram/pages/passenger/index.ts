@@ -10,7 +10,7 @@ import { toast } from '../../services/api'
 
 const shareTitle = '我正在乘坐金达莱出行，点击查看行程'
 // The map runs this far under the panel's rounded top, and always keeps this much in sight.
-const overlap = 16,
+const overlap = 26,
   minMap = 120
 // A drag on the panel handle longer than this opens or closes it; a shorter one is a tap.
 const dragSwipe = 24
@@ -34,6 +34,7 @@ Page({
     destination: '',
     note: '',
     // The note for the driver stays behind a link until the passenger asks for it.
+    spots: [] as string[],
     noteOpen: false,
     noted: false,
     // The panel over the map: closed shows the stops and the call button, open adds the extras.

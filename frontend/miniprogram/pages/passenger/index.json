@@ -1,6 +1,6 @@
 {
   "navigationStyle": "custom",
-  "backgroundColorTop": "#ffce1f",
+  "backgroundColorTop": "#ffffff",
   "disableScroll": true,
   "usingComponents": {
     "sos-dialog": "/components/sos-dialog/index",

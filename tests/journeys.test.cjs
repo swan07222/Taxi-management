@@ -545,3 +545,34 @@ test('an SMS reply after unload cannot start a new countdown', async (t) => {
   assert.equal(interval.mock.callCount(), 0)
   assert.equal(entry.data.wait, 0)
 })
+
+test('passenger profile saves a display name and rejects phone numbers before sending', async () => {
+  await verify()
+  const personal = page('account')
+  personal.onLoad({ page: 'personal' })
+  await personal.load()
+  personal.changeNickname({ detail: { value: '  李女士  ' } })
+  await personal.saveNickname()
+  assert.equal((await original('login', {})).nickname, '李女士')
+  personal.changeNickname({ detail: { value: '电话13812345678' } })
+  await personal.saveNickname()
+  assert.match(personal.data.error, /手机号/)
+  assert.equal((await original('login', {})).nickname, '李女士')
+})
+test('driver records select the driver side of history without affecting passenger history', async () => {
+  await verify()
+  const requests = []
+  api.request = async (action, input) => {
+    if (action === 'history') {
+      requests.push(input)
+      return []
+    }
+    return original(action, input)
+  }
+  for (const section of ['jobs', 'history']) {
+    const user = page('account')
+    user.onLoad({ page: section })
+    await user.load()
+  }
+  assert.deepEqual(requests, [{ driver: true }, {}])
+})

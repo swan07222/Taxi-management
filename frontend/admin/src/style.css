@@ -1,16 +1,19 @@
 :root {
   --taxi: #ffce1f;
   --pressed: #eab709;
-  --ink: #16160f;
-  --muted: #61615a;
-  --line: #e5e5df;
-  --border: #cccdc6;
-  --canvas: #f6f6f3;
+  --ink: #19232c;
+  --navy: #17222e;
+  --link: #28538b;
+  --success: #14654b;
+  --muted: #59697b;
+  --line: #e6eaef;
+  --border: #d2dae3;
+  --canvas: #f4f6f8;
   --tint: #fff5cb;
   --danger: #b62e31;
-  --radius: 10px;
-  --bar: 72px;
-  --rail: 208px;
+  --radius: 14px;
+  --bar: 64px;
+  --rail: 196px;
 }
 * {
   box-sizing: border-box;
@@ -20,7 +23,7 @@ body {
   background: var(--canvas);
   color: var(--ink);
   font:
-    15px/1.55 -apple-system,
+    14px/1.55 -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
     'PingFang SC',
@@ -28,7 +31,7 @@ body {
     sans-serif;
   font-variant-numeric: tabular-nums;
   --td-brand-color: var(--ink);
-  --td-brand-color-hover: #45453f;
+  --td-brand-color-hover: var(--link);
   --td-brand-color-active: #111;
   --td-brand-color-focus: var(--tint);
   --td-brand-color-light: var(--tint);
@@ -147,11 +150,6 @@ textarea:focus {
   border-color: var(--ink);
   outline: 3px solid var(--tint);
 }
-.checker,
-.mast::after {
-  height: 8px;
-  background: conic-gradient(var(--ink) 25%, var(--taxi) 0 50%, var(--ink) 0 75%, var(--taxi) 0) 0 0 / 8px 8px;
-}
 .layout {
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
@@ -160,18 +158,14 @@ textarea:focus {
 }
 .mast {
   grid-column: 1 / -1;
-  background: var(--taxi);
+  background: white;
+  box-shadow: 0 1px 0 var(--line);
   position: sticky;
   top: 0;
   z-index: 4;
   display: flex;
   align-items: center;
-  padding: 0 30px 8px 24px;
-}
-.mast::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
+  padding-right: 28px;
 }
 .identity,
 .logout,
@@ -182,7 +176,7 @@ nav a {
   white-space: nowrap;
 }
 .identity {
-  font-size: 21px;
+  font-size: 19px;
   font-weight: 800;
   letter-spacing: 0.4px;
 }
@@ -194,8 +188,7 @@ nav a {
 .mast-label {
   font-weight: 600;
   font-size: 15px;
-  border-left: 1px solid #16160f55;
-  padding-left: 20px;
+  color: var(--muted);
   margin-left: 22px;
 }
 .mast-gap {
@@ -211,31 +204,39 @@ nav a {
 .logout .t-icon {
   font-size: 18px;
 }
+.mast .identity {
+  width: var(--rail);
+  height: 100%;
+  padding-left: 17px;
+  background: var(--navy);
+  color: white;
+  gap: 8px;
+}
 nav {
-  background: white;
-  border-right: 1px solid var(--line);
-  padding: 24px 14px;
+  background: var(--navy);
+  scrollbar-color: #526070 var(--navy);
+  padding: 8px 12px 18px;
   position: sticky;
   top: var(--bar);
   height: calc(100vh - var(--bar));
   overflow: auto;
 }
 nav a {
-  color: #45453f;
+  color: #dce4ed;
   text-decoration: none;
-  gap: 14px;
-  padding: 12px 16px;
-  margin-bottom: 4px;
+  gap: 11px;
+  padding: 9px 13px;
+  margin-bottom: 2px;
   border-radius: 8px;
 }
 nav a.group {
-  margin-top: 20px;
+  margin-top: 12px;
 }
 nav .t-icon {
-  font-size: 20px;
+  font-size: 17px;
 }
 nav a:hover {
-  background: var(--canvas);
+  background: #2d3b4b;
 }
 nav a.selected {
   background: var(--taxi);
@@ -255,7 +256,7 @@ nav a.selected {
   text-align: center;
 }
 .badge.quiet {
-  background: #e5e5df;
+  background: #e7edf6;
   color: var(--ink);
 }
 a.sos-banner {
@@ -265,8 +266,8 @@ a.sos-banner {
   margin: 0 0 20px;
   padding: 12px 16px;
   border-radius: 8px;
-  background: var(--danger);
-  color: white;
+  background: #ffedeb;
+  color: #a3262e;
   font-weight: 650;
   text-decoration: none;
 }
@@ -279,7 +280,7 @@ a.sos-banner:hover {
   text-underline-offset: 4px;
 }
 .work {
-  padding: 28px clamp(20px, 3vw, 56px) 40px;
+  padding: 20px clamp(18px, 2vw, 36px) 40px;
   min-width: 0;
   width: 100%;
   max-width: 1610px;
@@ -295,7 +296,7 @@ footer {
 }
 header {
   justify-content: space-between;
-  margin-bottom: 22px;
+  margin-bottom: 16px;
 }
 header p {
   font-size: 13px;
@@ -306,7 +307,8 @@ dialog {
   background: white;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 24px;
+  padding: 20px;
+  box-shadow: 0 2px 5px #24395205;
 }
 .records {
   padding: 0;
@@ -326,14 +328,14 @@ table {
 td,
 th {
   text-align: left;
-  padding: 16px 14px;
+  padding: 13px 12px;
   border-bottom: 1px solid var(--line);
   max-width: 340px;
   overflow-wrap: anywhere;
 }
 th {
-  background: #f1f1ed;
-  color: #51514c;
+  background: #f5f7fa;
+  color: #526176;
   font-size: 13px;
   white-space: nowrap;
   font-weight: 600;
@@ -347,7 +349,7 @@ th:last-child {
   padding-right: 22px;
 }
 tbody tr:hover {
-  background: #fffcf0;
+  background: #f7faff;
 }
 td.actions {
   white-space: nowrap;
@@ -368,7 +370,8 @@ dialog form button:not(.t-button) {
   border: 1px solid var(--line);
 }
 .actions button:first-child {
-  background: var(--tint);
+  color: var(--link);
+  background: #edf4fe;
   border-color: transparent;
 }
 .actions button + button {
@@ -395,7 +398,7 @@ dialog {
   max-height: 90dvh;
 }
 dialog::backdrop {
-  background: #16160f66;
+  background: #12273f66;
 }
 dialog header {
   border-bottom: 1px solid var(--line);
@@ -450,7 +453,13 @@ dd {
   }
   .mast {
     height: var(--bar);
-    padding-inline: 16px;
+    padding-inline: 12px;
+  }
+  .mast .identity {
+    background: none;
+    color: var(--ink);
+    padding: 0;
+    width: auto;
   }
   .identity {
     font-size: 18px;
@@ -611,6 +620,7 @@ dd {
 /* Shared pieces of the service screens. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
 }
@@ -695,13 +705,13 @@ dd {
 }
 .pill {
   display: inline-block;
-  padding: 2px 10px;
-  border-radius: 12px;
+  padding: 3px 9px;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  background: #ecece6;
-  color: #45453f;
+  background: #eaf0f6;
+  color: #48586b;
 }
 .pill-pending,
 .pill-accepted,
@@ -730,17 +740,6 @@ a:focus-visible {
   outline: 3px solid var(--ink);
   outline-offset: 2px;
 }
-@media (max-width: 860px) {
-  nav {
-    background:
-      linear-gradient(90deg, #fff 30%, #fff0) 0 0 / 40px 100% local no-repeat,
-      linear-gradient(270deg, #fff 30%, #fff0) 100% 0 / 40px 100% local no-repeat,
-      linear-gradient(90deg, #0002, #0000) 0 0 / 14px 100% scroll no-repeat,
-      linear-gradient(270deg, #0002, #0000) 100% 0 / 14px 100% scroll no-repeat,
-      white;
-  }
-}
-
 .live-status {
   display: block;
   margin-bottom: 8px;
@@ -750,8 +749,10 @@ a:focus-visible {
   min-height: 44px;
   min-width: max-content;
   width: 100%;
-  background: var(--surface, #fff);
-  color: var(--ink, #202020);
+  background: #263545;
+  border-radius: 8px;
+  color: #e9eff7;
+  margin-bottom: 10px;
 }
 .directory section {
   padding-top: 12px;
@@ -787,6 +788,8 @@ a:focus-visible {
     width: auto;
     padding-inline: 10px;
     background: var(--tint);
+    color: var(--ink);
+    margin-bottom: 0;
     border-radius: 8px;
     font-weight: 600;
   }
@@ -807,5 +810,153 @@ a:focus-visible {
   .order-results .order-filters:not(.expanded) > :not([aria-label='订单状态']),
   .order-results .chips:not(.expanded) {
     display: none;
+  }
+}
+.operator span {
+  max-width: 12em;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.operator-id {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.operator-id .t-icon {
+  background: var(--tint);
+  padding: 10px;
+  border-radius: 50%;
+  width: 46px;
+  height: 46px;
+}
+.access-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.access-list span {
+  background: var(--canvas);
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.operator-profile footer {
+  padding: 22px 0 0;
+}
+nav a:focus-visible,
+nav button:focus-visible {
+  outline-color: var(--taxi);
+}
+nav .selected:focus-visible {
+  outline-color: white;
+}
+.tabs button {
+  background: white;
+  padding: 9px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.tabs button.selected {
+  border-color: var(--taxi);
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--link);
+}
+dialog[open] {
+  box-shadow: 0 20px 64px #10203430;
+}
+dialog dl {
+  gap: 12px;
+  padding: 14px;
+  background: var(--canvas);
+  border-radius: 10px;
+}
+@media (max-width: 860px) {
+  .mast-label {
+    display: none;
+  }
+  .mast .logout {
+    margin-left: 12px;
+  }
+  .mast .operator span {
+    max-width: 6em;
+  }
+}
+@media (max-width: 580px) {
+  .mast .operator span,
+  .mast .logout:not(.operator) .t-icon {
+    display: none;
+  }
+  .mast .operator {
+    min-width: 32px;
+    justify-content: center;
+  }
+  .mast .logout {
+    margin-left: 5px;
+    font-size: 13px;
+  }
+  .mast .identity {
+    gap: 4px;
+    font-size: 15px;
+  }
+  .mast {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 340px) {
+  .mast .identity img {
+    display: none;
+  }
+}
+.pill-active,
+.pill-resolved,
+.pill-closed {
+  background: #e1f5eb;
+  color: var(--success);
+}
+.pill-open,
+.pill-assigned {
+  background: var(--tint);
+  color: #745604;
+}
+.pill-disabled,
+.pill-rejected,
+.pill-banned {
+  background: #ffefed;
+  color: var(--danger);
+}
+.records > p:not(.empty) {
+  margin: 16px 20px;
+}
+.records a,
+.operator-profile a {
+  color: var(--link);
+}
+.records .pill {
+  justify-self: start;
+}
+.card .tools > button:not(.t-button),
+dialog .tools > button:not(.t-button) {
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.card .tools > .danger:not(.t-button) {
+  background: #ffefed;
+}
+@media (max-width: 580px) {
+  dialog:has(table) {
+    overflow-x: auto;
+  }
+  dialog td,
+  dialog th {
+    padding: 8px;
+  }
+  .tabs button {
+    min-height: 44px;
+    padding-inline: 12px;
   }
 }

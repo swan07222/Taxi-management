@@ -33,7 +33,6 @@ function submit() {
           <img class="skyline" :src="skyline" alt="" />
           <img class="cab" :src="taxi" alt="" />
         </HolidayScene>
-        <div class="checker"></div>
       </div>
       <form @submit.prevent="submit">
         <h1>运营管理后台</h1>
@@ -62,6 +61,7 @@ function submit() {
 <style scoped>
 .login {
   min-height: 100vh;
+  background: linear-gradient(145deg, var(--navy) 56%, var(--taxi) 56%);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -71,7 +71,7 @@ function submit() {
   grid-template-columns: 1fr 1.08fr;
   width: min(100%, 880px);
   background: white;
-  border-radius: 16px;
+  border-radius: 22px;
   overflow: hidden;
   box-shadow:
     0 16px 56px #28230c0a,
@@ -81,7 +81,7 @@ function submit() {
   position: relative;
   isolation: isolate;
   padding: 48px 10%;
-  background: var(--taxi);
+  background: #fff9de;
 }
 .identity {
   font-size: 27px;
@@ -100,10 +100,6 @@ function submit() {
   left: 11%;
   bottom: 28px;
   width: 64%;
-}
-.checker {
-  position: absolute;
-  inset: auto 0 0;
 }
 form {
   padding: 60px 12%;
