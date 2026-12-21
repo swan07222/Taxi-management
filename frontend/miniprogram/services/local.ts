@@ -22,11 +22,15 @@ import {
   driverExtras,
 } from '../shared/domain/fare'
 import type { Order } from '../shared/domain/dispatch'
-import { ratingInput, scoreRules, complaintCategories, declineReasons } from '../shared/domain/quality'
+import {
+  ratingInput,
+  scoreRules,
+  complaintCategories,
+  declineReasons,
+  freeCancelWindow,
+  contactWindow,
+} from '../shared/domain/quality'
 type State = ReturnType<typeof load>
-// Free cancellation after acceptance and masked contact after drop-off, as the server grants them.
-const freeCancelWindow = 120000
-const contactWindow = 24 * 3600000
 // The demo meters a trip from the straight line between the two places and the time on the clock.
 function metered(s: State, o: Order): Detail['trip'] | undefined {
   if (!o.boardedAt) return undefined
@@ -371,8 +375,8 @@ function execute(input: Command): unknown {
       }
     }
     case 'sos':
-      // Nothing reaches staff in the demo; device.emergency says so and never dials.
-      return { received: true }
+      // Acknowledge locally without creating an incident, contacting staff or dialing.
+      return { received: true, reporter: s.role }
     case 'nickname':
       s.nickname = input.nickname.trim()
       save(s)

@@ -3,7 +3,7 @@ import { typeScale } from '../../services/display'
 import { PassengerController } from './controller'
 import { cancelNotice } from './view'
 import { changes } from '../../services/task'
-import { emergency, type SosChoice } from '../../services/device'
+import { emergency, type SosDecision } from '../../services/device'
 import { complaintCategories, ratingTags, maxRatingTags } from '../../shared/domain/quality'
 import { passengerCancelReasons, passengerLateReason } from '../../shared/domain/dispatch'
 import { toast } from '../../services/api'
@@ -13,9 +13,7 @@ const shareTitle = '我正在乘坐金达莱出行，点击查看行程'
 const overlap = 26,
   minMap = 120
 // A drag on the panel handle longer than this opens or closes it; a shorter one is a tap.
-const dragSwipe = 24
 let ride: PassengerController
-let dragFrom = 0
 Page({
   // Strings the first render binds into components, so they never receive null before the first paint.
   data: {
@@ -39,6 +37,7 @@ Page({
     noted: false,
     // The panel over the map: closed shows the stops and the call button, open adds the extras.
     sheetOpen: false,
+    doneMore: false,
     mapBottom: 0,
     ratingTags,
     complaintCategories,
@@ -56,6 +55,7 @@ Page({
         if (!Object.keys(diff).length) return
         // The extras belong to booking; every other step starts with the panel closed.
         if (diff.phase && this.data.sheetOpen) diff.sheetOpen = false
+        if (diff.phase) diff.doneMore = false
         // The panel changes height as calling starts, which moves the middle of the map where the
         // pulse is drawn. Bring the pickup back under it once the new layout is on screen.
         this.setData(diff, () => this.fitMap(diff.phase === 'calling'))
@@ -95,20 +95,15 @@ Page({
         this.setData({ mapBottom: bottom }, done)
       })
   },
+  toggleMore() {
+    this.setData({ doneMore: !this.data.doneMore })
+  },
   toggleSheet() {
     this.openSheet(!this.data.sheetOpen)
   },
   openSheet(open: boolean) {
     if (open === this.data.sheetOpen || this.data.phase !== 'idle') return
     this.setData({ sheetOpen: open }, () => this.fitMap(false))
-  },
-  sheetStart(e: WechatMiniprogram.TouchEvent) {
-    dragFrom = e.touches[0]?.clientY ?? 0
-  },
-  sheetEnd(e: WechatMiniprogram.TouchEvent) {
-    const moved = (e.changedTouches[0]?.clientY ?? dragFrom) - dragFrom
-    if (moved < -dragSwipe) this.openSheet(true)
-    else if (moved > dragSwipe) this.openSheet(false)
   },
   retry() {
     void ride.show()
@@ -202,11 +197,11 @@ Page({
     if (this.data.noteOpen) wx.hideKeyboard?.()
     this.setData({ sosOpen: true })
   },
-  decideSos(e: WechatMiniprogram.CustomEvent<{ choice: SosChoice | 'cancel' }>) {
+  decideSos(e: WechatMiniprogram.CustomEvent<SosDecision>) {
     if (!this.data.sosOpen) return
     this.setData({ sosOpen: false })
     const current = ride
-    if (e.detail.choice !== 'cancel') return emergency(() => current.sos(), e.detail.choice)
+    if (e.detail.choice !== 'cancel') return emergency(() => current.sos(e.detail.location), e.detail.choice)
   },
   openNote() {
     this.setData({ noteOpen: true })
@@ -255,10 +250,7 @@ Page({
     const { category, complaint } = this.data
     if (!category) return toast('请选择投诉类型')
     if (complaint.trim().length < 5) return toast('请描述具体情况（至少 5 个字）')
-    void ride.actions.run(async () => {
-      await ride.complain(category, complaint.trim())
-      this.setData({ complaining: false })
-    }, ride.failed)
+    void ride.actions.run(() => ride.complain(category, complaint.trim()), ride.failed)
   },
   retryShare() {
     void ride.share()

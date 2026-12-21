@@ -1,6 +1,7 @@
 import { config } from '../config'
 
 interface Announcement {
+  assignedUntil?: number
   id: string
   text: string
 }
@@ -61,9 +62,12 @@ export class Alerts {
   }
   // Returns the first call the driver has not been alerted about yet.
   offers(list: Announcement[]) {
-    const fresh = list.find((o) => !this.ids.has(o.id)) || null
-    this.ids = new Set(list.map((o) => o.id))
-    if (this.current && !this.ids.has(this.current.id)) this.quiet()
+    const key = (o: Announcement) => o.id + ':' + (o.assignedUntil || 0)
+    const assigned = list.find((o) => o.assignedUntil)
+    const fresh =
+      (assigned ? !this.ids.has(key(assigned)) && assigned : list.find((o) => !this.ids.has(key(o)))) || null
+    this.ids = new Set(list.map(key))
+    if (this.current && !this.ids.has(key(this.current))) this.quiet()
     if (fresh) {
       this.quiet()
       this.current = fresh

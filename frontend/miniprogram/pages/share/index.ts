@@ -67,7 +67,7 @@ Page({
       if (current !== generation) return
       failures = 0
       // The car is shown until the trip ends; after that one last snapshot stays on screen.
-      if (['accepted', 'arrived', 'riding'].includes(trip.status)) schedule(next, every)
+      if (['pending', 'accepted', 'arrived', 'riding'].includes(trip.status)) schedule(next, every)
       this.setData({
         ready: true,
         error: '',

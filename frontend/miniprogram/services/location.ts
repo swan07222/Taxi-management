@@ -25,8 +25,17 @@ async function resolveAddress(location: Place): Promise<Place> {
 export function describe(p: Omit<Place, 'name'>): Promise<Place> {
   return resolveAddress({ ...p, name: '地图选点' })
 }
-export async function address(): Promise<Place> {
-  return resolveAddress(await position())
+// The emergency dialog and confirmation can share a pending fix without waiting for the map label.
+let pendingFix: Promise<Place> | undefined
+export function sosPosition(driver = false): Promise<Place> {
+  return (pendingFix ??= position(driver).finally(() => {
+    pendingFix = undefined
+  }))
+}
+export async function address(onFix: (p: Place) => void): Promise<Place> {
+  const point = await sosPosition()
+  onFix(point)
+  return resolveAddress(point)
 }
 // Search for a place. The simulator offers its sample places instead of the map picker.
 export async function choose(kind: 'pickup' | 'destination' = 'pickup'): Promise<Place> {
@@ -61,6 +70,7 @@ export class DutyTracker {
   private last: Place | null = null
   private latest: Place | null = null
   private reportedAt = 0
+  private lastAcquiredAt = 0
   private latestAt = 0
   private generation = 0
   // The generation of the latest start() call. WeChat has one location stream per Mini
@@ -108,6 +118,7 @@ export class DutyTracker {
       sending = true
       try {
         const p = live || (await position(true))
+        const acquiredAt = live ? this.latestAt : Date.now()
         if (generation !== this.generation) return
         if (!live) nextFixAt = now + 14500
         const moved = this.last ? distance(this.last, p) : Infinity
@@ -120,6 +131,7 @@ export class DutyTracker {
             return this.stop()
           if (generation === this.generation) {
             this.last = p
+            this.lastAcquiredAt = acquiredAt
             this.reportedAt = Date.now()
             reported(p)
           }
@@ -143,6 +155,11 @@ export class DutyTracker {
     wx.onLocationChange(this.moving)
     this.timer = setInterval(report, 5000)
     await send()
+  }
+  recent() {
+    const now = Date.now()
+    if (this.latest && now - this.latestAt < 30000) return this.latest
+    return this.last && now - this.lastAcquiredAt < 30000 ? this.last : undefined
   }
   get() {
     return this.latest && Date.now() - this.latestAt < 30000 ? this.latest : this.last

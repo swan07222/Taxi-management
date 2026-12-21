@@ -53,7 +53,7 @@ export function present(input: {
     destination: o.destination,
     distance: meters(o.meters),
     age: age(o.createdAt, now),
-    remaining: o.id === spotlight ? remaining(deadline(o), now) : '',
+    remaining: remaining(deadline(o), now),
     // Share of the grab window still open, for the countdown bar.
     progress: Math.max(
       0,

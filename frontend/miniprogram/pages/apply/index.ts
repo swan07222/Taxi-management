@@ -86,7 +86,7 @@ Page({
       for (const [kind, id] of Object.entries(a.photos || {})) {
         if (!id) continue
         photos[kind] = id
-        uploaded[id] = id
+        uploaded[kind + ':' + id] = id
       }
       Object.assign(update, {
         name: a.name || this.data.name,

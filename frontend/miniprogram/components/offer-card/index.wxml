@@ -1,10 +1,15 @@
 <view class="oc-line row">
  <view class="grow oc-details">
+  <view class="oc-clock row t-s">
+   <text class="{{offer.urgent?'oc-urgent':'muted'}}">{{offer.assigned?'应答剩余':'抢单剩余'}}</text><text class="num {{offer.urgent?'oc-urgent':''}}">{{offer.remaining}}</text>
+  </view>
+  <view class="oc-timer" aria-hidden="true"><view class="oc-timer-fill {{offer.urgent?'oc-urgent-fill':''}}" style="width:{{offer.progress}}%"/></view>
   <view class="row oc-meta"><text class="t-l num">直线 {{offer.distance}}</text><text class="t-s muted">{{offer.age}}</text></view>
   <view class="oc-address row t-xl"><view class="route-stop"/><text class="grow">{{offer.pickup}}</text></view>
   <view wx:if="{{offer.destination}}" class="oc-address row muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{offer.destination}}</text></view>
   <view wx:if="{{offer.estimate}}" class="t-s oc-estimate">全程约 {{offer.estimate}}</view>
   <view wx:if="{{offer.note}}" class="t-s muted wrap-text">乘客备注：{{offer.note}}</view>
  </view>
+ <button wx:if="{{offer.assigned}}" class="btn-text" disabled="{{busy}}" bindtap="decline">拒单</button>
  <button class="btn btn-primary oc-grab" disabled="{{busy}}" aria-label="{{offer.assigned?'接单':'抢单'}}，{{offer.pickup}}，直线 {{offer.distance}}" bindtap="grab">{{offer.assigned?'接单':'抢单'}}</button>
 </view>

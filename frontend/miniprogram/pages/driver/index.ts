@@ -7,7 +7,7 @@ import { reasons } from '../../shared/domain/dispatch'
 import { declineReasons } from '../../shared/domain/quality'
 import { adjustmentInput, extraReasons, maxExtraTotal, yuan, type Fare } from '../../shared/domain/fare'
 
-import { emergency, navigate, type SosChoice } from '../../services/device'
+import { emergency, navigate, type SosDecision } from '../../services/device'
 
 type Tap = WechatMiniprogram.CustomEvent<{ id?: string; index?: number }>
 let duty: DriverController
@@ -24,7 +24,7 @@ function reviewExtras(values: Record<string, string>, fare?: Fare) {
     const amount = Math.round(Number(text) * 100)
     if (
       !/^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(text) ||
-      !adjustmentInput({ reason, amount }, 'driver', Date.now())
+      !adjustmentInput({ reason, amount }, 'driver', Date.now(), duty?.session?.options?.extraReasons)
     ) {
       error = reason + '请输入 0.01 至 ' + yuan(maxExtraTotal) + ' 元，最多两位小数'
       break
@@ -80,9 +80,16 @@ Page({
             data.draftOrder = id
             data.finishing = false
             data.extras = {}
+          } else if (id) {
+            const allowed = duty.session?.options?.extraReasons ?? extraReasons
+            const drafts = Object.entries(this.data.extras)
+            const extras = drafts.some(([reason]) => !allowed.includes(reason))
+              ? Object.fromEntries(drafts.filter(([reason]) => allowed.includes(reason)))
+              : this.data.extras
+            if (extras !== this.data.extras) data.extras = extras
+            if (this.data.finishing || extras !== this.data.extras)
+              data.review = reviewExtras(extras, duty.order?.trip?.fare)
           }
-          if (this.data.finishing && id === this.data.draftOrder)
-            data.review = reviewExtras(this.data.extras, duty.order?.trip?.fare)
         }
         if (
           this.data.declineSheet &&
@@ -93,6 +100,13 @@ Page({
           data.declining = ''
           toast('指派已结束，请查看最新订单')
         }
+        const options = duty.session?.options
+        if (data.phase)
+          Object.assign(data, {
+            reasons: options?.cancelReasons ?? reasons,
+            declineReasons: options?.declineReasons ?? declineReasons,
+            extraReasons: options?.extraReasons ?? extraReasons,
+          })
         const diff = changes(this.data, data)
         if (Object.keys(diff).length) this.setData(diff)
       },
@@ -224,7 +238,7 @@ Page({
     this.setData({ declineSheet: false, declining: '' })
   },
   pickDecline(e: Tap) {
-    const reason = declineReasons[e.detail.index ?? -1]
+    const reason = this.data.declineReasons[e.detail.index ?? -1]
     const id = this.data.declining
     this.setData({ declineSheet: false, declining: '' })
     if (!reason || !id) return
@@ -242,7 +256,7 @@ Page({
   },
   pickReason(e: Tap) {
     this.setData({ sheet: false })
-    const reason = reasons[e.detail.index ?? -1]
+    const reason = this.data.reasons[e.detail.index ?? -1]
     if (!reason) return
     void duty.actions.run(() => duty.cancel(reason), duty.failed)
   },
@@ -283,11 +297,11 @@ Page({
     if (this.data.finishing) wx.hideKeyboard?.()
     this.setData({ sosOpen: true })
   },
-  decideSos(e: WechatMiniprogram.CustomEvent<{ choice: SosChoice | 'cancel' }>) {
+  decideSos(e: WechatMiniprogram.CustomEvent<SosDecision>) {
     if (!this.data.sosOpen) return
     this.setData({ sosOpen: false })
     const current = duty
-    if (e.detail.choice !== 'cancel') return emergency(() => current.sos(), e.detail.choice)
+    if (e.detail.choice !== 'cancel') return emergency(() => current.sos(e.detail.location), e.detail.choice)
   },
   profile() {
     wx.navigateTo({ url: '/pages/profile/index' })

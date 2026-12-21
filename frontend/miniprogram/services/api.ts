@@ -78,7 +78,7 @@ export const request: Request = (action, input) =>
   reads.includes(action) ? deadline(send(action, input)) : send(action, input)
 
 export function codeOf(e: unknown): string {
-  return e instanceof ApiError ? e.code : (e as { code?: string })?.code || ''
+  return e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' ? e.code : ''
 }
 export function message(e: unknown) {
   if (e instanceof ApiError) return e.message

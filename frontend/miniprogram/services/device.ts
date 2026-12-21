@@ -1,6 +1,6 @@
 // Phone calls, navigation and emergency calls. The simulator never dials or opens navigation.
-import { simulator } from './api'
-import { address } from './location'
+import { deadline, request, simulator } from './api'
+import { address, sosPosition } from './location'
 import type { Place } from '../shared/domain/dispatch'
 
 function demo(what: string) {
@@ -18,10 +18,10 @@ export function navigate(place: Place) {
 const sosWait = 3000
 // Attempts to reach staff, with the wait before each retry.
 const sosRetries = [1000, 2000]
-export async function sosAddress() {
+export async function sosAddress(onFix: (p: Place) => void) {
   let timer: number | undefined
   const p = await Promise.race([
-    address().catch(() => null),
+    address(onFix).catch(() => null),
     new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), sosWait) as unknown as number
     }),
@@ -45,11 +45,49 @@ export async function alertStaff(send: () => Promise<unknown>, waits = sosRetrie
     }
   }
 }
+// Snapshot everything that identifies this confirmation. A late GPS result may arrive
+// after the page switches trips, or even before the original cloud request commits.
+export function sendSos(id?: string, location?: Place, driver = false): Promise<boolean> {
+  const incidentId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+  let delivered = false
+  let fix: Place | undefined
+  const pending: Promise<unknown>[] = []
+  let acknowledge!: () => void
+  const success = new Promise<boolean>((resolve) => {
+    acknowledge = () => {
+      delivered = true
+      resolve(true)
+    }
+  })
+  const send = () => {
+    const reply = request('sos', { id, incidentId, location: fix || location, freshFix: !!fix })
+    // Keep the original request alive after its retry timer expires.
+    pending.push(reply.then(acknowledge, () => undefined))
+    return deadline(reply, 5000)
+  }
+  const initial = alertStaff(async () => {
+    if (!delivered) await send()
+  })
+  const update = simulator
+    ? undefined
+    : sosPosition(driver)
+        .then((point) => {
+          fix = point
+          return send()
+        })
+        .catch(() => undefined)
+  const finished = Promise.all([initial, update])
+    .then(() => Promise.all(pending))
+    .then(() => delivered)
+  return deadline(Promise.race([success, finished]), 20000).catch(() => delivered)
+}
+
+export type SosDecision = { choice: SosChoice | 'cancel'; location?: Place }
 export type SosChoice = 'call' | 'notify'
 // Only an explicit choice in the SOS dialog can send an alert or open the dialler.
-export async function emergency(send: () => Promise<unknown>, choice: SosChoice) {
+export async function emergency(send: () => Promise<boolean>, choice: SosChoice) {
   if (choice !== 'call' && choice !== 'notify') return
-  const sending = alertStaff(send)
+  const sending = send()
   if (choice === 'call' && !simulator) wx.makePhoneCall({ phoneNumber: '110' })
   const received = await sending
   wx.showToast({

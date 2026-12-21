@@ -1,3 +1,4 @@
+import { request } from './api'
 import { simulator } from './runtime'
 
 // Pick one photo with the camera or album. Resolves '' when the user backs out.
@@ -17,11 +18,9 @@ export function choosePhoto(): Promise<string> {
 // keeps the temporary path instead.
 export async function uploadPhoto(path: string, kind: string): Promise<string> {
   if (simulator) return path
-  const name = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-  const result = await wx.cloud.uploadFile({
-    cloudPath: 'papers/' + kind + '-' + name + '.jpg',
-    filePath: path,
-  })
+  const { cloudPath, fileID } = await request('reserveUpload', { kind })
+  const result = await wx.cloud.uploadFile({ cloudPath, filePath: path })
+  if (result.fileID !== fileID) throw new Error('上传服务配置错误')
   return result.fileID
 }
 // Upload every picked photo once and return the file IDs by kind.
@@ -29,7 +28,8 @@ export async function uploadAll(picked: Record<string, string>, uploaded: Record
   const result: Record<string, string> = {}
   for (const [kind, path] of Object.entries(picked)) {
     if (!path) continue
-    result[kind] = uploaded[path] || (uploaded[path] = await uploadPhoto(path, kind))
+    const key = kind + ':' + path
+    result[kind] = uploaded[key] || (uploaded[key] = await uploadPhoto(path, kind))
   }
   return result
 }

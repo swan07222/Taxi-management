@@ -35,3 +35,10 @@
 .oc-estimate {
   margin-top: 4px;
 }
+
+.oc-clock { gap: 8px; font-weight: 600; }
+.oc-urgent { color: var(--danger); font-weight: 700; }
+.oc-timer { height: 4px; margin: 4px 0 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.oc-timer-fill { height: 100%; background: var(--action); transition: width 1s linear; }
+.oc-urgent-fill { background: var(--danger-fill); }
+@media (prefers-reduced-motion: reduce) { .oc-timer-fill { transition: none; } }

@@ -34,3 +34,26 @@ export const restMinutes = 20
 export function restedSince(pausedAt: number, now: number) {
   return now - (pausedAt || 0) >= restMinutes * 60000
 }
+// What the page does when a refresh fails. `outdated` means the driver moved while the request ran,
+// so the error belongs to an older position and is ignored.
+export type Failure =
+  | { kind: 'reassigned' }
+  | { kind: 'ignore' }
+  | { kind: 'show'; retry: boolean; leave: '' | '/pages/entry/index' | '/pages/passenger/index' }
+export function refreshFailure(
+  code: string,
+  state: { hasOrder: boolean; listening: boolean; outdated: boolean },
+): Failure {
+  if (state.hasOrder && code === 'FORBIDDEN') return { kind: 'reassigned' }
+  if (state.listening && state.outdated) return { kind: 'ignore' }
+  return {
+    kind: 'show',
+    retry: code === 'STATE_CHANGED',
+    leave:
+      code === 'TERMS_REQUIRED'
+        ? '/pages/entry/index'
+        : code === 'DRIVER_REVOKED'
+          ? '/pages/passenger/index'
+          : '',
+  }
+}

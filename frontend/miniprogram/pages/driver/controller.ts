@@ -3,12 +3,12 @@
 //   listening <-> paused (休息: on duty, location still reported, no calls)
 import { codeOf, message, now, request, toast, watchOffers, watchOrder } from '../../services/api'
 import { active, cellsAround, distance } from '../../shared/domain/dispatch'
-import { endedNotice, offRoute, openOffers, phaseOf, restedSince } from './rules'
+import { endedNotice, offRoute, openOffers, phaseOf, refreshFailure, restedSince } from './rules'
 import type { Phase } from './rules'
 import type { Detail, Offer, Session } from '../../shared/contracts/orders'
 import { DutyTracker, position } from '../../services/location'
 import { Alerts, announce } from '../../services/alerts'
-import { call } from '../../services/device'
+import { call, sendSos } from '../../services/device'
 import { signIn } from '../../services/session'
 import { Subscription } from '../../services/subscription'
 import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
@@ -163,7 +163,7 @@ export class DriverController {
     } catch (e) {
       if (this.epoch.stale(token)) return
       this.view.render({ ready: false, error: message(e) })
-      if (['NETWORK', 'INTERNAL'].includes(codeOf(e))) this.network.retry()
+      if (['NETWORK', 'INTERNAL', 'FORBIDDEN'].includes(codeOf(e))) this.network.retry()
     }
   }
   hide(keepLocation = false) {
@@ -283,57 +283,77 @@ export class DriverController {
     const revision = this.positionRevision
     if (!this.session) return 30000
     try {
-      if (this.order && active(this.order)) {
-        const o = await request('get', { id: this.order.id })
-        if (this.epoch.stale(token)) return 1000
-        if (!active(o)) {
-          toast(endedNotice(o))
-          this.order = null
-          await this.show()
-          return 5000
-        }
-        this.current = this.tracker.get() || this.current
-        this.order = o
-        this.watchPickup(o)
-        // Off the planned road: plan again from here.
-        if (o.status === 'riding' && this.current && offRoute(this.current, this.route))
-          void this.reroute(true)
-        if (!this.presenceLost) this.connection = ''
-        this.paint()
-        return 10000
-      }
-      if (!this.online || this.phase === 'paused') return 60000
-      if (this.locationOff || this.presenceLost) return 5000
-      const p = this.tracker.get() || this.current
-      if (!p) return 3000
-      const rows = await request('nearby', { location: p })
-      if (this.epoch.stale(token)) return 1000
-      if (revision !== this.positionRevision || this.presenceLost || this.locationOff) return 1000
-      this.current = p
-      // Keep the original response for its socket ticket, but never ring for a
-      // call that has already expired by the time we receive the list.
-      this.offers = openOffers(rows, now())
-      this.updatedAt = Date.now()
-      this.connection = ''
-      const fresh = this.alerts.offers(
-        this.offers.map((o) => ({ id: o.id, text: announce(o.meters, o.pickup) })),
-      )
-      if (fresh) this.spotlight = fresh.id
-      else if (!this.offers.some((o) => o.id === this.spotlight)) this.spotlight = ''
-      this.ensureFeed(p, rows)
-      this.paint()
-      return this.feed.active ? 30000 : 5000
+      if (this.order && active(this.order)) return await this.refreshTrip(this.order.id, token)
+      return await this.refreshOffers(token, revision)
     } catch (e) {
       if (this.epoch.stale(token)) return 1000
-      if (this.phase === 'listening' && revision !== this.positionRevision) return 1000
+      const failure = refreshFailure(codeOf(e), {
+        hasOrder: !!this.order,
+        listening: this.phase === 'listening',
+        outdated: revision !== this.positionRevision,
+      })
+      if (failure.kind === 'reassigned') {
+        this.order = null
+        this.dropRoute()
+        this.closeFeed()
+        this.paint()
+        toast('订单已改派，请查看最新订单')
+        await this.show()
+        return 1000
+      }
+      if (failure.kind === 'ignore') return 1000
       this.connection = message(e)
       this.clearOffers()
       this.paint()
-      if (codeOf(e) === 'STATE_CHANGED') this.network.retry()
-      if (codeOf(e) === 'TERMS_REQUIRED') this.view.leave('/pages/entry/index')
-      if (codeOf(e) === 'DRIVER_REVOKED') this.view.leave('/pages/passenger/index')
+      if (failure.retry) this.network.retry()
+      if (failure.leave) this.view.leave(failure.leave)
       return 10000
     }
+  }
+  private async refreshTrip(id: string, token: number) {
+    const o = await request('get', { id })
+    if (this.epoch.stale(token)) return 1000
+    if (!active(o)) {
+      toast(endedNotice(o))
+      this.order = null
+      await this.show()
+      return 5000
+    }
+    this.current = this.tracker.get() || this.current
+    this.order = o
+    this.watchPickup(o)
+    // Off the planned road: plan again from here.
+    if (o.status === 'riding' && this.current && offRoute(this.current, this.route)) void this.reroute(true)
+    if (!this.presenceLost) this.connection = ''
+    this.paint()
+    return 10000
+  }
+  private async refreshOffers(token: number, revision: number) {
+    if (!this.online || this.phase === 'paused') return 60000
+    if (this.locationOff || this.presenceLost) return 5000
+    const p = this.tracker.get() || this.current
+    if (!p) return 3000
+    const rows = await request('nearby', { location: p })
+    if (this.epoch.stale(token)) return 1000
+    if (revision !== this.positionRevision || this.presenceLost || this.locationOff) return 1000
+    this.current = p
+    // Keep the original response for its socket ticket, but never ring for a
+    // call that has already expired by the time we receive the list.
+    this.offers = openOffers(rows, now())
+    this.updatedAt = Date.now()
+    this.connection = ''
+    const fresh = this.alerts.offers(
+      this.offers.map((o) => ({
+        id: o.id,
+        assignedUntil: o.assignedUntil,
+        text: announce(o.meters, o.pickup),
+      })),
+    )
+    if (fresh) this.spotlight = fresh.id
+    else if (!this.offers.some((o) => o.id === this.spotlight)) this.spotlight = ''
+    this.ensureFeed(p, rows)
+    this.paint()
+    return this.feed.active ? 30000 : 5000
   }
   async duty() {
     const token = this.epoch.current
@@ -482,14 +502,12 @@ export class DriverController {
     this.dutySince = since
     wx.setStorageSync(dutyKey, since)
   }
-  // Tells staff before the phone dials 110, with the trip and the last position, like the passenger's alert.
-  async sos() {
-    const location = this.tracker.get() || this.current || (await position(true).catch(() => undefined))
-    // Failures reach device.emergency, which retries and tells the driver whether staff heard.
-    await request('sos', {
-      id: this.order && active(this.order) ? this.order.id : undefined,
-      location: location || undefined,
-    })
+  sos(location?: Place) {
+    return sendSos(
+      this.order && active(this.order) ? this.order.id : undefined,
+      location ?? this.tracker.recent(),
+      true,
+    )
   }
   async cancel(reason: string) {
     if (!this.order) return

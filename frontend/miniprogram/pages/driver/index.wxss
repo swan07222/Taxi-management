@@ -234,14 +234,13 @@
 }
 .job { background: var(--surface); }
 .job + .dock { border-radius: 0; }
-.dock .btn-text { font-size: var(--fs-s); padding: 6px 4px; }
+.dock .btn-text { font-size: var(--fs-m); padding: 6px 4px; min-height: 44px; }
 .dock .btn-text.btn-danger { font-weight: 650; }
 .job .trip-facts { flex-wrap: wrap; padding: 12px; border-radius: var(--r-s); background: var(--canvas); }
 .job .job-address { font-size: var(--fs-xl); }
 @media (max-height: 630px) {
   .duty-map { height: 20vh; }
   .job .pickup-map { height: 17vh; min-height: 78px; }
-  .dock .btn-text { min-height: 44px; }
 }
 @media (max-width: 355px) {
   .dock .row.between { flex-wrap: wrap; }
@@ -253,3 +252,9 @@
   .job .job-address { font-size: var(--fs-l); }
   .job .contact { gap: 4px; }
 }
+
+.dock-safety { gap: 10px; margin-top: 14px; align-items: stretch; }
+.dock-safety .btn { font-size: var(--fs-m); }
+.dock-links { margin-top: 6px; }
+.dock-sos { margin-top: 8px; font-size: var(--fs-m); }
+.dock .btn-danger { border-color: var(--danger); }

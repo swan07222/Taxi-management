@@ -4,7 +4,7 @@ import type { Detail, Session, Spot } from '../../shared/contracts/orders'
 import { yuan } from '../../shared/domain/fare'
 import { cameraBounds } from '../../services/map-view'
 import { now } from '../../services/api'
-import type { Phase } from './controller'
+import { hasAssignedDriver, type Phase } from './rules'
 
 export function meters(n: number) {
   return n >= 1000 ? (n / 1000).toFixed(1) + ' 公里' : Math.round(n) + ' 米'
@@ -42,6 +42,7 @@ const titles: Record<Phase, string> = {
 }
 export function present(input: {
   session: Session
+  pickupAnnouncement?: string
   phase: Phase
   order: Detail | null
   pickup: Place | null
@@ -53,7 +54,7 @@ export function present(input: {
   spots?: Spot[]
 }) {
   const { session, phase, order, pickup, destination, available, resolving } = input
-  const d = phase === 'matched' || phase === 'arrived' || phase === 'riding' ? order?.driver : undefined
+  const d = hasAssignedDriver(phase) ? order?.driver : undefined
   const trip = order?.trip
   const start = order?.pickup || pickup
   const markers: Record<string, unknown>[] = []
@@ -74,8 +75,11 @@ export function present(input: {
   return {
     phase,
     title,
+    ...(session.options
+      ? { ratingTags: session.options.ratingTags, complaintCategories: session.options.complaintCategories }
+      : {}),
     blocked: session.blocked,
-    announcement: phase === 'idle' ? session.announcement : '',
+    announcement: phase === 'idle' ? (input.pickupAnnouncement ?? session.announcement) : '',
     pickup: resolving ? '正在定位上车点…' : pickup?.name || '',
     destination: destination?.name || '',
     resolving,
@@ -113,7 +117,7 @@ export function present(input: {
     driverScore: d?.rating ? d.rating.toFixed(1) + ' 分' : '',
     rated: !!order?.rated,
     complained: !!order?.complained,
-    canShare: phase === 'matched' || phase === 'arrived' || phase === 'riding',
+    canShare: hasAssignedDriver(phase),
     redispatched: phase === 'calling' && !!order?.redispatched,
     canContact: phase === 'done' && canContact(order, now()),
     reason: order?.reason && order.cancelBy === 'driver' ? order.reason : '',

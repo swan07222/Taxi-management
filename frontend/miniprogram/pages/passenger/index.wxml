@@ -32,10 +32,8 @@
   <view wx:if="{{phase==='calling'}}" class="pickup-pulse" aria-hidden="true"/>
  </view>
  <view class="tray sheet {{phase==='idle'?'idle-tray':''}}">
-  <button class="map-button emergency center" aria-label="紧急求助" bindtap="sos">SOS</button>
+  <button class="map-button emergency center" aria-label="紧急求助" bindtap="sos">紧急求助</button>
   <button wx:if="{{phase==='idle'&&!blocked}}" class="map-button locate center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="23px" color="var(--ink)"/></button>
-  <!-- Drag up or tap to show the extra options; drag down or tap again to hide them. -->
-  <view wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed}}" class="sheet-handle center" aria-role="button" aria-label="{{sheetOpen?'收起更多选项':'展开更多选项'}}" bindtap="toggleSheet" bindtouchstart="sheetStart" bindtouchend="sheetEnd"><view class="grabber"/></view>
   <view class="tray-body">
    <view wx:if="{{connection}}" class="network row">
     <text class="grow t-s">{{connection}}</text><button class="nav-action" bindtap="retry">重试</button>
@@ -131,14 +129,18 @@
      <view class="muted t-s">请按合计金额向司机付款。对车费有疑问可以投诉。</view>
     </block>
     <view wx:if="{{!rated}}" class="rating">
+     <view class="t-l">为这次乘车打分</view>
      <view class="row stars"><button wx:for="{{[1,2,3,4,5]}}" wx:key="*this" class="star center {{item<=stars?'on':''}}" aria-label="{{item}}星{{item===stars?'，已选':''}}" data-n="{{item}}" bindtap="star">★</button></view>
      <view class="row tags"><button wx:for="{{ratingTags}}" wx:key="*this" class="previous t-s {{picked.indexOf(item)>=0?'picked':''}}" aria-label="{{item}}{{picked.indexOf(item)>=0?'，已选':''}}" data-t="{{item}}" bindtap="tag">{{item}}</button></view>
      <input class="note-input t-s" maxlength="100" aria-label="评价内容" placeholder="说说这次乘车（选填）" value="{{comment}}" bindinput="commentInput"/>
     </view>
     <view wx:else class="muted t-s">已评价，感谢反馈</view>
-    <button wx:if="{{canContact}}" class="btn-text" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机（物品遗失）</button>
-    <button wx:if="{{!complained}}" class="btn-text" bindtap="openComplaint">投诉司机或车费</button>
-    <view wx:else class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
+    <button class="btn-text done-more" aria-expanded="{{doneMore}}" bindtap="toggleMore">{{doneMore?'收起':'更多服务：联系司机、投诉'}}</button>
+    <view wx:if="{{doneMore}}" class="enter">
+     <button wx:if="{{canContact}}" class="btn-text" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机（物品遗失）</button>
+     <button wx:if="{{!complained}}" class="btn-text" bindtap="openComplaint">投诉司机或车费</button>
+     <view wx:else class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
+    </view>
    </view>
    <view wx:else class="ride card enter">
     <view class="t-xl">{{title}}</view>
@@ -146,7 +148,7 @@
     <view class="trip t-l">{{pickup}}</view>
    </view>
    <block wx:if="{{canShare}}">
-    <button wx:if="{{shareState==='ready'}}" class="btn-text" open-type="share">分享行程给家人</button>
+    <button wx:if="{{shareState==='ready'}}" class="btn btn-outline share-trip" open-type="share"><app-icon name="user" size="20px" color="var(--ink)"/>分享行程给家人</button>
     <button wx:elif="{{shareState==='failed'}}" class="btn-text" bindtap="retryShare">分享链接生成失败，点此重试</button>
     <view wx:else class="muted t-s">正在准备分享链接…</view>
    </block>
@@ -159,7 +161,7 @@
    </block>
    <button wx:elif="{{phase==='calling'}}" class="btn btn-outline" disabled="{{busy}}" bindtap="cancel">{{busy?'正在更新…':'取消叫车'}}</button>
    <view wx:elif="{{phase==='matched'||phase==='arrived'}}" class="row pair">
-    <button class="btn-text" disabled="{{busy}}" bindtap="cancel">取消叫车</button>
+    <button class="btn btn-outline" disabled="{{busy}}" bindtap="cancel">取消叫车</button>
     <button class="btn btn-primary grow" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机</button>
    </view>
    <button wx:elif="{{phase==='riding'}}" class="btn btn-primary" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机</button>

@@ -77,6 +77,9 @@ page {
   --brand: #ffda58;
   --brand-strong: #ffce1f;
   --brand-tint: #423817;
+  --action-down: #e0b300;
+  --danger-fill: #e0554f;
+  --on-danger: #16160f;
   --on-brand: #16160f;
   --pickup: #ff917d;
   --on-pickup: #16160f;

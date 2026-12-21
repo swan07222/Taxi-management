@@ -17,11 +17,34 @@ export function takePickup() {
 }
 const key = 'preferred-role'
 
+let prompted = ''
+export function olderVersion(installed: string, minimum: string) {
+  if (![installed, minimum].every((v) => /^\d+\.\d+\.\d+$/.test(v))) return false
+  const actual = installed.split('.').map(Number)
+  for (const [i, n] of minimum.split('.').map(Number).entries()) {
+    if (actual[i] !== n) return actual[i] < n
+  }
+  return false
+}
+function promptUpdate(s: Session) {
+  if (!s.version || s.driverOrder || s.passengerOrder || simulator || prompted === s.version.minimum) return
+  const version = wx.getAccountInfoSync().miniProgram.version
+  if (!olderVersion(version, s.version.minimum)) return
+  prompted = s.version.minimum
+  wx.showModal({
+    title: '请更新小程序',
+    content: '最低版本 ' + prompted + '，请退出后重新打开小程序。' + s.version.notes,
+    showCancel: false,
+  })
+}
 export async function signIn(): Promise<Session> {
   const attempt = ++revision
   if (!simulator) await wx.requirePrivacyAuthorize({})
   const session = await request('login', {})
-  if (attempt === revision) cached = session
+  if (attempt === revision) {
+    cached = session
+    promptUpdate(session)
+  }
   return session
 }
 export function current() {

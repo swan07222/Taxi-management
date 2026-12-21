@@ -1,12 +1,20 @@
 import { simulator } from '../../services/api'
 import { sosAddress } from '../../services/device'
+import type { Place } from '../../shared/domain/dispatch'
 
 Component({
   options: { styleIsolation: 'apply-shared' },
-  data: { preview: !!simulator, address: '正在获取位置…', closed: false },
+  data: {
+    preview: !!simulator,
+    address: '正在获取位置…',
+    closed: false,
+    fix: null as { point: Place; at: number } | null,
+  },
   lifetimes: {
     attached() {
-      void sosAddress().then((address) => {
+      void sosAddress((point: Place) => {
+        if (!this.data.closed) this.data.fix = { point, at: Date.now() }
+      }).then((address) => {
         if (!this.data.closed) this.setData({ address })
       })
     },
@@ -15,7 +23,11 @@ Component({
     decide(e: WechatMiniprogram.TouchEvent) {
       if (this.data.closed) return
       this.setData({ closed: true })
-      this.triggerEvent('decision', { choice: e.currentTarget.dataset.choice })
+      const { fix } = this.data
+      this.triggerEvent('decision', {
+        choice: e.currentTarget.dataset.choice,
+        location: fix && Date.now() - fix.at < 30000 ? fix.point : undefined,
+      })
     },
   },
 })

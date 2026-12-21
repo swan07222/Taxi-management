@@ -4,42 +4,18 @@
 import { deadline, message, now, request, subscribeTrip, toast, watchOrder, codeOf } from '../../services/api'
 import { active, Place } from '../../shared/domain/dispatch'
 import type { Detail, Session, Spot } from '../../shared/contracts/orders'
-import { call } from '../../services/device'
+import { call, sendSos } from '../../services/device'
 import { describe, choose, locationDenied, position } from '../../services/location'
 import { signIn, takePickup } from '../../services/session'
 import { Subscription } from '../../services/subscription'
 import { Actions, Epoch, NetworkRecovery, Poller } from '../../services/task'
 import { present, waitingTimes } from './view'
+import { hasAssignedDriver, phaseOf, resumable } from './rules'
 
-export type Phase = 'idle' | 'calling' | 'matched' | 'arrived' | 'riding' | 'done' | 'closed'
-export function phaseOf(order: Detail | null): Phase {
-  switch (order?.status) {
-    case undefined:
-      return 'idle'
-    case 'pending':
-      return 'calling'
-    case 'accepted':
-      return 'matched'
-    case 'arrived':
-      return 'arrived'
-    case 'riding':
-      return 'riding'
-    case 'completed':
-      return 'done'
-    default:
-      return 'closed'
-  }
-}
-// A trip remembered on this phone is reopened only to rate it, shortly after drop-off.
-const resumeWindow = 2 * 3600000
-export function resumable(order: Detail, at: number) {
-  return (
-    order.status === 'completed' &&
-    !order.rated &&
-    !!order.completedAt &&
-    at - order.completedAt < resumeWindow
-  )
-}
+export { phaseOf, resumable, type Phase } from './rules'
+type ShareLink =
+  { state: 'preparing'; pending: Promise<string> } | { state: 'ready'; token: string } | { state: 'failed' }
+
 export interface View {
   render(data: Record<string, unknown>): void
   leave(url: string): void
@@ -52,6 +28,7 @@ export class PassengerController {
   pickup: Place | null = null
   destination: Place | null = null
   available: number | null = null
+  private pickupNotice?: { pickup: Place; text: string }
   private locating = false
   private gesturing = false
   get resolving() {
@@ -64,16 +41,13 @@ export class PassengerController {
   // Recommended pickup points near the chosen spot, from staff's list of common pickup points.
   spots: Spot[] = []
   private spotsFor = ''
-  // Share link token for the current trip, fetched ahead so the share sheet can use it at once.
-  shareToken = ''
-  private shareFor = ''
-  private sharing?: Promise<string>
-  private shareFailed = false
-  private get shareable() {
-    return this.phase === 'matched' || this.phase === 'arrived' || this.phase === 'riding'
+  private trackedId = ''
+  private link?: ShareLink
+  get shareToken() {
+    return this.link?.state === 'ready' ? this.link.token : ''
   }
   get currentShareToken() {
-    return this.shareable && this.order?.id === this.shareFor ? this.shareToken : ''
+    return hasAssignedDriver(this.phase) && this.order?.id === this.trackedId ? this.shareToken : ''
   }
   readonly actions: Actions
   private epoch = new Epoch()
@@ -116,24 +90,24 @@ export class PassengerController {
   // A new booking (or none) must not inherit the previous trip's share link or rating form.
   private track() {
     const id = this.order?.id || ''
-    if (id === this.shareFor) return
-    this.shareFor = id
-    this.shareToken = ''
-    this.sharing = undefined
-    this.shareFailed = false
+    if (id === this.trackedId) return
+    this.trackedId = id
+    this.link = undefined
     this.view.render({ stars: 5, picked: [], comment: '', complaining: false })
+  }
+  private prepareShare() {
+    this.track()
+    if (!hasAssignedDriver(this.phase)) this.link = undefined
+    // Prefetch once. A failed request waits for an explicit tap to retry.
+    else if (this.visible && !this.link) void this.share()
   }
   private paint() {
     if (!this.session) return
-    this.track()
-    if (!this.shareable) {
-      this.sharing = undefined
-      this.shareToken = ''
-      this.shareFailed = false
-    } else if (this.visible && !this.shareToken && !this.sharing && !this.shareFailed) void this.share()
+    this.prepareShare()
     this.view.render(
       present({
         session: this.session,
+        pickupAnnouncement: this.pickupNotice?.pickup === this.pickup ? this.pickupNotice.text : undefined,
         phase: this.phase,
         order: this.order,
         pickup: this.pickup,
@@ -161,6 +135,7 @@ export class PassengerController {
       if (this.epoch.stale(token)) return
       if (!s.verified) return this.view.leave('/pages/entry/index')
       this.session = s
+      this.pickupNotice = undefined
       this.deadlineChecked = false
       this.recent = wx.getStorageSync(this.recentKey) || []
       const id = s.passengerOrder || wx.getStorageSync(this.lastKey)
@@ -250,9 +225,10 @@ export class PassengerController {
       }
       if (!o && this.pickup && !this.resolving) {
         const selected = this.pickup
-        const { available } = await request('availability', { location: selected })
+        const { available, announcement } = await request('availability', { location: selected })
         if (this.epoch.stale(token) || selected !== this.pickup || this.resolving) return 1000
         this.available = available
+        this.pickupNotice = announcement === undefined ? undefined : { pickup: selected, text: announcement }
         const key = selected.latitude.toFixed(3) + ',' + selected.longitude.toFixed(3)
         if (key !== this.spotsFor) {
           const rows = await request('spots', { location: selected }).catch(() => null)
@@ -470,50 +446,50 @@ export class PassengerController {
     call(phone)
   }
   share(): Promise<string> {
-    if (!this.order || !this.shareable) return Promise.resolve('')
+    if (!this.order || !hasAssignedDriver(this.phase)) return Promise.resolve('')
     this.track()
-    if (this.currentShareToken) return Promise.resolve(this.currentShareToken)
-    if (this.sharing) return this.sharing
+    if (this.link?.state === 'ready') return Promise.resolve(this.link.token)
+    if (this.link?.state === 'preparing') return this.link.pending
     const id = this.order.id
-    this.shareFailed = false
     this.view.render({ shareState: 'preparing' })
     const pending = request('share', { id })
       .then(
-        (result) => result.token?.trim() || '',
+        (result) => (typeof result?.token === 'string' ? result.token.trim() : ''),
         () => '',
       )
       .then((token) => {
-        if (this.sharing !== pending || this.order?.id !== id || !this.shareable) return ''
-        this.sharing = undefined
-        this.shareToken = token
-        this.shareFailed = !token
-        this.view.render({ shareState: token ? 'ready' : 'failed' })
+        if (this.link?.state !== 'preparing' || this.link.pending !== pending) return ''
+        if (this.order?.id !== id || !hasAssignedDriver(this.phase)) {
+          this.link = undefined
+          return ''
+        }
+        this.link = token ? { state: 'ready', token } : { state: 'failed' }
+        this.view.render({ shareState: this.link.state })
         return token
       })
-    this.sharing = pending
+    this.link = { state: 'preparing', pending }
     return pending
   }
-  // Tells staff before the phone dials 110: the alert carries the trip and the last position.
-  async sos() {
-    const location = await position(false).catch(() => undefined)
-    // Failures reach device.emergency, which retries and tells the passenger whether staff heard.
-    await request('sos', {
-      id: this.order && active(this.order) ? this.order.id : undefined,
-      location,
-    })
+  sos(location?: Place) {
+    return sendSos(this.order && active(this.order) ? this.order.id : undefined, location)
   }
   async rate(stars: number, tags: string[], comment: string) {
     if (!this.order) return
-    await request('rate', { id: this.order.id, stars, tags, comment })
+    const id = this.order.id
+    await request('rate', { id, stars, tags, comment })
+    if (this.order?.id !== id) return
     this.order = { ...this.order, rated: true }
     toast('感谢评价')
     this.paint()
   }
   async complain(category: string, content: string) {
     if (!this.order) return
-    await request('complain', { id: this.order.id, category, content })
+    const id = this.order.id
+    const result = await request('complain', { id, category, content })
+    if (this.order?.id !== id) return
     this.order = { ...this.order, complained: true }
-    toast('已提交，客服会尽快处理')
+    this.view.render({ complaining: false })
+    toast(result?.duplicate ? '此订单已有投诉，未重复提交' : '已提交，客服会尽快处理')
     this.paint()
   }
   home() {
