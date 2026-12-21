@@ -3,11 +3,12 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, can } from '../api'
-import { columns, display, exportColumns, statuses } from '../columns'
+import { columns, display, statuses } from '../columns'
 import { usePagedList } from '../list'
 import { exportsMade, savedOrderFilters, takeLookup, busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
 import OrderDetail from '../components/OrderDetail.vue'
+import OrderExport from './OrderExport.vue'
 
 const route = useRoute()
 const initialStatus: string = route.query.status === 'overdue' ? 'overdue' : ''
@@ -50,8 +51,7 @@ function pick(status: string) {
 }
 const exact = ref(takeLookup('orders')),
   advanced = ref(false),
-  areaFailed = ref(false),
-  progress = ref('')
+  areaFailed = ref(false)
 function saveFilter() {
   savedOrderFilters.value = {
     status: filters.status,
@@ -118,41 +118,14 @@ const scope = computed(() => {
   )
 })
 
-// Export with the columns staff pick.
-const picker = ref<HTMLDialogElement>()
-const picked = ref(Object.keys(exportColumns))
-function download() {
-  const query = resultFilter.value
-  if (!exportable.value || !query) return
-  if (!picked.value.length) return void MessagePlugin.warning('请至少选择一列')
-  void run(async () => {
-    const { exportOrders } = await import('../export')
-    progress.value = '正在准备导出…'
-    try {
-      const n = await exportOrders(
-        query,
-        picked.value,
-        (count) => (progress.value = '已读取 ' + count + ' 条，正在生成文件…'),
-      )
-      progress.value = '已生成 ' + n + ' 条订单'
-      exportsMade.value = [
-        new Date().toLocaleTimeString() + ' · ' + progress.value,
-        ...exportsMade.value,
-      ].slice(0, 5)
-      picker.value?.close()
-    } catch (e) {
-      progress.value = '导出失败，请重试'
-      throw e
-    }
-  })
-}
+const exporter = ref<InstanceType<typeof OrderExport>>()
 </script>
 <template>
   <header>
     <h1>叫车订单</h1>
     <div class="tools">
       <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
-      <t-button v-if="can('exportOrders')" :disabled="!exportable" @click="picker?.showModal()"
+      <t-button v-if="can('exportOrders')" :disabled="!exportable" @click="exporter?.show()"
         >导出筛选结果</t-button
       >
     </div>
@@ -160,10 +133,15 @@ function download() {
   <section class="card records order-results">
     <form class="tools lookup" @submit.prevent="exact && open(exact)">
       <input aria-label="订单编号" v-model.trim="exact" placeholder="完整订单编号" maxlength="100" />
-      <button :disabled="busy || !exact" type="submit">查订单</button>
-      <button class="expand-filters" type="button" :aria-expanded="advanced" @click="advanced = !advanced">
-        {{ advanced ? '收起筛选' : '更多筛选' }}
-      </button>
+      <t-button :disabled="busy || !exact" type="submit">查订单</t-button>
+      <t-button
+        class="expand-filters"
+        variant="outline"
+        type="button"
+        :aria-expanded="advanced"
+        @click="advanced = !advanced"
+        >{{ advanced ? '收起筛选' : '更多筛选' }}</t-button
+      >
     </form>
     <details class="export-list" v-if="exportsMade.length">
       <summary>本次导出记录</summary>
@@ -178,11 +156,6 @@ function download() {
     <p v-if="areaFailed" role="alert">区域筛选加载失败 <button @click="loadAreas">重试加载区域</button></p>
     <form class="tools order-filters" :class="{ expanded: advanced }" @submit.prevent="search">
       <input aria-label="叫车日期" v-model="filters.date" type="date" />
-      <select v-model="filters.status" :disabled="busy" @change="search" aria-label="订单状态">
-        <option value="">全部状态</option>
-        <option value="overdue">超时待核实</option>
-        <option v-for="(text, key) in statuses" :key="key" :value="key">{{ text }}</option>
-      </select>
       <select v-if="areas.length" v-model="filters.areaId" aria-label="区域">
         <option value="">全部区域</option>
         <option v-for="a in areas" :key="a._id" :value="a._id">{{ a.name }}</option>
@@ -191,8 +164,10 @@ function download() {
       <input v-model.trim="filters.to" aria-label="目的地" placeholder="目的地关键字" maxlength="40" />
       <input v-model.trim="filters.driverId" aria-label="司机编号" placeholder="司机编号（完整）" />
       <input v-model.trim="filters.phone" aria-label="乘客手机号" placeholder="乘客手机号" maxlength="11" />
-      <button type="button" @click="saveFilter">保存常用筛选</button>
-      <button v-if="savedOrderFilters" type="button" @click="restore">使用常用筛选</button>
+      <t-button variant="outline" type="button" @click="saveFilter">保存常用筛选</t-button>
+      <t-button v-if="savedOrderFilters" variant="outline" type="button" @click="restore"
+        >使用常用筛选</t-button
+      >
       <t-button :disabled="busy" type="submit">查询</t-button>
     </form>
     <div class="chips" :class="{ expanded: advanced }" role="group" aria-label="订单状态">
@@ -235,22 +210,7 @@ function download() {
     </RecordTable>
   </section>
   <OrderDetail ref="detailDialog" :reload="refresh" />
-  <dialog ref="picker">
-    <header>
-      <h2>选择导出列</h2>
-      <button @click="picker?.close()">关闭</button>
-    </header>
-    <form @submit.prevent="download">
-      <div class="checks">
-        <label v-for="(text, key) in exportColumns" :key="key"
-          ><input v-model="picked" type="checkbox" :value="key" />{{ text }}</label
-        >
-      </div>
-      <p>导出范围：{{ scope }}。单次最多 10000 条。导出操作会记入操作日志。</p>
-      <t-button type="submit" :loading="busy" block>导出 Excel</t-button>
-      <p role="status">{{ progress }}</p>
-    </form>
-  </dialog>
+  <OrderExport ref="exporter" :query="resultFilter" :scope="scope" :exportable="exportable" />
 </template>
 <style scoped>
 .order-results > p {
@@ -261,27 +221,8 @@ function download() {
   text-decoration: underline;
   min-height: 44px;
 }
-dialog p {
-  overflow-wrap: anywhere;
-}
 .export-list {
   padding: 8px 16px;
-}
-.lookup button,
-.order-filters button[type='button'] {
-  border: 1px solid var(--border);
-  padding: 0 10px;
-  border-radius: 8px;
-  min-height: 44px;
-}
-.lookup button[type='submit']:enabled {
-  background: var(--taxi);
-  border-color: var(--taxi);
-  font-weight: 600;
-}
-.lookup button:disabled {
-  color: var(--muted);
-  background: var(--canvas);
 }
 .lookup + .order-filters {
   padding-top: 0;
@@ -295,18 +236,11 @@ dialog p {
   .order-results .tools.lookup button {
     flex: none;
     width: auto;
-    padding: 0 7px;
   }
   .order-results .tools.lookup input[aria-label] {
     min-width: 0;
     flex: 1;
     width: 0;
-  }
-  .order-results .order-filters:not(.expanded) {
-    grid-template-columns: 1fr;
-  }
-  .order-results .order-filters:not(.expanded) select {
-    width: 100%;
   }
 }
 </style>

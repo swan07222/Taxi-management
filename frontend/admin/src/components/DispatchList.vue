@@ -54,12 +54,12 @@ const emit = defineEmits<{ choose: [i: number] }>()
   color: white;
   text-align: center;
   border-radius: 14px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .rows p {
   padding: 6px 8px;
-  font-size: 13px;
+  font-size: 14px;
 }
 .rows button + p {
   margin-top: 12px;
@@ -69,7 +69,7 @@ const emit = defineEmits<{ choose: [i: number] }>()
 time {
   float: right;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 b {
   display: block;

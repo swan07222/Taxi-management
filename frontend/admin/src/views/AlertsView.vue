@@ -34,16 +34,23 @@ function inspect(row: Row) {
   incident.value?.showModal()
 }
 function reveal(row: Row) {
+  const version = row.locationVersion
   void run(async () => {
     const result = await api<{ phone: string; point: string }>('sosContact', { id: row._id })
-    if (activeId.value === row._id && incident.value?.open) contact.value = result
+    if (
+      current.value?._id === row._id &&
+      !current.value.handled &&
+      current.value.locationVersion === version &&
+      incident.value?.open
+    )
+      contact.value = result
   })
 }
 watch(wake, () => {
   if (!document.hidden) void reload()
 })
-watch(current, (row) => {
-  if (!row || row.handled) contact.value = undefined
+watch(current, (row, previous) => {
+  if (!row || row.handled || row.locationVersion !== previous?.locationVersion) contact.value = undefined
 })
 let clock = 0
 function refreshVisible() {
@@ -178,6 +185,7 @@ async function handle(row: Row, stage: string) {
             {{ current.reporter }}求助 · {{ current.orderId ? '已关联订单' : '无关联订单' }} ·
             {{ current.unassigned ? '全平台值班' : '所属区域值班' }}
           </p>
+          <p v-if="current.locationVersion === 2 && !contact" role="status">已收到最新定位</p>
           <template v-if="contact">
             <p>
               <a v-if="contact.phone" :href="'tel:' + contact.phone">回拨 {{ contact.phone }}</a

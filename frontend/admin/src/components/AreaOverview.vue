@@ -117,7 +117,7 @@ circle {
 }
 .tools {
   margin-top: 10px;
-  font-size: 13px;
+  font-size: 14px;
 }
 span:before {
   content: '';

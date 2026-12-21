@@ -126,7 +126,7 @@ async function requeue() {
   })
   if (!note) return
   void run(async () => {
-    await api('requeueOrder', { id: row._id, reason: note, confirmed: true })
+    await api('requeueOrder', { id: row._id, assignment: row.assignment, reason: note, confirmed: true })
     await changed(row._id, '已收回，正在重新派单')
   })
 }

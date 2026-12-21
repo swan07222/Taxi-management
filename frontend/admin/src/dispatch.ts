@@ -1,4 +1,5 @@
-export const labels = {
+import type { DispatchPointKind } from '../../../shared/domain/dispatch'
+export const labels: Record<DispatchPointKind, string> = {
   free: '空车',
   busy: '接驾中',
   // Online drivers who stopped taking new calls; drawn muted.
@@ -6,6 +7,7 @@ export const labels = {
   pending: '待接单',
   accepted: '已接单',
   arrived: '已到达',
+  riding: '行程中',
 }
 export type Kind = keyof typeof labels
 export type Point = {
@@ -130,6 +132,7 @@ export const colors: Record<Kind, string> = {
   pending: '#c33519',
   accepted: '#823c9f',
   arrived: '#355367',
+  riding: '#7044a4',
 }
 export function streetMap(api: SDK, el: HTMLElement, first: Point, select: (i: number) => void) {
   const map = new api.Map(el, { center: new api.LatLng(first.latitude, first.longitude), zoom: 14 })

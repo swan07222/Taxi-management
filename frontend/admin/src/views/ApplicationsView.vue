@@ -27,10 +27,17 @@ const reason = ref('')
 const papers = ref<InstanceType<typeof DriverPapers>>()
 onMounted(() => reload(0))
 // Approval confirms in a dialog that can also assign the driver's service area.
-type Applicant = { _id: string; name: unknown; plate: unknown; areas?: { id: string; name: string }[] }
+type Applicant = {
+  revision: string
+  _id: string
+  name: unknown
+  plate: unknown
+  areas?: { id: string; name: string }[]
+}
 const approveDialog = ref<HTMLDialogElement>()
 const approval = reactive({
   id: '',
+  revision: '',
   name: '',
   plate: '',
   areaId: '',
@@ -43,6 +50,7 @@ function approve(row: Applicant) {
       (await api<{ areas?: { id: string; name: string }[] }>('applicantDetail', { id: row._id })).areas
     Object.assign(approval, {
       id: row._id,
+      revision: row.revision,
       name: String(row.name ?? ''),
       plate: String(row.plate ?? ''),
       areaId: '',
@@ -52,9 +60,9 @@ function approve(row: Applicant) {
   })
 }
 function confirmApprove() {
-  const { id, areaId } = approval
+  const { id, areaId, revision } = approval
   void run(async () => {
-    await api('reviewDriver', { id, approve: true, ...(areaId ? { areaId } : {}) })
+    await api('reviewDriver', { id, revision, approve: true, ...(areaId ? { areaId } : {}) })
     approveDialog.value?.close()
     void MessagePlugin.success('已通过，司机重新打开小程序即可接单')
     await load(page.value)
@@ -63,7 +71,13 @@ function confirmApprove() {
 }
 function decide(row: Applicant, yes: boolean) {
   if (yes) approve(row)
-  else openReject({ _id: row._id, name: String(row.name ?? ''), plate: String(row.plate ?? '') })
+  else
+    openReject({
+      _id: row._id,
+      revision: row.revision,
+      name: String(row.name ?? ''),
+      plate: String(row.plate ?? ''),
+    })
 }
 function openReject(row: Row) {
   target.value = row
@@ -74,7 +88,7 @@ function reject() {
   const row = target.value
   if (!row) return
   void run(async () => {
-    await api('reviewDriver', { id: row._id, approve: false, reason: reason.value })
+    await api('reviewDriver', { id: row._id, revision: row.revision, approve: false, reason: reason.value })
     dialog.value?.close()
     void MessagePlugin.success('已驳回，申请人会看到驳回原因')
     await load(page.value)
@@ -109,9 +123,6 @@ function reject() {
     >
       <template #actions="{ row }">
         <button :disabled="busy" @click="papers?.open(row._id)">查看证件</button>
-        <button :disabled="busy" @click="approve({ _id: row._id, name: row.name, plate: row.plate })">
-          通过
-        </button>
         <button class="danger" :disabled="busy" @click="openReject(row)">驳回</button>
       </template>
     </RecordTable>

@@ -229,7 +229,7 @@ i {
   padding: 6px 10px;
   background: white;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: 14px;
 }
 .caption {
   pointer-events: none;

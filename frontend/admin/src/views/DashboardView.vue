@@ -95,6 +95,31 @@ onUnmounted(() => {
   <p role="alert" v-if="stats.delayed || stats.expiryBacklog">
     后台任务有积压，请检查定时任务和消息发送日志。
   </p>
+  <section v-if="can('orders') || can('tickets') || can('alerts')" class="card panel">
+    <div class="shortcuts">
+      <router-link v-if="can('orders')" to="/orders?status=overdue">
+        <TaskTimeIcon aria-hidden="true" />接驾超时待核实
+        <b :class="{ danger: stats.overdue }">{{ value('overdue') }}</b><small
+          v-if="stats.overdue"
+          class="danger-flag"
+          >需处理</small
+        ><ArrowRightIcon aria-hidden="true" />
+      </router-link>
+      <router-link v-if="can('tickets')" to="/tickets">
+        <TaskTimeIcon aria-hidden="true" />待处理工单 <b>{{ value('openTickets') }}</b><ArrowRightIcon
+          aria-hidden="true"
+        />
+      </router-link>
+      <router-link v-if="can('alerts')" to="/alerts">
+        <TaskTimeIcon aria-hidden="true" />异常提醒
+        <b :class="{ danger: counts?.alerts }">{{ queueCount('alerts') }}</b><small
+          v-if="counts?.alerts"
+          class="danger-flag"
+          >需处理</small
+        ><ArrowRightIcon aria-hidden="true" />
+      </router-link>
+    </div>
+  </section>
   <section class="metrics live queue" aria-label="运营摘要">
     <div class="metric featured">
       <p>今日叫车</p>
@@ -119,25 +144,6 @@ onUnmounted(() => {
     <div v-else class="metric">
       <p>正在等待接单</p>
       <strong>{{ value('waiting') }}</strong>
-    </div>
-  </section>
-  <section v-if="can('orders') || can('tickets') || can('alerts')" class="card panel">
-    <div class="shortcuts">
-      <router-link v-if="can('orders')" to="/orders?status=overdue">
-        <TaskTimeIcon aria-hidden="true" />接驾超时待核实
-        <b :class="{ danger: stats.overdue }">{{ value('overdue') }}</b><ArrowRightIcon aria-hidden="true" />
-      </router-link>
-      <router-link v-if="can('tickets')" to="/tickets">
-        <TaskTimeIcon aria-hidden="true" />待处理工单 <b>{{ value('openTickets') }}</b><ArrowRightIcon
-          aria-hidden="true"
-        />
-      </router-link>
-      <router-link v-if="can('alerts')" to="/alerts">
-        <TaskTimeIcon aria-hidden="true" />异常提醒
-        <b :class="{ danger: counts?.alerts }">{{ queueCount('alerts') }}</b><ArrowRightIcon
-          aria-hidden="true"
-        />
-      </router-link>
     </div>
   </section>
   <div class="overview-grid">
@@ -438,7 +444,7 @@ p b {
   color: var(--danger);
 }
 .note {
-  font-size: 13px;
+  font-size: 14px;
 }
 @media (max-width: 760px), (min-width: 861px) and (max-width: 950px) {
   .panel {

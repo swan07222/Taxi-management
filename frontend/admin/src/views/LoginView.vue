@@ -61,7 +61,7 @@ function submit() {
 <style scoped>
 .login {
   min-height: 100vh;
-  background: linear-gradient(145deg, var(--navy) 56%, var(--taxi) 56%);
+  background: var(--navy);
   display: grid;
   place-items: center;
   padding: 24px;

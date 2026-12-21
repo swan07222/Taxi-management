@@ -8,6 +8,7 @@ import { busy, run } from '../session'
 // Paper photos, end dates and pending profile changes for one driver or applicant.
 type Papers = Record<string, string>
 type Detail = {
+  revision: string
   _id: string
   name: string
   phone: string
@@ -45,7 +46,13 @@ type Detail = {
     complaints: number
   }
 }
-type Applicant = { _id: string; name: string; plate: string; areas?: { id: string; name: string }[] }
+type Applicant = {
+  revision: string
+  _id: string
+  name: string
+  plate: string
+  areas?: { id: string; name: string }[]
+}
 const emit = defineEmits<{ changed: []; decide: [applicant: Applicant, approve: boolean] }>()
 // 司机审核 opens applicants with its own permission; 司机管理 opens any driver.
 const props = withDefaults(defineProps<{ action?: 'driverDetail' | 'applicantDetail' }>(), {
@@ -82,7 +89,7 @@ function review(approve: boolean) {
   const d = detail.value
   if (!d || (!approve && !reason.value)) return void MessagePlugin.warning('请填写驳回原因')
   void run(async () => {
-    await api('reviewChange', { id: d._id, approve, reason: reason.value })
+    await api('reviewChange', { id: d._id, revision: d.revision, approve, reason: reason.value })
     dialog.value?.close()
     void MessagePlugin.success(approve ? '变更已生效' : '已驳回，司机会看到原因')
     emit('changed')
@@ -97,7 +104,7 @@ async function faceCheck(passed: boolean) {
     : await askReason('人脸核验不通过', '未通过原因', { danger: true, confirmText: '记录' })
   if (!passed && !note) return
   void run(async () => {
-    await api('faceCheck', { id: d._id, passed, note })
+    await api('faceCheck', { id: d._id, revision: d.revision, passed, note })
     detail.value = await api<Detail>(props.action, { id: d._id })
     emit('changed')
   })
@@ -107,7 +114,7 @@ function decide(approve: boolean) {
   const d = detail.value
   if (!d) return
   dialog.value?.close()
-  emit('decide', { _id: d._id, name: d.name, plate: d.plate, areas: d.areas }, approve)
+  emit('decide', { _id: d._id, revision: d.revision, name: d.name, plate: d.plate, areas: d.areas }, approve)
 }
 const checkedAt = (ms: number) =>
   new Date(ms).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
@@ -235,7 +242,7 @@ img,
   color: var(--ink-3, #888);
 }
 figcaption {
-  font-size: 13px;
+  font-size: 14px;
   margin-top: 4px;
 }
 .quality {
@@ -252,7 +259,7 @@ figcaption {
 }
 .hint {
   color: var(--ink-3, #777);
-  font-size: 13px;
+  font-size: 14px;
 }
 .changes {
   border-top: 1px solid var(--line);

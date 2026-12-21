@@ -2,13 +2,12 @@ import { computed, ref, shallowRef } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, can, loggedIn, logout, mustChangePassword, revoke } from './api'
 import { router } from './router'
+import { sosChanges, type Counts } from './pending'
 
 // Serialize actions on the same route without dropping a new screen's initial load.
 const running = shallowRef<typeof router.currentRoute.value>()
 export const busy = computed(() => running.value === router.currentRoute.value)
 // Applications waiting for review (badge on 司机审核), open alerts and open SOS calls (异常提醒).
-// The service returns 0 for counts the role cannot see.
-type Counts = { pending: number; alerts: number; sos: number; unacknowledged?: string[] }
 export const counts = ref<Counts>()
 export const countFailed = ref(false)
 export const sos = computed(() => counts.value?.sos ?? 0)
@@ -19,15 +18,12 @@ export async function refreshPending() {
   try {
     const result = await api<Counts>('pendingCount', { includeIds: true })
     if (revision !== badgeRevision || !loggedIn()) return
-    if (![result.pending, result.alerts, result.sos].every((n) => Number.isSafeInteger(n) && n >= 0))
-      throw Error('待处理数量无效')
-    const ids = result.unacknowledged,
-      previous = counts.value?.unacknowledged || []
-    if (ids ? ids.some((id) => !previous.includes(id)) : result.sos > sos.value) raiseSos()
-    if (ids && (ids.length !== previous.length || ids.some((id) => !previous.includes(id)))) wake.value++
+    const { alarm, refresh } = sosChanges(counts.value, result)
+    if (alarm) raiseSos()
+    if (refresh) wake.value++
     counts.value = result
     countFailed.value = false
-    if (!result.sos || ids?.length === 0) stopFlash()
+    if (!result.sos || result.unacknowledged?.length === 0) stopFlash()
   } catch {
     if (revision !== badgeRevision) return
     if (!loggedIn()) return signOut()

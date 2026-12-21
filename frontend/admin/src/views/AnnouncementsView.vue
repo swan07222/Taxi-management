@@ -61,6 +61,7 @@ async function publish() {
 async function toggle(row: Row) {
   const audience = audiences[row.audience as keyof typeof audiences]
   const expiry = row.expiresAt ? display(row, 'expiresAt') + '（北京时间）' : '长期有效'
+  if (row.retired) return
   const question = row.active
     ? '撤下这条公告？'
     : `向${audience}重新发布「${row.title}」？\n区域：${areaName(row.areaId)}\n截止：${expiry}`
@@ -126,7 +127,8 @@ const areaName = (id: unknown) =>
           <td data-label="截止">{{ display(row, 'expiresAt') }}</td>
           <td data-label="状态">{{ row.active ? '展示中' : '已撤下' }}</td>
           <td class="actions">
-            <button :class="{ danger: row.active }" :disabled="busy" @click="toggle(row)">
+            <span v-if="row.retired">已归档</span
+            ><button v-else :class="{ danger: row.active }" :disabled="busy" @click="toggle(row)">
               {{ row.active ? '撤下' : '重新发布' }}
             </button>
           </td>

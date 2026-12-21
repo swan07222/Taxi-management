@@ -6,7 +6,6 @@ import {
   ControlPlatformIcon,
   DashboardIcon,
   ErrorTriangleIcon,
-  LockOnIcon,
   MapInformationIcon,
   NotificationIcon,
   ServiceIcon,
@@ -21,7 +20,7 @@ import {
   UserIcon,
   VehicleIcon,
 } from 'tdesign-icons-vue-next'
-import { groupStarts, sections, type Section } from './columns'
+import { sections, type Section } from './columns'
 import { username, can, mustChangePassword } from './api'
 import PasswordDialog from './views/PasswordDialog.vue'
 import AskDialog from './components/AskDialog.vue'
@@ -49,6 +48,15 @@ const groups = [
   ['业务配置', 'rules', 'areas', 'announcements', 'settings'],
   ['系统', 'staff', 'system', 'logs'],
 ]
+// The first visible link of each group carries the group's heading in the side rail.
+const railLabels = computed(
+  () =>
+    new Map(
+      groups
+        .map(([label, ...keys]) => [menus.value.find(([key]) => keys.includes(key))?.[0], label] as const)
+        .filter(([key]) => key),
+    ),
+)
 const visibleGroups = computed(() =>
   groups
     .map(([label, ...keys]) => ({
@@ -170,9 +178,6 @@ onUnmounted(() => {
       <button class="logout operator" aria-label="管理员资料" @click="profile?.showModal()">
         <UserIcon aria-hidden="true" /><span>{{ username || '管理员资料' }}</span>
       </button>
-      <button :disabled="busy" class="logout" @click="password?.open(false)">
-        <LockOnIcon aria-hidden="true" />修改密码
-      </button>
       <button :disabled="busy" class="logout" @click="signOut">
         <LogoutIcon aria-hidden="true" />退出登录
       </button>
@@ -180,27 +185,25 @@ onUnmounted(() => {
     <nav aria-label="后台导航">
       <button class="find-menu" @click="openDirectory">菜单与搜索</button>
       <div class="links" ref="navigation">
-        <router-link
-          v-for="[key, text] in menus"
-          :key="key"
-          :to="'/' + key"
-          active-class="selected"
-          :class="{ group: groupStarts.has(key) }"
-          :aria-label="menuLabel(key, text)"
-        >
-          <component :is="icons[key]" aria-hidden="true" />
-          {{ text
-          }}<span v-if="key === 'applications' && counts?.pending" class="badge">{{ counts.pending }}</span
-          ><span v-if="key === 'alerts' && sos" class="badge" :title="sos + ' 条紧急求助未处理'">{{
-            sos
-          }}</span
-          ><span
-            v-else-if="key === 'alerts' && counts?.alerts"
-            class="badge quiet"
-            :title="counts.alerts + ' 条异常待处理'"
-            >{{ counts.alerts }}</span
-          >
-        </router-link>
+        <template v-for="[key, text] in menus" :key="key">
+          <div v-if="railLabels.has(key)" class="rail-label" aria-hidden="true">
+            {{ railLabels.get(key) }}
+          </div>
+          <router-link :to="'/' + key" active-class="selected" :aria-label="menuLabel(key, text)">
+            <component :is="icons[key]" aria-hidden="true" />
+            {{ text
+            }}<span v-if="key === 'applications' && counts?.pending" class="badge">{{ counts.pending }}</span
+            ><span v-if="key === 'alerts' && sos" class="badge" :title="sos + ' 条紧急求助未处理'">{{
+              sos
+            }}</span
+            ><span
+              v-else-if="key === 'alerts' && counts?.alerts"
+              class="badge quiet"
+              :title="counts.alerts + ' 条异常待处理'"
+              >{{ counts.alerts }}</span
+            >
+          </router-link>
+        </template>
       </div>
     </nav>
     <dialog ref="profile" class="operator-profile" aria-label="管理员资料">
