@@ -2,6 +2,7 @@
 import { computed, onMounted, watch } from 'vue'
 import { api, can, type Row } from '../api'
 import { columns, display, sections } from '../columns'
+import { askReason, confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
@@ -20,11 +21,13 @@ function label(row: Row) {
   if (props.area === 'feedback') return row.handled ? '' : '标记处理'
   return ''
 }
-function act(row: Row) {
-  const reason =
-    props.area === 'passengers' && row.status === 'active' ? window.prompt('请填写封禁原因')?.trim() : ''
-  if (props.area === 'passengers' && row.status === 'active' && !reason) return
-  if (!window.confirm('确认' + label(row) + '？')) return
+async function act(row: Row) {
+  let reason = ''
+  if (props.area === 'passengers' && row.status === 'active') {
+    const typed = await askReason('封禁乘客', '封禁原因', { danger: true, confirmText: '封禁' })
+    if (!typed) return
+    reason = typed
+  } else if (!(await confirmOnce('确认' + label(row) + '？', { confirmText: label(row) }))) return
   void run(async () => {
     await api(props.area === 'feedback' ? 'handleFeedback' : 'passengerStatus', {
       id: row._id,
@@ -46,6 +49,8 @@ function act(row: Row) {
       :items="list.items.value"
       :page="list.page.value"
       :more="list.more.value"
+      :failed="list.failed.value"
+      :total="list.total.value"
       :text="(row, key) => display(row, key)"
       :actions="area !== 'logs'"
       @go="list.reload"

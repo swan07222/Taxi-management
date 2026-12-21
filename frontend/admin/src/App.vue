@@ -24,8 +24,9 @@ import {
 import { groupStarts, sections, type Section } from './columns'
 import { can, mustChangePassword } from './api'
 import PasswordDialog from './views/PasswordDialog.vue'
+import AskDialog from './components/AskDialog.vue'
 import Brand from './Brand.vue'
-import { busy, pending, refreshPending, signOut } from './session'
+import { alerts, busy, pending, refreshPending, signOut, sos, stopFlash } from './session'
 const menus = computed(() => Object.entries(sections).filter(([key]) => can(key)) as [Section, string][])
 const icons = {
   dashboard: DashboardIcon,
@@ -64,17 +65,27 @@ function revealCurrentPage() {
   }
 }
 watch(() => route.path, revealCurrentPage, { flush: 'post' })
-let badgeTimer: number
-watch(() => route.fullPath, refreshPending, { immediate: true })
+// Counts refresh on every page change, every 60 s, and every 15 s while an SOS call is open.
+let badgeTimer = 0
+async function poll() {
+  window.clearTimeout(badgeTimer)
+  if (!document.hidden) await refreshPending()
+  // Another poll may have started meanwhile; keep a single timer.
+  window.clearTimeout(badgeTimer)
+  badgeTimer = window.setTimeout(poll, sos.value > 0 ? 15000 : 60000)
+}
+watch(() => route.fullPath, poll, { immediate: true })
+// Looking at 异常提醒 acknowledges the flashing title; the banner stays until the calls are handled.
+watch(
+  () => route.path === '/alerts' && sos.value > 0,
+  (seen) => seen && stopFlash(),
+)
 onMounted(() => {
   revealCurrentPage()
   window.addEventListener('resize', revealCurrentPage)
-  badgeTimer = window.setInterval(() => {
-    if (!document.hidden) void refreshPending()
-  }, 60000)
 })
 onUnmounted(() => {
-  window.clearInterval(badgeTimer)
+  window.clearTimeout(badgeTimer)
   window.removeEventListener('resize', revealCurrentPage)
 })
 </script>
@@ -101,11 +112,26 @@ onUnmounted(() => {
         :aria-label="text"
       >
         <component :is="icons[key]" aria-hidden="true" />
-        {{ text }}<span v-if="key === 'applications' && pending" class="badge">{{ pending }}</span>
+        {{ text }}<span v-if="key === 'applications' && pending" class="badge">{{ pending }}</span
+        ><span v-if="key === 'alerts' && sos" class="badge" :title="sos + ' 条紧急求助未处理'">{{ sos }}</span
+        ><span v-else-if="key === 'alerts' && alerts" class="badge quiet" :title="alerts + ' 条异常待处理'">{{
+          alerts
+        }}</span>
       </router-link>
     </nav>
-    <main class="work"><router-view :key="route.fullPath" /></main>
+    <main class="work">
+      <router-link
+        v-if="sos && route.path !== '/alerts'"
+        to="/alerts?kind=sos"
+        class="sos-banner"
+        role="alert"
+      >
+        <ErrorTriangleIcon aria-hidden="true" />有 {{ sos }} 条紧急求助未处理，请立即查看并联系乘客和司机 →
+      </router-link>
+      <router-view :key="route.fullPath" />
+    </main>
     <PasswordDialog ref="password" />
   </div>
   <router-view v-else />
+  <AskDialog />
 </template>

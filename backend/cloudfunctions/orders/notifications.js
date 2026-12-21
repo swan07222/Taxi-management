@@ -5,41 +5,58 @@ const leaseMs = 90000
 const maxAgeMs = 300000
 const maxAttempts = 3
 
+// The order status each notice is about, and when that status began.
+const notices = {
+  accepted: { live: (o) => o.status === 'accepted', since: (o) => o.acceptedAt, driver: true },
+  arrived: { live: (o) => o.status === 'arrived', since: (o) => o.arrivedAt, driver: true },
+  closed: {
+    live: (o) => o.status === 'cancelled' || o.status === 'expired',
+    since: (o) => o.cancelledAt || o.expiredAt,
+    driver: false,
+  },
+}
+const eventOf = (order) => (Object.hasOwn(notices, order.notifyEvent) ? order.notifyEvent : 'accepted')
+
 // Immediate delivery and scheduled recovery use the same reservation. The attempt
 // number fences off late replies from a previous worker after its lease expires.
 async function deliver(cloud, db, id) {
   const job = await transact(db, async (repo, now) => {
     const order = await repo.read('orders', id)
     if (!order?.notifyPending || order.notifyAt > now) return null
+    const event = eventOf(order)
+    const notice = notices[event]
     if (
-      !order.subscribed ||
-      order.status !== 'accepted' ||
+      !notice.live(order) ||
       !order.passengerOpenid ||
       order.notifyAttempts >= maxAttempts ||
-      now - order.acceptedAt >= maxAgeMs
+      !(now - notice.since(order) < maxAgeMs)
     ) {
       await repo.update('orders', id, { notifyPending: false })
       return null
     }
-    const driver = await repo.read('drivers', order.driverId)
-    if (driver?.activeOrderId !== id) {
+    const driver = order.driverId ? await repo.read('drivers', order.driverId) : null
+    if (notice.driver && driver?.activeOrderId !== id) {
       await repo.update('orders', id, { notifyPending: false })
       return null
     }
     const attempt = order.notifyAttempts + 1
     await repo.update('orders', id, { notifyAt: now + leaseMs, notifyAttempts: attempt })
-    return { order, driver, attempt }
+    return { order, driver, attempt, event }
   })
   if (!job) return
   let sent = false
   try {
-    await notify(cloud, job.order, job.driver)
+    await notify(cloud, job.order, job.driver, job.event)
     sent = true
   } finally {
     await transact(db, async (repo, now) => {
       const current = await repo.read('orders', id)
       if (!current?.notifyPending || current.notifyAttempts !== job.attempt) return
-      const retry = !sent && current.status === 'accepted' && job.attempt < maxAttempts
+      const retry =
+        !sent &&
+        eventOf(current) === job.event &&
+        notices[job.event].live(current) &&
+        job.attempt < maxAttempts
       await repo.update('orders', id, {
         notifyPending: retry,
         notifyAt: now + job.attempt * 30000,
@@ -50,6 +67,9 @@ async function deliver(cloud, db, id) {
 }
 
 async function retryNotifications(cloud, db) {
+  // Calls that expired in a batch statement queue their 无人接单 notice here.
+  if (db.queueClosedNotices && process.env.CLOSED_TEMPLATE_ID)
+    await db.queueClosedNotices(Date.now(), maxAgeMs)
   const data = await db.find(
     'orders',
     { notifyPending: true, notifyAt: db.command.lte(Date.now()) },

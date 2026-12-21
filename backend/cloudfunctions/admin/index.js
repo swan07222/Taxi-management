@@ -1,6 +1,14 @@
 const { connect } = require('./postgres.cjs')
 const { handleAdmin } = require('./service')
 const { callRecord } = require('./callback')
+
+/** Messages for the unique indexes a staff write can run into. */
+const duplicates = {
+  registered_plate: '该车牌已绑定其他司机，请核实',
+  drivers_phone_key: '该手机号已绑定其他司机，请核实',
+  admins_username_key: '该用户名已被使用',
+  one_appeal: '该工单已有申诉',
+}
 let database
 exports.main = async (event) => {
   // Server-to-server callback from the masked-number provider; no browser origin involved.
@@ -56,7 +64,9 @@ exports.main = async (event) => {
     )
     return respond(200, { data })
   } catch (error) {
-    const duplicate = error.code === '23505'
+    // A unique index refused the write: name what clashed instead of always blaming the plate.
+    const duplicate =
+      error.code === '23505' ? duplicates[error.constraint] || '记录已存在或已变化，请刷新后重试' : ''
     if (!error.safe)
       console.error(
         JSON.stringify({
@@ -65,11 +75,7 @@ exports.main = async (event) => {
         }),
       )
     return respond(error.status || 400, {
-      message: error.safe
-        ? error.message
-        : duplicate
-          ? '该车牌已绑定其他司机，请核实'
-          : '操作失败，请检查输入或稍后重试',
+      message: error.safe ? error.message : duplicate || '操作失败，请检查输入或稍后重试',
     })
   }
 }

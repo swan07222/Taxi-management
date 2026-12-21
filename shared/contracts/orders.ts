@@ -82,6 +82,12 @@ export interface Detail extends Ticket {
   trip?: Trip
   rated?: boolean
   complained?: boolean
+  // Passenger only, while a driver is on the way: cancelling before this time is free.
+  freeCancelUntil?: number
+  // Passenger only, while pending: a driver cancelled and the call is offered again.
+  redispatched?: boolean
+  // Passenger only, completed trips: masked contact with the driver works until then (lost items).
+  contactUntil?: number
 }
 export interface Offer {
   id: string
@@ -105,6 +111,7 @@ export interface History {
   createdAt: number
   status: Status
   fare?: number
+  complained?: boolean
 }
 export interface TicketView {
   id: string
@@ -165,7 +172,22 @@ export interface Application {
   seats: number
   photos: Photos
   expiry: Expiry
+  areaId?: string
 }
+// The applicant's own latest submission, to prefill the form after a rejection.
+export interface ApplicationView {
+  status: 'none' | 'pending' | 'rejected' | 'active' | 'disabled'
+  name: string
+  plate: string
+  model: string
+  seats: number
+  photos: Partial<Photos>
+  expiry: Partial<Expiry>
+  reason: string
+  areaId: string
+  areas: { id: string; name: string }[]
+}
+export type SubscriptionEvent = 'accepted' | 'arrived' | 'closed'
 export interface ChangeRequest {
   plate?: string
   model?: string
@@ -204,6 +226,7 @@ export interface Operations {
   acceptTerms: [Consent, unknown]
   bindPhone: [Consent & { phone: string; code: string }, { phone: string }]
   apply: [Application, { status: 'pending' }]
+  application: [Record<string, never>, ApplicationView]
   profile: [Record<string, never>, Profile]
   updateProfile: [{ avatar?: string; tags?: string[] }, unknown]
   requestChange: [ChangeRequest, { status: 'pending' }]
@@ -214,12 +237,19 @@ export interface Operations {
   duty: [{ online: boolean; location?: Place }, unknown]
   pause: [{ paused: boolean }, { paused: boolean }]
   create: [
-    { pickup: Place; destination: Place | null; requestId: string; subscribed: boolean; note?: string },
+    {
+      pickup: Place
+      destination: Place | null
+      requestId: string
+      subscribed: boolean
+      subscriptions?: SubscriptionEvent[]
+      note?: string
+    },
     Ticket,
   ]
   get: [{ id: string }, Detail]
   accept: [{ id: string; location: Place }, Ticket]
-  arrive: [{ id: string }, Ticket]
+  arrive: [{ id: string; location?: Place }, Ticket]
   board: [{ id: string }, Ticket]
   complete: [{ id: string; extras?: { amount: number; reason: string }[] }, Ticket]
   cancel: [{ id: string; reason?: string }, Ticket]
@@ -235,7 +265,7 @@ export interface Operations {
   driverStats: [Record<string, never>, DriverCenter]
   share: [{ id: string }, { token: string }]
   shared: [{ token: string }, SharedTrip]
-  sos: [{ id?: string; location?: Place }, unknown]
+  sos: [{ id?: string; location?: Place }, { received: true }]
   nickname: [{ nickname: string }, unknown]
   spots: [{ location: Place }, Spot[]]
   help: [Record<string, never>, { faq: { q: string; a: string }[]; hotline: string }]

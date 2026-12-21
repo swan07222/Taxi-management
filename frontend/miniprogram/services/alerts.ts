@@ -13,7 +13,7 @@ interface Speech {
     fail: () => void
   }): void
 }
-const chime = '/assets/call.wav'
+const chime = '/assets/call.mp3'
 const rings = 3
 const gap = 10000
 
@@ -41,6 +41,10 @@ export class Alerts {
       this.play(chime)
     })
     this.audio.src = chime
+  }
+  reload() {
+    this.sound = wx.getStorageSync('driver-sound') !== false
+    if (!this.sound) this.audio?.stop()
   }
   toggle() {
     this.sound = !this.sound

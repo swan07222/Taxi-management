@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type Row } from '../api'
 import { columns, display, faults } from '../columns'
-import { toFen, yuan } from '../confirm'
+import { confirmOnce, toFen, yuan } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
@@ -12,7 +12,7 @@ import RecordTable from './RecordTable.vue'
 // Open → assigned (处理中) → resolved with a judgment → closed.
 const filters = reactive({ status: '', kind: '' })
 let applied = { ...filters }
-const { items, more, page, reload, load } = usePagedList('tickets', () => applied)
+const { items, more, page, failed, total, reload, load } = usePagedList('tickets', () => applied)
 const header = columns.tickets!
 onMounted(() => reload(0))
 function search() {
@@ -58,7 +58,7 @@ const act = (action: string, body: Record<string, unknown>, done: string) =>
 function assign() {
   void act('assignTicket', {}, '已分派给我')
 }
-function resolve() {
+async function resolve() {
   const appeal = detail.value?.kind === 'appeal'
   const body = appeal
     ? { overturn: judgment.overturn, resolution: judgment.resolution }
@@ -73,11 +73,11 @@ function resolve() {
       ? '申诉成立，将撤销原投诉并退回扣分'
       : '维持原投诉结果'
     : `${faults[judgment.fault]}，补偿 ${judgment.compensation || 0} 元，扣 ${body.deduction} 分`
-  if (!window.confirm('确认处理结果：' + summary + '？')) return
+  if (!(await confirmOnce('确认处理结果：' + summary + '？', { confirmText: '确认处理' }))) return
   void act('resolveTicket', body, '工单已处理')
 }
-function close() {
-  if (!window.confirm('关闭后不能再处理，确认关闭？')) return
+async function close() {
+  if (!(await confirmOnce('关闭后不能再处理，确认关闭？', { danger: true, confirmText: '关闭工单' }))) return
   void act('closeTicket', { note: closing.value }, '工单已关闭')
 }
 
@@ -127,6 +127,8 @@ const time = (ms: number) => display({ _id: '', createdAt: ms }, 'createdAt')
       :items="items"
       :page="page"
       :more="more"
+      :failed="failed"
+      :total="total"
       :text="(row, key) => display(row, key)"
       @go="reload"
     >

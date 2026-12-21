@@ -97,7 +97,7 @@
   max-width: 200px;
 }
 .dock {
-  padding: 12px var(--edge) env(safe-area-inset-bottom);
+  padding: 12px var(--edge) var(--safe);
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
@@ -183,27 +183,35 @@
   margin: 12px 0;
   gap: 12px;
 }
-.finish-panel {
+.finish-mask {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   z-index: 30;
-  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
-  background: var(--surface, #fff);
-  border-radius: 16px 16px 0 0;
-  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.15);
+  background: var(--scrim);
+  display: flex;
+  align-items: flex-end;
+}
+.finish-panel {
+  width: 100%;
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: var(--edge) var(--edge) var(--safe);
+  background: var(--surface);
+  border-radius: var(--r-l) var(--r-l) 0 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 .finish-panel .lines {
-  border-bottom: 1px solid var(--line, #e5e5e0);
+  border-bottom: 1px solid var(--line);
   padding-bottom: 8px;
+}
+.extra-row {
+  margin-top: 0;
+  min-height: var(--tap);
 }
 .extra-input {
   width: 120px;
+  height: var(--tap);
   text-align: right;
-  border-bottom: 1px solid var(--line, #ccc);
-  padding: 4px;
 }

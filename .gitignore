@@ -13,6 +13,7 @@ deployment.*.local.json
 
 # Standalone deployment copies produced by npm run build
 backend/cloudfunctions/orders/dispatch.js
+backend/cloudfunctions/admin/booking.js
 backend/cloudfunctions/*/fare.js
 backend/cloudfunctions/*/areas.js
 backend/cloudfunctions/*/quality.js
@@ -25,5 +26,4 @@ frontend/miniprogram/shared/
 frontend/miniprogram/assets/flower.png
 frontend/miniprogram/assets/logo.png
 frontend/miniprogram/assets/skyline.svg
-frontend/miniprogram/assets/holidays/
 frontend/miniprogram/assets/taxi.svg

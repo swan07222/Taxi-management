@@ -10,9 +10,11 @@ import {
   eligible,
   distance,
   dispatchRadius,
+  fail,
+  redispatchReasons,
 } from '../shared/domain/dispatch'
 import { photoKinds, type PhotoKind, type Expiry } from '../shared/domain/documents'
-import type { Profile } from '../shared/contracts/orders'
+import type { Application, Profile } from '../shared/contracts/orders'
 export const places: Place[] = [
   { name: '人民广场 · 南门', latitude: 42.9, longitude: 129.5 },
   { name: '市人民医院 · 正门', latitude: 42.904, longitude: 129.491 },
@@ -27,7 +29,9 @@ const key = 'jdl-demo-v3'
 const passenger = 'demo-rider'
 interface DemoState {
   verified: boolean
-  application: null | 'pending'
+  application: null | 'pending' | 'rejected'
+  // What the demo applicant last submitted, so the form can be filled again.
+  applied?: Application
   role: Role
   driver: Driver
   orders: Order[]
@@ -51,7 +55,13 @@ interface DemoState {
   }[]
   tickets?: { id: string; orderId: string; category: string; content: string; createdAt: number }[]
   declined?: number
+  // Seconds a call waits for a driver. Older saved demos lack it and use the default.
+  timeout?: number
+  // Calls a driver handed back for another driver, and the drivers each one is no longer offered to.
+  redispatched?: Record<string, boolean>
+  excluded?: Record<string, string[]>
 }
+const defaultTimeout = 300
 export interface DemoProfile {
   seats: number
   avatar: string
@@ -114,33 +124,65 @@ export function reset() {
 }
 export function call() {
   const state = load()
-  if (state.role !== 'passenger' || state.orders.some(active)) throw Error('已有进行中的叫车')
+  if (state.role !== 'passenger' || state.orders.some(active)) fail('已有进行中的叫车', 'ACTIVE_ORDER')
   const now = Date.now()
-  const o = newOrder('test-' + now, passenger, state.pickup, state.destination, now, 300)
+  const o = newOrder('test-' + now, passenger, state.pickup, state.destination, now, timeoutOf(state))
   state.orders = [o, ...state.orders.slice(0, 99)]
   save(state)
+}
+function timeoutOf(s: DemoState) {
+  return s.timeout && s.timeout > 0 ? s.timeout : defaultTimeout
 }
 export function act(id: string, event: EventName, reason = '') {
   const s = load(),
     o = s.orders[0]
-  if (!o || o.id !== id || !active(o)) throw Error('订单已结束')
-  const driver = s.role === 'driver' ? s.driver : null
-  const next = change(o, event, driver ? driver.id : passenger, driver, Date.now(), radius, reason)
+  if (!o || o.id !== id || !active(o)) fail('订单已结束', 'STATE_CHANGED')
+  const role = s.role === 'driver' ? s.driver : null
+  // The demo has no real GPS, so 已到达 is taken at the pickup instead of checking the distance.
+  const driver = role && event === 'arrive' ? { ...role, place: o.pickup } : role
+  const now = Date.now()
+  let next = change(o, event, driver ? driver.id : passenger, driver, now, radius, reason)
+  // A breakdown or a blocked road before boarding hands the call back for another driver.
+  if (
+    driver &&
+    next.status === 'cancelled' &&
+    (o.status === 'accepted' || o.status === 'arrived') &&
+    redispatchReasons.includes(reason)
+  ) {
+    next = {
+      ...o,
+      status: 'pending',
+      driverId: '',
+      acceptedAt: undefined,
+      arrivedAt: undefined,
+      expiresAt: now + timeoutOf(s) * 1000,
+    }
+    s.redispatched = { ...s.redispatched, [id]: true }
+    s.excluded = { ...s.excluded, [id]: [...(s.excluded?.[id] || []), driver.id] }
+  }
   s.orders[0] = next
   if (driver && next.status === 'accepted') s.driver.activeId = id
-  if (!active(next)) s.driver.activeId = ''
+  if (!active(next) || next.status === 'pending') s.driver.activeId = ''
   save(s)
 }
 export function offers(s: DemoState) {
   if (s.paused) return []
   return s.orders
-    .filter((o) => o.status === 'pending' && o.expiresAt > Date.now() && eligible(s.driver, o.pickup, radius))
+    .filter(
+      (o) =>
+        o.status === 'pending' &&
+        o.expiresAt > Date.now() &&
+        !s.excluded?.[o.id]?.includes(s.driver.id) &&
+        eligible(s.driver, o.pickup, radius),
+    )
     .sort((a, b) => distance(a.pickup, s.driver.place) - distance(b.pickup, s.driver.place))
 }
 export function today(s: DemoState) {
   const d = new Date().toDateString()
   return s.orders.filter((o) => o.completedAt && new Date(o.completedAt).toDateString() === d).length
 }
+// Preview and trial versions may show the demo; a published version never does. Builds made by
+// scripts/release.cjs set a cloud environment, which turns the demo off in every version.
 export function enabled() {
-  return wx.getAccountInfoSync().miniProgram.envVersion === 'develop'
+  return wx.getAccountInfoSync().miniProgram.envVersion !== 'release'
 }

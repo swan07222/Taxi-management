@@ -1,7 +1,7 @@
 // Passenger flow as an explicit state machine:
 //   idle -> calling -> matched -> arrived -> riding -> done
 //                \-> closed (cancelled or expired) -> idle
-import { message, request, subscribe, toast, watchOrder, codeOf } from '../../services/api'
+import { message, now, request, subscribeTrip, toast, watchOrder, codeOf } from '../../services/api'
 import { active, Place } from '../../shared/domain/dispatch'
 import type { Detail, Session, Spot } from '../../shared/contracts/orders'
 import { call } from '../../services/device'
@@ -29,6 +29,16 @@ export function phaseOf(order: Detail | null): Phase {
     default:
       return 'closed'
   }
+}
+// A trip remembered on this phone is reopened only to rate it, shortly after drop-off.
+const resumeWindow = 2 * 3600000
+export function resumable(order: Detail, at: number) {
+  return (
+    order.status === 'completed' &&
+    !order.rated &&
+    !!order.completedAt &&
+    at - order.completedAt < resumeWindow
+  )
 }
 export interface View {
   render(data: Record<string, unknown>): void
@@ -145,8 +155,10 @@ export class PassengerController {
       this.deadlineChecked = false
       this.recent = wx.getStorageSync(this.recentKey) || []
       const id = s.passengerOrder || wx.getStorageSync(this.lastKey)
+      // Reopening the app after a trip: the remembered one is not the trip already on screen.
+      const restoring = !s.passengerOrder && this.order?.id !== id
       if (id && !s.blocked) {
-        const order = await request('get', { id }).catch((e) => {
+        let order: Detail | null = await request('get', { id }).catch((e) => {
           // Only discard a local history pointer. A reservation reported by
           // login must be reconciled before allowing another booking.
           if (
@@ -158,6 +170,10 @@ export class PassengerController {
           return null
         })
         if (this.epoch.stale(token)) return
+        if (order && restoring && !resumable(order, now())) {
+          wx.removeStorageSync(this.lastKey)
+          order = null
+        }
         this.order = order
         if (order) {
           if (active(order)) this.watch(order)
@@ -359,7 +375,7 @@ export class PassengerController {
       destination = this.destination
     const token = this.epoch.current
     // The subscription prompt must stay inside the user's tap.
-    const subscribed = await subscribe()
+    const subscriptions = await subscribeTrip()
     if (this.epoch.stale(token)) return
     this.requestKey ||= Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     const note = this.note.trim().slice(0, 40)
@@ -367,7 +383,8 @@ export class PassengerController {
       requestId: this.requestKey,
       pickup,
       destination,
-      subscribed,
+      subscribed: subscriptions.includes('accepted'),
+      subscriptions,
       ...(note ? { note } : {}),
     })
     if (this.epoch.stale(token)) {
@@ -391,11 +408,11 @@ export class PassengerController {
     this.paint()
     this.poller.soon()
   }
-  async cancel() {
+  async cancel(reason = '') {
     if (!this.order) return
     const id = this.order.id
     const token = this.epoch.current
-    await request('cancel', { id })
+    await request('cancel', reason ? { id, reason } : { id })
     if (this.epoch.stale(token)) return
     this.stopWatch()
     const next = await request('get', { id })
@@ -442,10 +459,11 @@ export class PassengerController {
   // Tells staff before the phone dials 110: the alert carries the trip and the last position.
   async sos() {
     const location = await position(false).catch(() => undefined)
+    // Failures reach device.emergency, which retries and tells the passenger whether staff heard.
     await request('sos', {
       id: this.order && active(this.order) ? this.order.id : undefined,
       location,
-    }).catch(() => undefined)
+    })
   }
   async rate(stars: number, tags: string[], comment: string) {
     if (!this.order) return

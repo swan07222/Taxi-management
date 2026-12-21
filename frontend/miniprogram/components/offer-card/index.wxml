@@ -6,5 +6,5 @@
   <view wx:if="{{offer.estimate}}" class="t-s oc-estimate">全程约 {{offer.estimate}}</view>
   <view wx:if="{{offer.note}}" class="t-s muted wrap-text">乘客备注：{{offer.note}}</view>
  </view>
- <button class="btn btn-primary oc-grab" disabled="{{busy}}" aria-label="抢单，{{offer.pickup}}，{{offer.distance}}" bindtap="grab">{{offer.assigned?'接单':'抢单'}}</button>
+ <button class="btn btn-primary oc-grab" disabled="{{busy}}" aria-label="{{offer.assigned?'接单':'抢单'}}，{{offer.pickup}}，直线 {{offer.distance}}" bindtap="grab">{{offer.assigned?'接单':'抢单'}}</button>
 </view>

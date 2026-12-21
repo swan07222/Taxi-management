@@ -36,23 +36,36 @@ function reverse(location) {
     req.on('error', fail)
   })
 }
+// Subscription templates per passenger notice. Each template's field map names which value goes
+// in which template field, e.g. {"thing1":"pickup","phrase2":"status"}.
+const templates = {
+  accepted: ['ACCEPT_TEMPLATE_ID', 'ACCEPT_TEMPLATE_FIELDS'],
+  arrived: ['ARRIVE_TEMPLATE_ID', 'ARRIVE_TEMPLATE_FIELDS'],
+  closed: ['CLOSED_TEMPLATE_ID', 'CLOSED_TEMPLATE_FIELDS'],
+}
+const closedStatus = (order) =>
+  order.status === 'expired' ? '暂时无人接单' : order.cancelBy === 'admin' ? '平台已取消' : '司机已取消'
 // The caller has reserved a delivery attempt and loaded the current trip.
 // Never put the driver's own number in a message: only the order's masked number, if it has one.
-async function notify(cloud, order, d) {
-  const templateId = process.env.ACCEPT_TEMPLATE_ID
+async function notify(cloud, order, d, event = 'accepted') {
+  const [idKey, fieldsKey] = templates[event] || []
+  const templateId = idKey && process.env[idKey]
   check(templateId, '通知模板未配置', 'NOT_CONFIGURED')
   const values = {
-    name: d.name,
-    plate: d.plate,
+    name: d?.name || '',
+    plate: d?.plate || '',
     pickup: order.pickupAddress.slice(0, 20),
-    status: '司机已接单',
+    status:
+      event === 'accepted' ? '司机已接单' : event === 'arrived' ? '司机已到达上车点' : closedStatus(order),
     phone: order.privacyNumber || '',
+    reason: (order.reason || (order.status === 'expired' ? '附近暂无可接单司机' : '')).slice(0, 20),
   }
-  const fields = JSON.parse(process.env.ACCEPT_TEMPLATE_FIELDS || '{}')
+  const fields = JSON.parse(process.env[fieldsKey] || '{}')
   const data = {}
   for (const [key, field] of Object.entries(fields)) {
     check(Object.hasOwn(values, field))
-    if (field === 'phone' && !values.phone) continue
+    if ((field === 'phone' || field === 'name' || field === 'plate' || field === 'reason') && !values[field])
+      continue
     data[key] = { value: values[field] }
   }
   check(Object.keys(data).length > 0)

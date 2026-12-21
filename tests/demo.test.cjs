@@ -1,7 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const demo = require('../.test-build/services/demo')
-const { eligible, change, validPlace, newOrder, reasons } = require('../.test-build/shared/domain/dispatch')
+const {
+  eligible,
+  change,
+  validPlace,
+  newOrder,
+  redispatchReasons,
+} = require('../.test-build/shared/domain/dispatch')
 const storage = new Map()
 global.wx = {
   getStorageSync: (k) => structuredClone(storage.get(k)),
@@ -73,10 +79,40 @@ test('reason required for driver cancellation, retry retains both stops', () => 
   role('driver')
   demo.act(o.id, 'accept')
   assert.throws(() => demo.act(o.id, 'cancel'))
-  demo.act(o.id, 'cancel', reasons[0])
+  // 乘客要求取消 ends the call; a breakdown would hand it to another driver instead.
+  demo.act(o.id, 'cancel', '乘客要求取消')
   role('passenger')
   demo.call()
   assert.deepEqual(demo.load().orders[0].destination, demo.places[2])
+})
+test('a breakdown before boarding returns the call to pending for another driver', () => {
+  demo.call()
+  const o = demo.load().orders[0]
+  role('driver')
+  demo.act(o.id, 'accept')
+  demo.act(o.id, 'cancel', redispatchReasons[0])
+  const s = demo.load()
+  assert.equal(s.orders[0].status, 'pending')
+  assert.equal(s.orders[0].driverId, '')
+  assert.equal(s.driver.activeId, '')
+  assert.equal(s.redispatched[o.id], true)
+  // The driver who handed it back is not offered it again.
+  assert.deepEqual(demo.offers(s), [])
+})
+test('boarding needs 已到达 first, and the demo arrives without a GPS distance check', () => {
+  demo.call()
+  const o = demo.load().orders[0]
+  role('driver')
+  demo.act(o.id, 'accept')
+  assert.throws(() => demo.act(o.id, 'board'), { code: 'STATE_CHANGED' })
+  demo.act(o.id, 'arrive')
+  demo.act(o.id, 'board')
+  assert.equal(demo.load().orders[0].status, 'riding')
+})
+test('demo errors carry stable codes for the controllers', () => {
+  demo.call()
+  assert.throws(() => demo.call(), { code: 'ACTIVE_ORDER' })
+  assert.throws(() => demo.act('missing', 'accept'), { code: 'STATE_CHANGED' })
 })
 test('passenger cancellation frees the driver', () => {
   demo.call()
@@ -105,9 +141,25 @@ test('rejects invalid points and self-grabs', () => {
   assert.throws(() => newOrder('o', 'p', { ...p, name: '' }, null, 1, 300))
   assert.throws(() => change(newOrder('o', 'p', p, null, 1, 300), 'accept', 'p', d, 2, 2500))
 })
-test('demo restricted to development builds', () => {
+test('demo runs in preview and trial versions, never in a published one', () => {
   for (const envVersion of ['develop', 'release', 'trial']) {
     wx.getAccountInfoSync = () => ({ miniProgram: { envVersion } })
-    assert.equal(demo.enabled(), envVersion === 'develop')
+    assert.equal(demo.enabled(), envVersion !== 'release')
   }
+})
+test('the local adapter mirrors the server rules the screens depend on', async () => {
+  const { local } = require('../.test-build/services/local')
+  demo.call()
+  const o = demo.load().orders[0]
+  role('driver')
+  await local.request('accept', { id: o.id, location: demo.load().driver.place })
+  await assert.rejects(local.request('duty', { online: false }), { code: 'ACTIVE_ORDER' })
+  role('passenger')
+  const accepted = await local.request('get', { id: o.id })
+  assert.ok(accepted.freeCancelUntil > accepted.acceptedAt)
+  await local.request('cancel', { id: o.id, reason: '叫错地点' })
+  assert.equal(demo.load().orders[0].reason, '叫错地点')
+  await assert.rejects(local.request('contact', { id: o.id }), { code: 'STATE_CHANGED' })
+  assert.deepEqual(await local.request('sos', {}), { received: true })
+  assert.equal((await local.request('application', {})).status, 'none')
 })

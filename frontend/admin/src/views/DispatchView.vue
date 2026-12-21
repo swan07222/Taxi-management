@@ -3,7 +3,17 @@ import { computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { api, loggedIn } from '../api'
 import { beijingTime as time } from '../columns'
 import { signOut } from '../session'
-import { cluster, colors, labels, frame, streetMap, loadMap, type Snapshot, type Kind } from '../dispatch'
+import {
+  cluster,
+  colors,
+  labels,
+  frame,
+  normalize,
+  streetMap,
+  loadMap,
+  type Snapshot,
+  type Kind,
+} from '../dispatch'
 import DispatchList from '../components/DispatchList.vue'
 import DispatchSketch from '../components/DispatchSketch.vue'
 
@@ -78,7 +88,7 @@ async function refresh() {
     const next = await api<Snapshot>('dispatch', scoped.value && map ? { bounds: map.bounds() } : {})
     if (disposed || !loggedIn()) return
     const fit = !scoped.value && (!points.value.length || error.value)
-    data.value = next
+    data.value = normalize(next)
     error.value = false
     void render(fit)
   } catch {

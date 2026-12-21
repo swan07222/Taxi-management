@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { api, can } from '../api'
 import { onMounted, onUnmounted, ref } from 'vue'
-import { ArrowRightIcon, RefreshIcon, UserCheckedIcon, TaskTimeIcon } from 'tdesign-icons-vue-next'
+import {
+  ArrowRightIcon,
+  ErrorTriangleIcon,
+  RefreshIcon,
+  UserCheckedIcon,
+  TaskTimeIcon,
+} from 'tdesign-icons-vue-next'
 import { beijingTime } from '../columns'
-import { busy, run } from '../session'
+import { busy, run, sos } from '../session'
 import HolidayScene from '../components/HolidayScene.vue'
 const stats = ref<Record<string, number | null>>({})
 const current = {
@@ -81,6 +87,10 @@ onUnmounted(() => {
       </div>
     </div>
     <div class="queue">
+      <router-link v-if="can('alerts')" to="/alerts?kind=sos" :class="{ alert: sos }">
+        <ErrorTriangleIcon aria-hidden="true" />紧急求助待处理
+        <b>{{ sos.toLocaleString('zh-CN') }}</b><ArrowRightIcon aria-hidden="true" />
+      </router-link>
       <router-link v-if="can('applications')" to="/applications">
         <UserCheckedIcon aria-hidden="true" />待审核司机 <b>{{ value('pending') }}</b><ArrowRightIcon
           aria-hidden="true"

@@ -3,7 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type Row } from '../api'
 import { columns, display } from '../columns'
-import { confirmTwice } from '../confirm'
+import { askReason, confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
@@ -11,9 +11,19 @@ import DriverPapers from './DriverPapers.vue'
 
 // Drivers are never created here: they apply in the mini program. The phone comes from their SMS binding.
 const status = ref('')
-const { items, more, page, reload, load } = usePagedList('drivers', (): Record<string, string> =>
-  status.value ? { status: status.value } : {},
-)
+// Name, plate or phone; applied with 查询 so typing does not reload on every key.
+const keyword = ref('')
+let appliedKeyword = ''
+const { items, more, page, failed, total, reload, load } = usePagedList('drivers', () => {
+  const filter: Record<string, string> = {}
+  if (status.value) filter.status = status.value
+  if (appliedKeyword) filter.keyword = appliedKeyword
+  return filter
+})
+function search() {
+  appliedKeyword = keyword.value
+  void reload(0)
+}
 const header = columns.drivers!
 const dialog = ref<HTMLDialogElement>()
 const empty = { _id: '', name: '', plate: '', vehicleModel: '', seats: '' }
@@ -49,10 +59,14 @@ function saveRules() {
     await load(page.value)
   })
 }
-function ban(row: Row) {
-  const reason = window.prompt('封禁原因（司机可见）')?.trim()
+async function ban(row: Row) {
+  const reason = await askReason(`封禁 ${row.name}`, '封禁原因（司机可见）', {
+    message: '账号立即停止接单，手机号和车牌加入黑名单，不能再次申请。',
+    danger: true,
+    typed: true,
+    confirmText: '封禁',
+  })
   if (!reason) return
-  if (!confirmTwice(`封禁 ${row.name}？账号立即停止接单，手机号和车牌加入黑名单，不能再次申请。`)) return
   void run(async () => {
     await api('banDriver', { id: row._id, reason, confirmed: true })
     await load(page.value)
@@ -76,14 +90,21 @@ function save() {
     await load(page.value)
   })
 }
-function toggle(row: Row) {
+async function toggle(row: Row) {
   const enabled = row.status !== 'active'
-  if (
-    !window.confirm(`确认${row.status === 'banned' ? '解除封禁' : enabled ? '启用' : '停用'} ${row.name}？`)
-  )
-    return
-  const reason = enabled ? '' : window.prompt('请填写停用原因')?.trim()
-  if (!enabled && !reason) return
+  const verb = row.status === 'banned' ? '解除封禁' : enabled ? '启用' : '停用'
+  let reason = ''
+  if (enabled) {
+    if (!(await confirmOnce(`确认${verb} ${row.name}？`, { confirmText: verb }))) return
+  } else {
+    const typed = await askReason(`停用 ${row.name}`, '停用原因（司机可见）', {
+      message: '停用后该司机不能接单，可随时重新启用。',
+      danger: true,
+      confirmText: '停用',
+    })
+    if (!typed) return
+    reason = typed
+  }
   void run(async () => {
     await api('driverStatus', { id: row._id, enabled, reason })
     await load(page.value)
@@ -94,6 +115,15 @@ function toggle(row: Row) {
   <header>
     <h1>司机管理</h1>
     <div class="tools">
+      <form class="tools" role="search" @submit.prevent="search">
+        <input
+          v-model.trim="keyword"
+          aria-label="姓名、车牌或手机号"
+          placeholder="姓名 / 车牌 / 手机号"
+          maxlength="30"
+        />
+        <t-button :disabled="busy" type="submit">查询</t-button>
+      </form>
       <select v-model="status" aria-label="账号状态" @change="reload(0)">
         <option value="">全部</option>
         <option value="active">正常</option>
@@ -112,6 +142,8 @@ function toggle(row: Row) {
       :items="items"
       :page="page"
       :more="more"
+      :failed="failed"
+      :total="total"
       :text="(row, key) => display(row, key, 'drivers')"
       @go="reload"
     >
@@ -137,7 +169,7 @@ function toggle(row: Row) {
       </template>
     </RecordTable>
   </section>
-  <DriverPapers ref="papers" @changed="load(page)" />
+  <DriverPapers ref="papers" @changed="reload()" />
   <dialog ref="rulesDialog">
     <header>
       <h2>{{ rules.name }} · 派单设置</h2>

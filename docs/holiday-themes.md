@@ -1,6 +1,18 @@
 # Holiday artwork for 金达莱出行
 
-The [shared calendar](../shared/domain/holidays.ts) chooses one illustration using Beijing time. Both clients check it when shown and schedule a single refresh at the next Beijing midnight. The images live in [shared/assets/holidays](../shared/assets/holidays). Run `npm run build:wechat` after editing them. Vite publishes the same files with the staff site. No calendar service or changes to dispatch and pricing are needed.
+The [shared calendar](../shared/domain/holidays.ts) chooses one illustration using Beijing time. Both clients check it when shown and schedule a single refresh at the next Beijing midnight. Vite serves the [original images](../shared/assets/holidays) on the staff site. WeChat bundles [smaller offline copies](../frontend/miniprogram/assets/holidays). Neither client needs a calendar service.
+
+## Updating the artwork
+
+Keep the same filenames in both directories. When changing an original, run the following from the repository root to regenerate the Mini Program JPEGs. Sharp is optional for ordinary builds. The encoder uses a maximum width of 288 pixels and JPEG quality 60.
+
+```sh
+npm install --no-save --package-lock=false sharp@0.35.6
+node scripts/optimize-holidays.cjs
+npm run verify
+```
+
+Include the updated mobile copies in the same commit as the originals. If retiring a festival, remove its JPEG from both directories. The package tests check the filenames and the combined [image and audio budget](performance-baseline.md#mini-program-release-package).
 
 ## Gallery
 

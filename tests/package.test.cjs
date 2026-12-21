@@ -4,6 +4,37 @@ const fs = require('node:fs'),
   path = require('node:path')
 const { stage, publicConfig } = require('../scripts/release.cjs')
 const example = require('../deployment.example.json')
+
+// Count the media in all components and npm bundles too. Use the stricter decimal 200 KB.
+function checkMedia(root) {
+  let bytes = 0
+  function visit(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name)
+      if (entry.isDirectory() && entry.name !== 'node_modules') visit(file)
+      if (entry.isFile() && /\.(png|jpe?g|svg|gif|webp|bmp|mp3|wav|m4a|aac|ogg|flac)$/i.test(entry.name))
+        bytes += fs.statSync(file).size
+    }
+  }
+  visit(root)
+  assert.ok(bytes < 200000, root + ' contains ' + bytes + ' bytes of images and audio')
+  const assets = path.join(root, 'assets')
+  assert.ok(fs.statSync(path.join(assets, 'call.mp3')).size > 0)
+  assert.ok(!fs.existsSync(path.join(assets, 'call.wav')))
+  const photos = path.join(assets, 'holidays')
+  const originals = fs.readdirSync('shared/assets/holidays')
+  assert.deepEqual(fs.readdirSync(photos).sort(), originals.sort())
+  for (const name of originals) {
+    const jpeg = fs.readFileSync(path.join(photos, name))
+    assert.equal(jpeg.readUInt16BE(0), 0xffd8, name)
+    assert.equal(jpeg.readUInt16BE(jpeg.length - 2), 0xffd9, name)
+  }
+}
+
+test('DevTools project keeps all holiday art and the chime under the media budget', () => {
+  checkMedia(require('../project.config.json').miniprogramRoot)
+})
+
 test('WeChat development roots point to the mobile client and both cloud functions', () => {
   const config = require('../project.config.json')
   assert.equal(config.miniprogramRoot, 'frontend/miniprogram/')
@@ -132,8 +163,8 @@ test('isolated production package has no simulator, credentials or sample map', 
   assert.ok(manifest.requiredPrivateInfos.includes('startLocationUpdateBackground'))
   assert.equal(manifest.plugins.WechatSI.provider, 'wx069ba97219f66d99')
   assert.ok(read('config.ts').includes('"voice":true'))
-  const holidays = fs.readdirSync('shared/assets/holidays').map((name) => 'holidays/' + name)
-  for (const file of ['logo.png', 'flower.png', 'taxi.svg', 'skyline.svg', ...holidays])
+  checkMedia(root)
+  for (const file of ['logo.png', 'flower.png', 'taxi.svg', 'skyline.svg'])
     assert.deepEqual(
       fs.readFileSync(path.join(root, 'assets', file)),
       fs.readFileSync('shared/assets/' + file),

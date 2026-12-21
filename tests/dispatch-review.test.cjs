@@ -48,10 +48,12 @@ test('staff snapshot shows only available location data and hides expired calls 
   )
   assert.deepEqual(
     data.points.map((p) => p.kind),
-    ['free', 'busy', 'pending', 'arrived', 'accepted'],
+    // A driver on a break (presence online: false) still shows, greyed as paused.
+    ['free', 'busy', 'paused', 'pending', 'arrived', 'accepted'],
   )
+  assert.equal(data.points[2].paused, true)
   assert.equal(data.points[0].latitude, car.latitude)
-  assert.equal(data.points[2].longitude, pickup.longitude)
+  assert.equal(data.points[3].longitude, pickup.longitude)
   assert.equal(data.disconnected.length, 1)
   assert.equal(data.missing, 1)
   assert.equal(data.truncated, false)
@@ -143,7 +145,7 @@ test('slow speech falls back to a chime once and late callbacks stay silent', ()
     alerts.offers([{ id: 'one', text: '上车地点' }])
     timer()
     respond({ retcode: 0, filename: 'late.wav' })
-    assert.deepEqual(plays, ['/assets/call.wav'])
+    assert.deepEqual(plays, ['/assets/call.mp3'])
     alerts.offers([{ id: 'two', text: '另一个上车地点' }])
     alerts.quiet()
     respond({ retcode: 0, filename: 'cancelled.wav' })
@@ -154,7 +156,7 @@ test('slow speech falls back to a chime once and late callbacks stay silent', ()
     assert.deepEqual(plays.slice(1), ['square.wav', 'square.wav'])
     audioError()
     audioError()
-    assert.deepEqual(plays.slice(3), ['/assets/call.wav'])
+    assert.deepEqual(plays.slice(3), ['/assets/call.mp3'])
   } finally {
     alerts?.stop()
     config.voice = oldVoice

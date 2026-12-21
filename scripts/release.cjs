@@ -41,8 +41,19 @@ function publicConfig(input) {
     throw Error('Expected boolean configuration')
   if (input.driverTemplateId !== undefined && typeof input.driverTemplateId !== 'string')
     throw Error('Invalid driver template')
+  // Optional per-event passenger templates; 接单 falls back to templateId.
+  const given = input.templates ?? {}
+  if (typeof given !== 'object' || Array.isArray(given)) throw Error('Invalid templates')
+  const templates = Object.fromEntries(
+    ['accepted', 'arrived', 'closed'].map((event) => {
+      const id = given[event] ?? ''
+      if (typeof id !== 'string') throw Error('Invalid template for ' + event)
+      return [event, id.trim()]
+    }),
+  )
   return {
     driverTemplateId: input.driverTemplateId?.trim() || '',
+    templates,
     appId,
     environment,
     templateId,
@@ -54,9 +65,18 @@ function publicConfig(input) {
     termsVersion: termsVersion.trim(),
   }
 }
+// A failed check must not leave a half-built folder that looks like a release to upload.
 function stage(input, out) {
-  const config = publicConfig(input)
   if (fs.existsSync(out)) throw Error('Select an unused version directory')
+  try {
+    return fill(input, out)
+  } catch (error) {
+    fs.rmSync(out, { recursive: true, force: true })
+    throw error
+  }
+}
+function fill(input, out) {
+  const config = publicConfig(input)
   const project = standaloneProject()
   const client = path.join(out, project.miniprogramRoot)
   const put = (name, value) =>
@@ -81,7 +101,7 @@ function stage(input, out) {
     '.svg',
     '.png',
     '.jpg',
-    '.wav',
+    '.mp3',
   ])
   fs.cpSync(clientRoot, client, {
     recursive: true,

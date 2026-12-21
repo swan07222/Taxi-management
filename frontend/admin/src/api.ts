@@ -49,7 +49,7 @@ export type Area =
 // Every other action name is checked by the service against the account's role.
 export type Action = Area | (string & {})
 export type Row = { _id: string; [key: string]: string | number | boolean }
-export type List = { items: Row[]; more: boolean }
+export type List = { items: Row[]; more: boolean; total?: number }
 export async function api<T = unknown>(action: Action, body: Record<string, unknown> = {}): Promise<T> {
   if (!endpoint) throw Error('请先配置管理端服务地址')
   const session = token.value

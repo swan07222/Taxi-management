@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api } from '../api'
-import { toFen } from '../confirm'
+import { confirmOnce, toFen } from '../confirm'
 import { busy, run } from '../session'
 
 // 派单与计价: how calls reach drivers, and the fare rule. Areas can override both (区域与地图).
@@ -47,14 +47,19 @@ onMounted(() =>
     faq.value = r.faq
   }),
 )
-function save() {
+async function save() {
   const fen = Object.fromEntries(
     Object.entries(fare).map(([k, v]) => [
       k,
       (money as readonly string[]).includes(k) ? toFen(v) : Number(v),
     ]),
   )
-  if (!window.confirm('保存后新叫车立即按新规则派单和计价，进行中的行程不受影响。确认保存？')) return
+  if (
+    !(await confirmOnce('保存后新叫车立即按新规则派单和计价，进行中的行程不受影响。确认保存？', {
+      confirmText: '保存',
+    }))
+  )
+    return
   void run(async () => {
     await api('saveRules', { data: { dispatch, fare: fen, hotline: hotline.value, faq: faq.value } })
     void MessagePlugin.success('派单与计价规则已保存')

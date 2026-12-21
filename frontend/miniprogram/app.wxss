@@ -11,12 +11,14 @@ page {
   --secondary: #243a68;
   --info: #22548c;
   --success: #087343;
+  --success-tint: #dcf5e7;
   --warn: #925000;
   --danger: #b62e31;
   --danger-tint: #fff0ee;
   --disabled: #dde4e6;
   --disabled-ink: #54636b;
   --pickup: #d53019;
+  --on-pickup: #fff;
   --destination: #24579a;
   --plate: #173d80;
   --on-plate: #fff;
@@ -27,6 +29,8 @@ page {
   --border: #cbcbc6;
   --surface: #fff;
   --canvas: #f6f6f3;
+  /* The round logo keeps a white disc in both themes. */
+  --logo-bg: #fff;
   --scrim: rgba(9, 23, 36, 0.48);
   --pressed: #efefeb;
   --fs-s: 14px;
@@ -72,10 +76,12 @@ page {
   --brand-tint: #423817;
   --on-brand: #16160f;
   --pickup: #ff917d;
+  --on-pickup: #16160f;
   --destination: #9ccaff;
   --secondary: #c5d7fa;
   --info: #97c9ff;
   --success: #7adcad;
+  --success-tint: #173a2c;
   --danger: #ff9994;
   --danger-tint: #411e21;
   --warn: #ffd093;
@@ -86,6 +92,7 @@ page {
   --border: #495966;
   --surface: #15212c;
   --canvas: #0d1620;
+  --logo-bg: #fff;
   --scrim: rgba(0, 0, 0, 0.65);
   --pressed: #263846;
   --disabled: #30404c;

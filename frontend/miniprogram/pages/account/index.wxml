@@ -47,7 +47,7 @@
  <block wx:elif="{{page==='history'}}">
   <view class="group surface" wx:if="{{items.length}}">
    <button wx:for="{{items}}" wx:key="id" class="trip" data-id="{{item.id}}" bindtap="detailPage">
-    <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="is-status">{{item.label}}</text></view>
+    <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="tone-{{item.tone}}">{{item.label}}</text></view>
     <view class="address t-l row"><view class="route-stop"/><text class="grow">{{item.name}}</text></view>
     <view wx:if="{{item.end}}" class="address muted row wrap-text"><view class="route-stop route-end"/><text class="grow">{{item.end}}</text></view>
    </button>
@@ -69,6 +69,7 @@
    <view class="row between t-l"><text>合计</text><text class="num">{{fareTotal}} 元</text></view>
   </view>
   <view class="data-line muted t-s wrap-text">订单编号　<text selectable>{{detail.id}}</text></view>
+  <button wx:if="{{canContact}}" class="btn btn-outline contact-driver" disabled="{{busy}}" bindtap="contact"><app-icon name="call" size="19px" color="var(--ink)"/>联系司机（物品遗失）</button>
  </view>
  <view wx:elif="{{page==='guide'||page==='help'}}" class="group surface">
   <view wx:for="{{page==='guide'?steps:help}}" wx:key="title" class="step">

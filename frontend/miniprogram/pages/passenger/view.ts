@@ -19,6 +19,18 @@ export function waitingTimes(order: Detail) {
   const progress = Math.min(100, Math.round((left / total) * 100))
   return { remaining: mmss(left), progress, checking: left === 0 }
 }
+// What cancelling costs right now: free within the window after acceptance, otherwise it may count.
+export function cancelNotice(order: Detail | null, at: number) {
+  if (!order || order.status === 'pending') return '取消后需要重新叫车。'
+  const left = order.freeCancelUntil ? Math.ceil((order.freeCancelUntil - at) / 1000) : 0
+  return left > 0
+    ? '免费取消剩余 ' + mmss(left) + '。取消后，司机将无法继续接您。'
+    : '现在取消可能计入你的取消记录。'
+}
+// The driver of a finished trip stays reachable for a while, for lost items.
+export function canContact(order: Detail | null, at: number) {
+  return order?.status === 'completed' && !!order.contactUntil && at < order.contactUntil
+}
 const titles: Record<Phase, string> = {
   idle: '',
   calling: '等待司机接单',
@@ -100,6 +112,10 @@ export function present(input: {
     rated: !!order?.rated,
     complained: !!order?.complained,
     canShare: phase === 'matched' || phase === 'arrived' || phase === 'riding',
+    // SOS is offered only while a trip is under way, from the call to drop-off.
+    showSos: phase === 'calling' || phase === 'matched' || phase === 'arrived' || phase === 'riding',
+    redispatched: phase === 'calling' && !!order?.redispatched,
+    canContact: phase === 'done' && canContact(order, now()),
     reason: order?.reason && order.cancelBy === 'driver' ? order.reason : '',
     markers,
     points: start && d?.location ? cameraBounds(start, d.location) : [],

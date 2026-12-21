@@ -3,6 +3,8 @@ export const config = {
   appId: 'wx31df967ddb2b7027',
   environment: '',
   templateId: '',
+  // Passenger subscription templates by event. `accepted` falls back to templateId.
+  templates: { accepted: '', arrived: '', closed: '' },
   driverTemplateId: '',
   background: false,
   agreement: '',

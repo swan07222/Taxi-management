@@ -30,7 +30,7 @@
    <view class="pin-target" aria-hidden="true"/>
   </view>
   <view wx:if="{{phase==='calling'}}" class="pickup-pulse" aria-hidden="true"/>
-  <button class="map-button emergency center" aria-label="紧急求助" bindtap="sos">SOS</button>
+  <button wx:if="{{showSos}}" class="map-button emergency center" aria-label="紧急求助" bindtap="sos">SOS</button>
   <button wx:if="{{phase==='idle'&&!blocked}}" class="map-button locate center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="23px" color="var(--ink)"/></button>
  </view>
  <view class="tray {{phase==='idle'?'idle-tray':''}}">
@@ -56,8 +56,10 @@
      <text class="t-s muted">推荐上车点</text>
      <button wx:for="{{spots}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickSpot"><text class="ellipsis">{{item}}</text></button>
     </scroll-view>
-    <input wx:if="{{pickup}}" class="note-input t-s" maxlength="40" placeholder="给司机捎句话（选填），如：在南门等、带行李" value="{{note}}" bindinput="noteInput"/>
-    <scroll-view wx:if="{{recent.length}}" class="recent" scroll-x>
+    <input wx:if="{{pickup&&noteOpen}}" class="note-input t-s" maxlength="40" focus="{{noteOpen}}" aria-label="给司机捎句话" placeholder="给司机捎句话（选填），如：在南门等、带行李" value="{{note}}" bindinput="noteInput"/>
+    <button wx:elif="{{pickup}}" class="previous note-link t-s" bindtap="openNote">+ 给司机捎句话</button>
+    <!-- Small screens show the recommended spots or the recent places, not both. -->
+    <scroll-view wx:if="{{recent.length}}" class="recent {{spots.length?'recent-extra':''}}" scroll-x>
      <button wx:for="{{recent}}" wx:key="*this" class="previous t-s" data-index="{{index}}" bindtap="pickRecent"><app-icon name="time" size="16px" color="var(--ink-2)"/><text class="ellipsis">{{item}}</text></button>
     </scroll-view>
    </block>
@@ -67,6 +69,7 @@
      <text class="num t-xxl">{{remaining}}</text>
     </view>
     <view class="wait-bar" aria-hidden="true"><view class="wait-fill" style="width:{{progress}}%"/></view>
+    <view wx:if="{{redispatched}}" class="redispatch t-s" role="alert">原司机因故取消，正在为你重新派单</view>
     <view class="muted t-s">{{checking?'正在确认接单结果…':'超时后可重新叫车'}}</view>
     <view class="trip row t-l"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
     <view wx:if="{{destination}}" class="row wait-end muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{destination}}</text></view>
@@ -104,12 +107,12 @@
      <view class="muted t-s">请按合计金额向司机付款。对车费有疑问可以投诉。</view>
     </block>
     <view wx:if="{{!rated}}" class="rating">
-     <view class="row stars"><text wx:for="{{[1,2,3,4,5]}}" wx:key="*this" class="star {{item<=stars?'on':''}}" data-n="{{item}}" bindtap="star">★</text></view>
-     <view class="row tags"><button wx:for="{{ratingTags}}" wx:key="*this" class="previous t-s {{picked.indexOf(item)>=0?'picked':''}}" data-t="{{item}}" bindtap="tag">{{item}}</button></view>
-     <input class="note-input t-s" maxlength="100" placeholder="说说这次乘车（选填）" value="{{comment}}" bindinput="commentInput"/>
-     <button class="btn btn-outline" disabled="{{busy}}" bindtap="rate">提交评价</button>
+     <view class="row stars"><button wx:for="{{[1,2,3,4,5]}}" wx:key="*this" class="star center {{item<=stars?'on':''}}" aria-label="{{item}}星{{item===stars?'，已选':''}}" data-n="{{item}}" bindtap="star">★</button></view>
+     <view class="row tags"><button wx:for="{{ratingTags}}" wx:key="*this" class="previous t-s {{picked.indexOf(item)>=0?'picked':''}}" aria-label="{{item}}{{picked.indexOf(item)>=0?'，已选':''}}" data-t="{{item}}" bindtap="tag">{{item}}</button></view>
+     <input class="note-input t-s" maxlength="100" aria-label="评价内容" placeholder="说说这次乘车（选填）" value="{{comment}}" bindinput="commentInput"/>
     </view>
     <view wx:else class="muted t-s">已评价，感谢反馈</view>
+    <button wx:if="{{canContact}}" class="btn-text" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机（物品遗失）</button>
     <button wx:if="{{!complained}}" class="btn-text" bindtap="openComplaint">投诉司机或车费</button>
     <view wx:else class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
    </view>
@@ -131,6 +134,10 @@
     <button class="btn btn-primary grow" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机</button>
    </view>
    <button wx:elif="{{phase==='riding'}}" class="btn btn-primary" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机</button>
+   <view wx:elif="{{phase==='done'&&!rated&&stars>0}}" class="row pair">
+    <button class="btn-text" bindtap="home">返回首页</button>
+    <button class="btn btn-primary grow" disabled="{{busy}}" bindtap="rate">{{busy?'正在提交…':'提交评价'}}</button>
+   </view>
    <button wx:elif="{{phase==='done'}}" class="btn btn-primary" bindtap="home">返回首页</button>
    <view wx:else class="row pair">
     <button class="btn-text" disabled="{{busy}}" bindtap="home">更改地点</button>

@@ -12,7 +12,7 @@ const { acceptance } = require('./terms')
 const { login, acceptTerms, bindPhone } = require('./session')
 const { deleteAccount } = require('./deletion')
 const { sweep } = require('./maintenance')
-const { apply } = require('./drivers')
+const { apply, application } = require('./drivers')
 const { profile, updateProfile, requestChange } = require('./profile')
 const { sendCode } = require('./sms')
 const { duty, report, nearby, driverAlert, pause } = require('./fleet')
@@ -39,6 +39,7 @@ const uniqueRules = {
   one_appeal: '已提交申诉，请勿重复提交',
   one_passenger_booking: '已有进行中的叫车，请刷新',
   decline_once: '已拒单',
+  users_phone: '该手机号已绑定其他账号',
 }
 function businessError(error) {
   if (error?.code !== '23505' || !Object.hasOwn(uniqueRules, error.constraint)) return error
@@ -65,6 +66,8 @@ async function perform(db, uid, input, wechat, sms) {
       return bindPhone(db, uid, input)
     case 'apply':
       return apply(db, uid, input)
+    case 'application':
+      return application(db, uid)
     case 'profile':
       return profile(db, uid)
     case 'updateProfile':
@@ -121,15 +124,17 @@ async function perform(db, uid, input, wechat, sms) {
         const view = await db.runTransaction((repo) => handle(repo, uid, input), { readOnly: true })
         if (view) return view
       }
-      /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean }} */
+      /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean, redispatched?: boolean }} */
       const response = await db.runTransaction((repo) => handle(repo, uid, input))
-      if (input.action === 'create' && response.status === 'pending') {
+      // A new call, or one a driver handed back: wake drivers who subscribed to nearby calls.
+      if ((input.action === 'create' || response.redispatched) && response.status === 'pending') {
         try {
           await alertDrivers(wechat, db, response.id)
         } catch {
           log('warn', { event: 'driver.alert.failed', order: response.id })
         }
       }
+      delete response.redispatched
       if (response.notify) {
         delete response.notify
         try {

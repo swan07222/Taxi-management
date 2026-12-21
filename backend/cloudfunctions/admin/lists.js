@@ -4,6 +4,7 @@ const { requireValue, value, mask, orderView, filters } = require('./policy')
 const { redact } = require('./operations')
 const { log } = require('./audit')
 const { expiryNote } = require('./documents')
+const { normalizePlate } = require('./vehicle')
 
 // Fetch only the columns needed for projection, redaction and the next cursor.
 const fields = {
@@ -44,6 +45,14 @@ const fields = {
   ],
   feedback: ['_id', 'createdAt', 'content', 'handled'],
   adminLogs: ['_id', 'createdAt', 'adminId', 'action', 'target', 'detail'],
+}
+/** @param {unknown} keyword */
+function keywordQuery(keyword) {
+  const k = value(keyword, 30).replace(/\s+/g, '')
+  if (/^1\d{10}$/.test(k)) return { phone: k }
+  const plate = normalizePlate(k)
+  if (plate && /\d/.test(k)) return { plate }
+  return { name: k }
 }
 /**
  * @param {*} db
@@ -94,6 +103,8 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
     query = { status: filter.status }
   }
   if (table === 'drivers' && filter.areaId) query = { ...query, areaId: value(filter.areaId, 100) }
+  // 姓名 / 车牌 / 手机号 search: an exact match on whichever the keyword looks like.
+  if (table === 'drivers' && filter.keyword) query = { ...query, ...keywordQuery(filter.keyword) }
   // A role limited to some areas sees only their orders and drivers.
   if (scope.length && (table === 'orders' || table === 'drivers')) {
     const c = db.command
@@ -226,7 +237,9 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
         return { ...row, detail: redact(row.detail) }
     }
   })
-  return { items, more: data.length === limit }
+  // Pages counted by offset know their total; the 证件到期 scan and export pages do not.
+  const total = expiring || exporting ? undefined : await db.count(table, query)
+  return { items, more: data.length === limit, ...(total === undefined ? {} : { total }) }
 }
 
 module.exports = { list }

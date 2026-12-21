@@ -1,8 +1,8 @@
 <view wx:if="{{show}}" class="as-screen" catchtap="close">
  <view class="as-sheet enter" catchtap="noop">
   <view class="row between"><text class="t-xl">{{title}}</text><button class="nav-action" bindtap="close">返回</button></view>
-  <view class="t-s muted">取消后将通知乘客，您将继续听单。</view>
+  <view wx:if="{{hint}}" class="t-s muted">{{hint}}</view>
   <button wx:for="{{options}}" wx:key="*this" class="as-option row between {{index===selected?'link':''}}" data-i="{{index}}" aria-label="{{item}}{{selected===index?'，已选中':''}}" bindtap="pick">{{item}}<view class="as-radio {{index===selected?'as-selected':''}}"/></button>
-  <button class="btn as-confirm" disabled="{{selected===-1||busy}}" bindtap="confirm">确认取消订单</button>
+  <button class="btn as-confirm" disabled="{{selected===-1||busy}}" bindtap="confirm">{{confirmText}}</button>
  </view>
 </view>

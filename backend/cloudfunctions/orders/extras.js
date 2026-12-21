@@ -11,12 +11,18 @@ const { place } = require('./model')
 const { raise } = require('./scores')
 const privacy = require('./privacy')
 
-// Who may reach whom on this order: the passenger and the assigned driver, while it is open.
-async function parties(repo, uid, id) {
+// Masked contact after drop-off, for lost items. Only the passenger may call; the driver may not
+// reach a former passenger.
+const afterTripMs = 24 * 3600000
+// Who may reach whom on this order: the passenger and the assigned driver while it is open, and
+// the passenger for a day after a completed trip.
+async function parties(repo, uid, id, now = Date.now()) {
   const order = await repo.read('orders', id)
-  check(order && active(order) && order.driverId, '订单已结束', 'STATE_CHANGED')
+  const passenger = order?.passengerOpenid === uid
+  const recent =
+    passenger && order.status === 'completed' && order.completedAt + afterTripMs > now && !!order.driverId
+  check(order && (active(order) || recent) && order.driverId, '订单已结束', 'STATE_CHANGED')
   const driver = await repo.read('drivers', order.driverId)
-  const passenger = order.passengerOpenid === uid
   check(passenger || driver?.boundOpenid === uid, '无权执行该操作')
   return { order, driver, passenger }
 }
@@ -29,7 +35,7 @@ async function contact(db, uid, input) {
   const masked = privacy.configured()
   let claim = 0
   const first = await transact(db, async (repo, now) => {
-    const found = await parties(repo, uid, input.id)
+    const found = await parties(repo, uid, input.id, now)
     if (masked && !found.order.privacyNumber && now - claimOf(found.order) > claimMs) {
       claim = now
       await repo.update('orders', found.order._id, { privacyBinding: 'claim:' + now })
@@ -40,7 +46,7 @@ async function contact(db, uid, input) {
   if (claim) binding = await privacy.bind(first.order._id, first.order.passengerPhone, first.driver.phone)
   else if (masked && !first.order.privacyNumber) await settled(db, input.id)
   const outcome = await transact(db, async (repo, now) => {
-    const { order, driver, passenger } = await parties(repo, uid, input.id)
+    const { order, driver, passenger } = await parties(repo, uid, input.id, now)
     // Record the attempt even when no number can be given: it is evidence for cancellation fault.
     const patch = {
       contacts: [
@@ -146,7 +152,7 @@ async function sos(db, uid, input) {
           : ''),
       createdAt: now,
     })
-    return { reporter }
+    return { received: true, reporter }
   })
 }
 async function nickname(db, uid, input) {

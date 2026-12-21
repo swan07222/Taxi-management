@@ -1,6 +1,7 @@
 const { transact } = require('./repository')
 const { decode, expire } = require('./model')
 const { finishDeletion } = require('./deletion')
+const { watchTrips } = require('./trips')
 
 // A bounded bulk sweep handles bursts without one transaction per passenger.
 // Use individual transactions for isolation if a bad row causes a batch to fail.
@@ -112,6 +113,13 @@ async function sweep(db) {
       cleanupFailed++
     }
   }
-  return { ...result, cleanupFailed }
+  let watched = { silentTrips: 0 }
+  try {
+    watched = await watchTrips(db, transact)
+  } catch (error) {
+    cleanupFailed++
+    console.error(JSON.stringify({ event: 'watch.failed', code: error?.code || error?.name }))
+  }
+  return { ...result, cleanupFailed, ...watched }
 }
 module.exports = { sweep }

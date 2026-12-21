@@ -1,13 +1,15 @@
 <page-meta page-style="{{font}}"/>
 <view wx:if="{{!ready}}" class="state">
- <view class="muted">{{error||'正在加载…'}}</view>
- <button wx:if="{{error}}" class="btn btn-outline" bindtap="load">重试</button>
+ <view class="t-xl">{{error?'暂时无法加载':'帮助与客服'}}</view>
+ <view class="muted">{{error||'正在加载常见问题…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
+ <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
 <view wx:else class="help">
  <view class="group surface">
   <view class="menu t-l">常见问题</view>
-  <view wx:for="{{faq}}" wx:key="q" class="faq" data-i="{{index}}" bindtap="toggle">
-   <view class="row between"><text class="grow">{{item.q}}</text><text class="muted">{{open===index?'收起':'展开'}}</text></view>
+  <view wx:for="{{faq}}" wx:key="q" class="faq" aria-role="button" aria-expanded="{{open===index}}" data-i="{{index}}" bindtap="toggle">
+   <view class="row between"><text class="grow">{{item.q}}</text><text class="muted" aria-hidden="true">{{open===index?'收起':'展开'}}</text></view>
    <view wx:if="{{open===index}}" class="muted t-s wrap-text answer">{{item.a}}</view>
   </view>
   <view wx:if="{{!faq.length}}" class="menu muted">暂无常见问题</view>

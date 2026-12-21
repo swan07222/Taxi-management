@@ -1,6 +1,8 @@
 import { typeScale, driverTheme, paintChrome } from '../../services/display'
-import type { Detail, Session } from '../../shared/contracts/orders'
-import { request, simulator, toast, message } from '../../services/api'
+import type { Detail, History, Session } from '../../shared/contracts/orders'
+import { request, simulator, toast, message, now } from '../../services/api'
+import { call } from '../../services/device'
+import { canContact } from '../passenger/view'
 import { config } from '../../config'
 import { labels } from '../../shared/domain/dispatch'
 import { yuan } from '../../shared/domain/fare'
@@ -17,12 +19,32 @@ const sections: Record<string, string> = {
   service: '服务协议',
   privacy: '隐私政策',
 }
+// How each trip reads in the history list: finished well, ended without a ride, or under complaint.
+function tone(o: History & { complained?: boolean }) {
+  if (o.complained) return 'danger'
+  if (o.status === 'completed') return 'success'
+  if (o.status === 'cancelled' || o.status === 'expired') return 'muted'
+  return 'active'
+}
 const passengerHelp = [
   { title: '在哪里上车？', text: '拖动地图对准上车点，也可以点「更改」搜索地点。目的地可不填。' },
   { title: '如何联系司机？', text: '接单后点「联系司机」。上车前请核对车牌号。' },
   { title: '一直没有司机接单怎么办？', text: '本次叫车超时后可更改上车点或重新叫车。' },
-  { title: '紧急情况怎么办？', text: '点地图上的 SOS，核对当前位置后确认拨打 110。' },
+  {
+    title: '紧急情况怎么办？',
+    text: '叫车后到下车前，地图上会显示 SOS。点按后可选择通知平台并拨打 110，或仅通知平台。',
+  },
+  { title: '物品遗落在车上怎么办？', text: '下车后 24 小时内，在「我的行程」打开这次行程，点「联系司机」。' },
 ]
+// Device preferences live in storage and can change on other pages, so read them on every show.
+function preferences() {
+  return {
+    navMode: (wx.getStorageSync('nav-mode') || 'map') as string,
+    voice: wx.getStorageSync('driver-sound') !== false,
+    notify: wx.getStorageSync('notify-off') !== true,
+    holidayEnabled: wx.getStorageSync('holiday-off') !== true,
+  }
+}
 Page({
   data: {
     font: typeScale(),
@@ -35,10 +57,8 @@ Page({
     fareLines: [] as { label: string; amount: string }[],
     fareTotal: '',
     tripText: '',
-    navMode: wx.getStorageSync('nav-mode') || 'map',
-    voice: wx.getStorageSync('driver-sound') !== false,
-    notify: wx.getStorageSync('notify-off') !== true,
-    holidayEnabled: wx.getStorageSync('holiday-off') !== true,
+    canContact: false,
+    ...preferences(),
     showGreeting: false,
     driverDark: false,
     autoNight: false,
@@ -69,7 +89,15 @@ Page({
         ? '本地演示仅用于体验叫车流程。演示数据保存在本机，不会向真实司机派单。'
         : '协议暂时无法加载，请稍后重试。'),
     steps: driverSteps,
-    items: [] as { createdAt: number; id: string; name: string; label: string; time: string; end: string }[],
+    items: [] as {
+      createdAt: number
+      id: string
+      name: string
+      label: string
+      tone: string
+      time: string
+      end: string
+    }[],
   },
   onLoad({ page, id }) {
     const section = page && Object.prototype.hasOwnProperty.call(sections, page) ? page : ''
@@ -77,6 +105,7 @@ Page({
     wx.setNavigationBarTitle({ title: sections[section] || '我的' })
   },
   onShow() {
+    this.setData(preferences())
     if (!this.data.ready || !this.data.page) void this.load()
   },
   async load() {
@@ -93,6 +122,7 @@ Page({
           detail,
           detailTime: new Date(detail.createdAt).toLocaleString('zh-CN'),
           detailStatus: labels[detail.status],
+          canContact: canContact(detail, now()),
           fareLines: detail.trip
             ? detail.trip.fare.lines.map((l) => ({ label: l.label, amount: yuan(l.amount) }))
             : [],
@@ -151,6 +181,22 @@ Page({
     wx.navigateTo({
       url: '/pages/account/index?page=detail&id=' + encodeURIComponent(e.currentTarget.dataset.id),
     })
+  },
+  // 联系司机 after drop-off, for a day, mainly for things left in the car.
+  async contact() {
+    const detail = this.data.detail
+    if (!detail || this.data.busy) return
+    this.setData({ busy: true })
+    try {
+      const { phone, masked } = await request('contact', { id: detail.id })
+      if (masked) toast('已为你分配隐私号，通话可能被录音')
+      call(phone)
+    } catch (e) {
+      toast(message(e))
+      if (!canContact(detail, now())) this.setData({ canContact: false })
+    } finally {
+      this.setData({ busy: false })
+    }
   },
   setTheme(preference: 'light' | 'dark' | 'auto') {
     wx.setStorageSync('driver-theme', preference)
@@ -220,6 +266,7 @@ Page({
             createdAt: o.createdAt,
             name: o.pickupAddress,
             label: labels[o.status],
+            tone: tone(o),
             time: new Date(o.createdAt).toLocaleString('zh-CN'),
             end: o.destinationAddress || '',
           })),
@@ -267,7 +314,7 @@ Page({
     const first = await wx.showModal({
       title: '注销账号',
       content:
-        '注销后将删除您的手机号绑定、司机资料和反馈记录，且无法恢复。历史行程只保留不含个人信息的记录。',
+        '注销后将删除您的手机号绑定、司机资料，以及您写下的反馈、评价和投诉内容，且无法恢复。历史行程只保留费用和大致地点，不含个人信息。',
       confirmText: '继续注销',
       confirmColor: '#c4342b',
     })

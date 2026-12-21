@@ -4,7 +4,24 @@ Measured 2026-12-21 on the development workstation (Windows 11, Node 24.15, Post
 
 ## Mini Program release package
 
-Staged with `stage()` from `scripts/release.cjs` using `deployment.example.json` (production layout, no simulator).
+Staged with `stage()` from `scripts/release.cjs` using a test configuration (production layout, no simulator). The media totals below count the files in both the development tree and the staged release, excluding `node_modules`.
+
+| Media | Before compression, bytes | After compression, bytes |
+| --- | ---: | ---: |
+| 16 holiday JPEGs | 471,642 | 109,791 |
+| Driver chime | 184,966 | 21,516 |
+| PNG and SVG artwork | 52,067 | 52,067 |
+| **Total** | **708,675** | **183,374** |
+
+The staged Mini Program contains 635,952 source bytes with voice and background delivery enabled. `tests/package.test.cjs` checks both trees against a 200,000-byte media budget. The release script also checks the 2,000,000-byte total source budget.
+
+The [holiday artwork guide](holiday-themes.md#updating-the-artwork) explains how to regenerate the offline JPEGs. The original chime stays outside the release in `shared/media/call.wav`. To regenerate the MP3 after changing the source, run the following and confirm playback on a driver device.
+
+```sh
+ffmpeg -i shared/media/call.wav -map_metadata -1 -c:a libmp3lame -b:a 40k frontend/miniprogram/assets/call.mp3
+```
+
+### Historical measurements before holiday artwork
 
 | Part | Bytes | Share |
 | --- | ---: | ---: |
@@ -16,8 +33,6 @@ Staged with `stage()` from `scripts/release.cjs` using `deployment.example.json`
 | `shared/domain` | 26,926 | 4% |
 | `assets/logo.png` | 23,673 | 3% |
 | `pages/account` | 21,546 | 3% |
-
-WeChat's main-package limit is 2 MB; `tests/package.test.cjs` fails the build above that. The alert sound is uncompressed PCM. Re-encoding it (for example to a short MP3 or AAC, both supported by `InnerAudioContext`) would likely cut a quarter of the package. Test that the sound still plays from the background before changing it.
 
 ## Staff console bundle
 

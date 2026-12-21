@@ -210,6 +210,29 @@ async function inspect(db, url, folder) {
     await assert.rejects(handleAdmin(staff, auth, { action: 'exportOrders' }), { status: 403 })
     console.log('PASS read and write permissions rechecked after live role change')
     console.log('PASS independent service logins and restricted grants')
+    // Reference tables a role may only read must still be readable inside its transactions,
+    // and staff must be able to blacklist without UPDATE on the blacklist.
+    const owner =
+      'Bearer ' +
+      (await handleAdmin(staff, '', { action: 'login', username: 'ops', password: 'local' })).token
+    await orders.runTransaction((tx) => tx.read('areas', 'missing'))
+    await staff.runTransaction((tx) => tx.read('blacklist', 'missing'))
+    await handleAdmin(staff, owner, {
+      action: 'saveBlacklist',
+      kind: 'plate',
+      value: '吉H12345',
+      reason: '测试',
+    })
+    await handleAdmin(staff, owner, {
+      action: 'saveBlacklist',
+      kind: 'plate',
+      value: '吉H12345',
+      reason: '测试',
+    })
+    assert.equal((await db.find('blacklist', {})).length, 1)
+    await handleAdmin(staff, owner, { action: 'removeBlacklist', id: 'plate:吉H12345', confirmed: true })
+    assert.equal((await db.find('blacklist', {})).length, 0)
+    console.log('PASS read-only reference tables and blacklist writes under service roles')
     const held = await Promise.all(Array.from({ length: 4 }, () => orders.pool.connect()))
     const waiting = Array.from({ length: 64 }, () => orders.read('settings', 'default'))
     try {
@@ -407,6 +430,18 @@ async function workflows(db, staff, relay) {
     assert.equal((await admin('exportOrders')).items.length, 2)
     const next = await call('u0', 'create', { ...book, requestId: 'booking-002' })
     await call(winner, 'accept', { id: next.id, location: pickup })
+    // Staff 改派 and 延长等待 run under the jdl_admin column grants.
+    await admin('requeueOrder', { id: next.id, reason: '司机联系不上', confirmed: true })
+    assert.equal((await db.read('orders', next.id)).status, 'pending')
+    await admin('extendOrder', { id: next.id, minutes: 2 })
+    await assert.rejects(call(winner, 'accept', { id: next.id, location: pickup }))
+    const loser = winner === 'u2' ? 'u3' : 'u2'
+    await call(loser, 'duty', { online: true, location: pickup })
+    await admin('assignOrder', { id: next.id, driverId: (await db.read('users', loser)).driverId })
+    await call(loser, 'accept', { id: next.id, location: pickup })
+    assert.equal(await db.silentTrips(Date.now(), 10).then((ids) => ids.includes(next.id)), false)
+    assert.ok(Array.isArray(await db.unassignedCalls(Date.now(), Date.now(), 10)))
+    assert.equal(typeof (await db.queueClosedNotices(Date.now(), 3600000)), 'number')
     await db.update('orders', next.id, { acceptedAt: Date.now() - 31 * 60000 })
     assert.equal(
       (
@@ -417,7 +452,7 @@ async function workflows(db, staff, relay) {
       ).items.length,
       1,
     )
-    const assigned = await open(ticket({ action: 'get' }, await call(winner, 'get', { id: next.id }), secret))
+    const assigned = await open(ticket({ action: 'get' }, await call(loser, 'get', { id: next.id }), secret))
     const cancelled = once(assigned, 'message', { signal: AbortSignal.timeout(8000) })
     await admin('resolvePickup', { id: next.id, expectedStatus: 'accepted', reason: '双方确认' })
     assert.equal(String((await cancelled)[0]), 'change')
@@ -435,10 +470,19 @@ async function workflows(db, staff, relay) {
     await db.set('feedback', 'other', { openid: 'u0', content: 'other', createdAt: 1 })
     await db.anonymize('feedback', ['other'], 'u1')
     assert.equal((await db.read('feedback', 'other')).openid, 'u0')
+    await db.update('orders', last.id, { note: '南门等', shareToken: 'share-secret' })
     await call('u1', 'deleteAccount')
-    assert.equal(await db.count('feedback', { openid: '', content: 'kept' }), 41)
-    assert.equal((await db.read('orders', last.id)).passengerPhone, '')
+    // What the person wrote is erased with the account; the rows stay for staff history.
+    assert.equal(await db.count('feedback', { openid: '', content: '已注销' }), 42)
+    const scrubbed = await db.read('orders', last.id)
+    assert.equal(scrubbed.passengerPhone, '')
+    assert.ok(!scrubbed.note)
+    assert.ok(!scrubbed.shareToken)
+    assert.equal(scrubbed.pickupAddress, '已注销')
+    assert.equal(scrubbed.pickup.latitude, Math.round(pickup.latitude * 100) / 100)
     assert.equal(await db.read('users', 'u1'), null)
+    // The deletion is logged outside backups so a restore can erase the account again.
+    assert.ok((await db.find('deletionLog', { _id: 'u1' }, { limit: 1 })).length)
     // Exercise concurrent writes through the production handler and a bounded pool.
     const users = Array.from({ length: 32 }, (_, i) => 'load' + i)
     await db.pool.query(`INSERT INTO jdl.users (_id,status,phone,"createdAt","acceptedAt","termsVersion")

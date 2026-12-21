@@ -21,7 +21,7 @@ const filters = reactive({
   to: '',
 })
 let applied = { ...filters }
-const { items, more, page, reload, load } = usePagedList('orders', () =>
+const { items, more, page, failed, total, reload, load } = usePagedList('orders', () =>
   Object.fromEntries(Object.entries(applied).filter(([, v]) => v)),
 )
 // Show the driver's name and plate; the raw id stays in exports and the detail dialog.
@@ -117,6 +117,8 @@ function download() {
       :items="items"
       :page="page"
       :more="more"
+      :failed="failed"
+      :total="total"
       :text="(row, key) => display(row, key)"
       @go="reload"
     >

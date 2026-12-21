@@ -18,7 +18,8 @@ function snapshot(drivers, orders, now) {
     disconnected = []
   let missing = 0
   for (const d of drivers.slice(0, limit)) {
-    if (!d.online || d.status !== 'active' || !d.lastSeenAt) continue
+    // Presence rows exist only while on duty; online is false during a break (暂停接单).
+    if (d.status !== 'active' || !d.lastSeenAt) continue
     if (d.lastSeenAt < now - leaseMs) {
       if (d.lastSeenAt >= now - 600000) disconnected.push({ plate: d.plate, lastSeenAt: d.lastSeenAt })
       continue
@@ -28,7 +29,8 @@ function snapshot(drivers, orders, now) {
       missing++
       continue
     }
-    points.push({ ...p, kind: d.activeOrderId ? 'busy' : 'free', label: d.plate, time: d.lastSeenAt })
+    const kind = d.activeOrderId ? 'busy' : d.online ? 'free' : 'paused'
+    points.push({ ...p, kind, paused: kind === 'paused', label: d.plate, time: d.lastSeenAt })
   }
   for (const order of orders.slice(0, limit)) {
     if (!['pending', 'accepted', 'arrived', 'riding'].includes(order.status)) continue
@@ -69,13 +71,24 @@ async function dispatch(db, now, bounds, scope = []) {
     { status: 'riding' },
   ])
   const active = scope.length ? c.and([calls, { areaId: c.in(scope) }]) : calls
+  // Presence rows carry no area. For a limited role, pick its on-duty drivers first so drivers
+  // of other areas cannot fill the page and hide them. Off-duty, disabled and deleted drivers
+  // have no presence, so they are left out of the lookup.
+  const mine = scope.length
+    ? await db.find(
+        'drivers',
+        { areaId: c.in(scope), status: 'active', online: true },
+        { fields: ['_id'], sort: [['_id', 'asc']], limit: 2000 },
+      )
+    : null
+  if (mine && !mine.length) return snapshot([], await activeOrders(), now)
   const [drivers, orders] = await Promise.all([
     db.find(
       'driverPresence',
       {
         status: 'active',
-        online: true,
         lastSeenAt: c.gte(now - 600000),
+        ...(mine ? { _id: c.in(mine.map((d) => d._id)) } : {}),
         ...(area ? { location: area } : {}),
       },
       {
@@ -84,27 +97,15 @@ async function dispatch(db, now, bounds, scope = []) {
         limit: limit + 1,
       },
     ),
-    db.find('orders', area ? c.and([active, { pickup: area }]) : active, {
+    activeOrders(),
+  ])
+  return snapshot(drivers, orders, now)
+  function activeOrders() {
+    return db.find('orders', area ? c.and([active, { pickup: area }]) : active, {
       fields: ['status', 'pickup', 'pickupAddress', 'createdAt', 'expiresAt'],
       sort: [['createdAt', 'desc']],
       limit: limit + 1,
-    }),
-  ])
-  if (!scope.length) return snapshot(drivers, orders, now)
-  // Presence rows carry no area: keep the drivers whose record is in one of the role's areas.
-  const ids = drivers.map((d) => d._id)
-  const mine = ids.length
-    ? await db.find(
-        'drivers',
-        { _id: c.in(ids), areaId: c.in(scope) },
-        { fields: ['_id'], limit: ids.length },
-      )
-    : []
-  const keep = new Set(mine.map((d) => d._id))
-  return snapshot(
-    drivers.filter((d) => keep.has(d._id)),
-    orders,
-    now,
-  )
+    })
+  }
 }
 module.exports = { dispatch, snapshot, viewport }

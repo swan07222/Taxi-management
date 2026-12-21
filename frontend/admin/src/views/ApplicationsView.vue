@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type Row } from '../api'
 import { columns, display } from '../columns'
@@ -9,21 +9,61 @@ import RecordTable from './RecordTable.vue'
 import DriverPapers from './DriverPapers.vue'
 
 // Drivers apply from the mini program after binding a phone; operators only approve or reject.
-const { items, more, page, reload, load } = usePagedList('applications')
+// Name, plate or phone, applied with 查询.
+const keyword = ref('')
+let appliedKeyword = ''
+const { items, more, page, failed, total, reload, load } = usePagedList(
+  'applications',
+  (): Record<string, string> => (appliedKeyword ? { keyword: appliedKeyword } : {}),
+)
+function search() {
+  appliedKeyword = keyword.value
+  void reload(0)
+}
 const header = columns.applications!
 const dialog = ref<HTMLDialogElement>()
 const target = ref<Row>()
 const reason = ref('')
 const papers = ref<InstanceType<typeof DriverPapers>>()
 onMounted(() => reload(0))
-function approve(row: Row) {
-  if (!window.confirm(`通过 ${row.name}（${row.plate}）的司机申请？`)) return
+// Approval confirms in a dialog that can also assign the driver's service area.
+type Applicant = { _id: string; name: unknown; plate: unknown; areas?: { id: string; name: string }[] }
+const approveDialog = ref<HTMLDialogElement>()
+const approval = reactive({
+  id: '',
+  name: '',
+  plate: '',
+  areaId: '',
+  areas: [] as { id: string; name: string }[],
+})
+function approve(row: Applicant) {
   void run(async () => {
-    await api('reviewDriver', { id: row._id, approve: true })
+    const areas =
+      row.areas ??
+      (await api<{ areas?: { id: string; name: string }[] }>('applicantDetail', { id: row._id })).areas
+    Object.assign(approval, {
+      id: row._id,
+      name: String(row.name ?? ''),
+      plate: String(row.plate ?? ''),
+      areaId: '',
+      areas: areas ?? [],
+    })
+    approveDialog.value?.showModal()
+  })
+}
+function confirmApprove() {
+  const { id, areaId } = approval
+  void run(async () => {
+    await api('reviewDriver', { id, approve: true, ...(areaId ? { areaId } : {}) })
+    approveDialog.value?.close()
     void MessagePlugin.success('已通过，司机重新打开小程序即可接单')
     await load(page.value)
     void refreshPending()
   })
+}
+function decide(row: Applicant, yes: boolean) {
+  if (yes) approve(row)
+  else openReject({ _id: row._id, name: String(row.name ?? ''), plate: String(row.plate ?? '') })
 }
 function openReject(row: Row) {
   target.value = row
@@ -48,22 +88,51 @@ function reject() {
     <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
   </header>
   <section class="card records">
+    <form class="tools" role="search" @submit.prevent="search">
+      <input
+        v-model.trim="keyword"
+        aria-label="姓名、车牌或手机号"
+        placeholder="姓名 / 车牌 / 手机号"
+        maxlength="30"
+      />
+      <t-button :disabled="busy" type="submit">查询</t-button>
+    </form>
     <RecordTable
       :header="header"
       :items="items"
       :page="page"
       :more="more"
+      :failed="failed"
+      :total="total"
       :text="(row, key) => display(row, key)"
       @go="reload"
     >
       <template #actions="{ row }">
         <button :disabled="busy" @click="papers?.open(row._id)">查看证件</button>
-        <button :disabled="busy" @click="approve(row)">通过</button>
+        <button :disabled="busy" @click="approve({ _id: row._id, name: row.name, plate: row.plate })">
+          通过
+        </button>
         <button class="danger" :disabled="busy" @click="openReject(row)">驳回</button>
       </template>
     </RecordTable>
   </section>
-  <DriverPapers ref="papers" action="applicantDetail" />
+  <DriverPapers ref="papers" action="applicantDetail" @changed="reload()" @decide="decide" />
+  <dialog ref="approveDialog">
+    <header>
+      <h2>通过申请</h2>
+      <button @click="approveDialog?.close()">关闭</button>
+    </header>
+    <form @submit.prevent="confirmApprove">
+      <p>通过 {{ approval.name }}（{{ approval.plate }}）的司机申请？通过后司机重新打开小程序即可接单。</p>
+      <label v-if="approval.areas.length"
+        >服务区域<select v-model="approval.areaId">
+          <option value="">不限区域</option>
+          <option v-for="a in approval.areas" :key="a.id" :value="a.id">{{ a.name }}</option>
+        </select></label
+      >
+      <t-button type="submit" :loading="busy" block>确认通过</t-button>
+    </form>
+  </dialog>
   <dialog ref="dialog">
     <header>
       <h2>驳回申请</h2>

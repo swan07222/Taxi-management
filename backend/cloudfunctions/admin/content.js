@@ -1,6 +1,7 @@
 // @ts-check
 // Announcements, the data dictionary, app versions, backups and the registration blacklist.
 const { requireValue, value } = require('./policy')
+const { inScope } = require('./operations')
 const { normalizePlate } = require('./vehicle')
 
 const page = 20
@@ -17,11 +18,13 @@ const pageOf = async (db, table, query, offset) => {
 // Announcements target passengers, drivers or both, optionally one area. The newest active one
 // that matches is shown in the Mini Program; older ones stay as history.
 const announcements = (db, { offset = 0 }) => pageOf(db, 'announcements', {}, offset)
-async function saveAnnouncement(tx, input, admin) {
+// A role limited to some areas posts and withdraws announcements of those areas only.
+async function saveAnnouncement(tx, input, admin, role) {
   if (input.id) {
     const id = value(input.id, 100)
     const row = await tx.read('announcements', id)
     requireValue(row, '公告不存在')
+    inScope(role, row.areaId)
     requireValue(typeof input.active === 'boolean')
     await tx.update('announcements', id, { active: input.active })
     return (input.active ? '重新发布：' : '撤下：') + row.title
@@ -30,6 +33,7 @@ async function saveAnnouncement(tx, input, admin) {
   const content = value(input.content, 500)
   requireValue(['all', 'passenger', 'driver'].includes(input.audience), '请选择公告对象')
   const areaId = input.areaId ? value(input.areaId, 100) : ''
+  inScope(role, areaId)
   if (areaId) requireValue(await tx.read('areas', areaId), '区域不存在')
   const expiresAt = input.expiresAt ?? null
   requireValue(
@@ -135,8 +139,8 @@ function blacklistKey(kind, raw) {
 }
 async function addBlacklist(tx, kind, raw, reason, adminId) {
   const id = blacklistKey(kind, raw)
-  if (await tx.read('blacklist', id)) return id
-  await tx.set('blacklist', id, { kind, reason, adminId, createdAt: Date.now() })
+  // Staff may insert and delete blacklist rows but never update them; an existing entry is kept.
+  await tx.add('blacklist', id, { kind, reason, adminId, createdAt: Date.now() })
   return id
 }
 async function saveBlacklist(tx, input, admin) {

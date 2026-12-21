@@ -21,7 +21,9 @@
 </view>
 <view wx:else class="application">
  <view wx:if="{{status==='rejected'}}" class="rejection wrap-text">
-  <view class="t-l">请修改后重新提交</view>{{reason||'申请未通过，请核对姓名和车辆信息。'}}
+  <view class="t-l">请修改后重新提交</view>
+  <view>未通过原因：{{reason||'请核对姓名和车辆信息。'}}</view>
+  <view class="t-s">已上传的照片会保留，只需更换有问题的照片。</view>
  </view>
  <view class="form-section surface">
   <view class="t-xl">司机信息</view>
@@ -37,6 +39,9 @@
   <view class="form-row {{field==='model'?'invalid':''}}"><text class="field-label">车型</text><input class="grow" maxlength="50" aria-label="车型" cursor-spacing="120" placeholder="如 大众捷达" placeholder-class="hint" data-field="model" value="{{model}}" bindinput="input"/></view>
   <picker range="{{seatOptions}}" value="{{seats-1}}" bindchange="seat">
    <view class="form-row"><text class="field-label">核载人数</text><text class="grow num">{{seats}} 人</text></view>
+  </picker>
+  <picker wx:if="{{areas.length}}" range="{{areaNames}}" value="{{areaIndex<0?0:areaIndex}}" bindchange="area">
+   <view class="form-row {{field==='area'?'invalid':''}}" aria-role="button" aria-label="服务区域，{{areaIndex<0?'未选择':areaNames[areaIndex]}}"><text class="field-label">服务区域</text><text class="grow {{areaIndex<0?'hint':''}}">{{areaIndex<0?'选择主要接单的区域':areaNames[areaIndex]}}</text></view>
   </picker>
  </view>
  <view class="form-section surface">

@@ -140,6 +140,8 @@ test('status updates are audited and cannot leave an active pickup stranded', as
   }
   const fake = {
     runTransaction: (fn) => fn(fake),
+    // No staffRoles rows: roles resolve to the built-in definitions.
+    find: async () => [],
     read: async (t, id) => db[t]?.[id],
     update: async (t, id, values) => Object.assign(db[t][id], values),
     insert: async (t, values) => db[t].push(values),
@@ -181,6 +183,8 @@ test('administrators approve or reject applications but can never create a drive
   }
   const fake = {
     runTransaction: (fn) => fn(fake),
+    // No staffRoles rows: roles resolve to the built-in definitions.
+    find: async () => [],
     read: async (t, id) => db[t]?.[id],
     update: async (t, id, values) => Object.assign(db[t][id], values),
     insert: async (t, values) => db[t].push(values),

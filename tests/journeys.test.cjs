@@ -25,6 +25,8 @@ global.wx = {
   },
   showActionSheet: async () => ({ tapIndex: 1 }),
   showToast: noop,
+  showLoading: noop,
+  hideLoading: noop,
   setKeepScreenOn: noop,
   setInnerAudioOption: noop,
   vibrateLong: () => noise++,
@@ -385,8 +387,36 @@ test('driver application validates locally, handles rejection, resubmits and dis
 })
 test('simulated SOS never dials and a failed history request is retryable', async () => {
   await verify()
-  await require('../.test-build/services/device').emergency()
-  assert.equal(modal.showCancel, false)
+  const { emergency, alertStaff } = require('../.test-build/services/device')
+  const sent = []
+  const sheet = wx.showActionSheet,
+    toast = wx.showToast
+  let notice = ''
+  wx.showToast = ({ title }) => (notice = title)
+  try {
+    // The alert goes out only after the choice; 通知平台并拨打 110 shows the demo notice instead of dialling.
+    wx.showActionSheet = async () => ({ tapIndex: 0 })
+    modal = null
+    await emergency(async () => sent.push('sos'))
+    assert.deepEqual(sent, ['sos'])
+    assert.equal(modal.showCancel, false)
+    assert.equal(notice, '平台已收到求助')
+    // Backing out sends nothing.
+    wx.showActionSheet = async () => Promise.reject(new Error('cancel'))
+    await emergency(async () => sent.push('sos'))
+    assert.deepEqual(sent, ['sos'])
+    // A failing alert is tried three times, then the user is told to dial 110 directly.
+    let tries = 0
+    const failing = async () => {
+      tries++
+      throw new Error('offline')
+    }
+    assert.equal(await alertStaff(failing, [0, 0]), false)
+    assert.equal(tries, 3)
+  } finally {
+    wx.showActionSheet = sheet
+    wx.showToast = toast
+  }
   const p = page('account')
   p.onLoad({ page: 'history' })
   api.request = async (action, input) => {

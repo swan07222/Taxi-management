@@ -27,7 +27,7 @@ async function history(db, uid, input) {
       { passengerOpenid: uid, createdAt: before.createdAt, _id: db.command.lt(before.id) },
     ])
   }
-  return db.find('orders', query, {
+  const rows = await db.find('orders', query, {
     fields: ['_id', 'createdAt', 'status', 'pickupAddress', 'destinationAddress'],
     sort: [
       ['createdAt', 'desc'],
@@ -36,6 +36,15 @@ async function history(db, uid, input) {
     offset,
     limit: 20,
   })
+  if (!rows.length) return rows
+  // Trips the passenger complained about are marked in the list.
+  const complaints = await db.find(
+    'tickets',
+    { kind: 'complaint', fromOpenid: uid, orderId: db.command.in(rows.map((r) => r._id)) },
+    { fields: ['orderId'], limit: 20 },
+  )
+  const complained = new Set(complaints.map((t) => t.orderId))
+  return rows.map((r) => (complained.has(r._id) ? { ...r, complained: true } : r))
 }
 
 async function feedback(db, uid, input) {

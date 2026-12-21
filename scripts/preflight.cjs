@@ -63,6 +63,22 @@ function preflight(client, env) {
     'TERMS_VERSION',
   )
   check(env.ACCEPT_TEMPLATE_ID && env.ACCEPT_TEMPLATE_ID === client.templateId, 'ACCEPT_TEMPLATE_ID')
+  // 司机已到达 and 叫车结果 notices are optional, but the client and the server must agree on them.
+  for (const [event, key] of [
+    ['arrived', 'ARRIVE'],
+    ['closed', 'CLOSED'],
+  ]) {
+    const id = client.templates?.[event] || ''
+    if (!id && !env[key + '_TEMPLATE_ID']) continue
+    check(id && id === env[key + '_TEMPLATE_ID'], key + '_TEMPLATE_ID')
+    let mapped
+    try {
+      mapped = JSON.parse(env[key + '_TEMPLATE_FIELDS'] || '{}')
+    } catch {
+      mapped = null
+    }
+    check(mapped && typeof mapped === 'object' && Object.keys(mapped).length > 0, key + '_TEMPLATE_FIELDS')
+  }
   if (client.driverTemplateId || env.DRIVER_TEMPLATE_ID) {
     check(
       client.driverTemplateId &&

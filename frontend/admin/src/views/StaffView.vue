@@ -20,9 +20,14 @@ const areas = ref<{ _id: string; name: string }[]>([])
 const logins = ref<Row[]>([])
 const loginsPage = ref(0)
 const loginsMore = ref(false)
+const failed = reactive({ accounts: false, logins: false })
 
 async function loadAccounts(page = accountsPage.value) {
-  const list = await api<List>('staff', { offset: page * 20 })
+  failed.accounts = false
+  const list = await api<List>('staff', { offset: page * 20 }).catch((error) => {
+    failed.accounts = true
+    throw error
+  })
   accounts.value = list.items
   accountsMore.value = list.more
   accountsPage.value = page
@@ -33,7 +38,11 @@ async function loadRoles() {
   sectionList.value = result.sections
 }
 async function loadLogins(page = 0) {
-  const list = await api<List>('logins', { offset: page * 20 })
+  failed.logins = false
+  const list = await api<List>('logins', { offset: page * 20 }).catch((error) => {
+    failed.logins = true
+    throw error
+  })
   logins.value = list.items
   loginsMore.value = list.more
   loginsPage.value = page
@@ -50,7 +59,7 @@ onMounted(() =>
 )
 function show(next: typeof tab.value) {
   tab.value = next
-  if (next === 'logins') void run(() => loadLogins(0))
+  if (next === 'logins') void run(() => loadLogins(0), { queue: true })
 }
 const roleName = (id: unknown) => roles.value.find((r) => r._id === id)?.name || String(id)
 
@@ -66,11 +75,11 @@ function editAccount(row?: Row) {
   })
   accountDialog.value?.showModal()
 }
-function saveAccount() {
+async function saveAccount() {
   if (
     account.id &&
     account.status === 'disabled' &&
-    !confirmTwice(`停用账号 ${account.username}？该账号会立即退出登录。`)
+    !(await confirmTwice(`停用账号 ${account.username}？该账号会立即退出登录。`, { confirmText: '停用' }))
   )
     return
   void run(async () => {
@@ -83,12 +92,41 @@ function saveAccount() {
     await loadAccounts()
   })
 }
+// A temporary password the account must change at its next login.
+const resetDialog = ref<HTMLDialogElement>()
+const reset = reactive({ id: '', username: '', password: '', visible: false })
 function resetPassword(row: Row) {
-  const password = window.prompt(`为 ${row.username} 设置临时密码（至少 10 位，含字母和数字）`)
-  if (!password) return
-  if (!confirmTwice(`重置 ${row.username} 的密码？该账号会立即退出登录，下次登录须修改密码。`)) return
+  Object.assign(reset, { id: row._id, username: String(row.username), password: '', visible: false })
+  resetDialog.value?.showModal()
+}
+// 14 characters without look-alikes (0/O, 1/l/I), drawn without modulo bias, with a letter and a digit.
+function generate() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
+  const limit = 256 - (256 % alphabet.length)
+  let password = ''
+  while (password.length < 14 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    if (password.length >= 14) password = ''
+    for (const byte of crypto.getRandomValues(new Uint8Array(32)))
+      if (byte < limit && password.length < 14) password += alphabet[byte % alphabet.length]
+  }
+  reset.password = password
+}
+async function copyPassword() {
+  try {
+    await navigator.clipboard.writeText(reset.password)
+    void MessagePlugin.success('已复制，请通过安全渠道告知本人')
+  } catch {
+    reset.visible = true
+    void MessagePlugin.warning('无法访问剪贴板，请手动复制')
+  }
+}
+async function submitReset() {
+  const { id, username, password } = reset
+  const question = `重置 ${username} 的密码？该账号会立即退出登录，下次登录须修改密码。`
+  if (!(await confirmTwice(question, { confirmText: '重置' }))) return
   void run(async () => {
-    await api('resetPassword', { id: row._id, password, confirmed: true })
+    await api('resetPassword', { id, password, confirmed: true })
+    resetDialog.value?.close()
     void MessagePlugin.success('密码已重置，请通过安全渠道告知本人')
     await loadAccounts()
   })
@@ -120,8 +158,8 @@ function saveRole() {
     await loadRoles()
   })
 }
-function removeRole(r: Role) {
-  if (!confirmTwice(`删除角色「${r.name}」？`)) return
+async function removeRole(r: Role) {
+  if (!(await confirmTwice(`删除角色「${r.name}」？`, { confirmText: '删除' }))) return
   void run(async () => {
     await api('removeRole', { id: r._id, confirmed: true })
     await loadRoles()
@@ -174,6 +212,7 @@ const areaName = (id: string) => areas.value.find((a) => a._id === id)?.name || 
       :page="accountsPage"
       :more="accountsMore"
       :empty="!accounts.length"
+      :failed="failed.accounts"
       @go="(p) => run(() => loadAccounts(p))"
     />
   </section>
@@ -223,6 +262,7 @@ const areaName = (id: string) => areas.value.find((a) => a._id === id)?.name || 
       :page="loginsPage"
       :more="loginsMore"
       :empty="!logins.length"
+      :failed="failed.logins"
       @go="(p) => run(() => loadLogins(p))"
     />
   </section>
@@ -258,6 +298,35 @@ const areaName = (id: string) => areas.value.find((a) => a._id === id)?.name || 
       >
       <p>新账号和重置密码的账号首次登录必须修改密码。修改角色或停用后，该账号会退出登录。</p>
       <t-button type="submit" :loading="busy" block>保存</t-button>
+    </form>
+  </dialog>
+  <dialog ref="resetDialog" @close="reset.password = ''">
+    <header>
+      <h2>重置密码 · {{ reset.username }}</h2>
+      <button @click="resetDialog?.close()">关闭</button>
+    </header>
+    <form @submit.prevent="submitReset">
+      <label
+        >临时密码<input
+          v-model="reset.password"
+          :type="reset.visible ? 'text' : 'password'"
+          required
+          minlength="10"
+          maxlength="72"
+          pattern="(?=.*[A-Za-z])(?=.*\d).{10,72}"
+          title="至少 10 位，含字母和数字"
+          autocomplete="new-password"
+          spellcheck="false"
+      /></label>
+      <div class="tools password-tools">
+        <button type="button" :disabled="busy" @click="generate">生成</button>
+        <button type="button" :disabled="!reset.password" @click="copyPassword">复制</button>
+        <button type="button" :aria-pressed="reset.visible" @click="reset.visible = !reset.visible">
+          {{ reset.visible ? '隐藏' : '显示' }}
+        </button>
+      </div>
+      <p>至少 10 位，含字母和数字。重置后该账号立即退出登录，下次登录须修改密码。请通过安全渠道告知本人。</p>
+      <t-button type="submit" theme="danger" :loading="busy" block>重置密码</t-button>
     </form>
   </dialog>
   <dialog ref="roleDialog">

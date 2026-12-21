@@ -1,4 +1,4 @@
-import { photoKinds, datedKinds, photoLabels, dateLabels } from '../../shared/domain/documents'
+import { photoKinds, datedKinds, photoLabels, dateLabels, today } from '../../shared/domain/documents'
 import { choosePhoto } from '../../services/upload'
 
 // Photo tiles and end dates for driver papers. The page owns the values and uploads on submit.
@@ -11,7 +11,13 @@ Component({
     dates: { type: Array, value: [...datedKinds] },
     invalid: String,
   },
-  data: { photoLabels, dateLabels, start: new Date().toISOString().slice(0, 10) },
+  // The earliest end date the server accepts: today in China time, taken when the form appears.
+  data: { photoLabels, dateLabels, start: today(Date.now()) },
+  lifetimes: {
+    attached() {
+      this.setData({ start: today(Date.now()) })
+    },
+  },
   methods: {
     async pick(e: WechatMiniprogram.TouchEvent) {
       const kind = String(e.currentTarget.dataset.kind)

@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { api, can, type Row } from '../api'
 import { columns, display } from '../columns'
+import { askReason, confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
 import RecordTable from './RecordTable.vue'
@@ -9,7 +10,7 @@ import RecordTable from './RecordTable.vue'
 // Passengers with their order count, completion rate and complaints upheld against them.
 const filters = reactive({ flagged: '', phone: '' })
 let applied = { ...filters }
-const { items, more, page, reload, load } = usePagedList('passengers', () => applied)
+const { items, more, page, failed, total, reload, load } = usePagedList('passengers', () => applied)
 const header = columns.passengers!
 onMounted(() => reload(0))
 function search() {
@@ -30,19 +31,28 @@ async function refresh(id: string) {
   await load(page.value)
   if (detail.value?._id === id) detail.value = await api<Detail>('passengerDetail', { id })
 }
-function flag(row: Row) {
+async function flag(row: Row) {
   const flagged = !row.flagged
-  if (!window.confirm(flagged ? '标记该乘客为重点关注？' : '取消对该乘客的标记？')) return
+  if (!(await confirmOnce(flagged ? '标记该乘客为重点关注？' : '取消对该乘客的标记？'))) return
   void run(async () => {
     await api('flagPassenger', { id: row._id, flagged })
     await refresh(row._id)
   })
 }
-function block(row: Row) {
+async function block(row: Row) {
   const enabled = row.status !== 'active'
-  const reason = enabled ? '' : window.prompt('请填写封禁原因')?.trim()
-  if (!enabled && !reason) return
-  if (!window.confirm('确认' + (enabled ? '解封' : '封禁') + '该乘客？')) return
+  let reason = ''
+  if (enabled) {
+    if (!(await confirmOnce('确认解封该乘客？', { confirmText: '解封' }))) return
+  } else {
+    const typed = await askReason('封禁乘客', '封禁原因', {
+      message: '封禁后该乘客不能再叫车。',
+      danger: true,
+      confirmText: '封禁',
+    })
+    if (!typed) return
+    reason = typed
+  }
   void run(async () => {
     await api('passengerStatus', { id: row._id, enabled, reason })
     await refresh(row._id)
@@ -83,6 +93,8 @@ const ticketColumns = {
       :items="items"
       :page="page"
       :more="more"
+      :failed="failed"
+      :total="total"
       :text="(row, key) => display(row, key)"
       @go="reload"
     >

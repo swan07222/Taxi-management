@@ -58,19 +58,22 @@ const preview = computed(() => {
   const scale = 180 / Math.max(x1 - x0, y1 - y0, 1e-6)
   return r.map(([x, y]) => `${10 + (x - x0) * scale},${190 - (y - y0) * scale}`).join(' ')
 })
+// Number inputs give 0 for a typed zero, which is a real override (a free start, say); only an
+// empty field means "use the city rule".
+const given = (v: unknown) => v !== '' && v != null
 function saveArea() {
   const dispatch =
-    area.mode || area.assignSeconds
+    area.mode || given(area.assignSeconds)
       ? {
           ...(area.mode ? { mode: area.mode } : {}),
-          ...(area.assignSeconds ? { assignSeconds: Number(area.assignSeconds) } : {}),
+          ...(given(area.assignSeconds) ? { assignSeconds: Number(area.assignSeconds) } : {}),
         }
       : null
   const fare =
-    area.base || area.perKm
+    given(area.base) || given(area.perKm)
       ? {
-          ...(area.base ? { base: toFen(area.base) } : {}),
-          ...(area.perKm ? { perKm: toFen(area.perKm) } : {}),
+          ...(given(area.base) ? { base: toFen(area.base) } : {}),
+          ...(given(area.perKm) ? { perKm: toFen(area.perKm) } : {}),
         }
       : null
   void run(async () => {

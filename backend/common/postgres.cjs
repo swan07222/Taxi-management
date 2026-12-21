@@ -29,6 +29,7 @@ const relations = new Set([
   'blacklist',
   'maintenanceJobs',
   'recordings',
+  'deletionLog',
 ])
 const links = new Set([
   'driverId',
@@ -70,6 +71,7 @@ const json = new Set([
   'history',
   'faq',
   'fareRule',
+  'subscriptions',
 ])
 function column(name) {
   if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name)) throw Error('Invalid column')
@@ -137,6 +139,19 @@ function where(query, bind) {
       .join(' AND ') || 'TRUE'
   )
 }
+// Configuration and reference tables are read but never locked inside a transaction. Some service
+// roles may only SELECT them, and FOR UPDATE needs UPDATE privilege; locking them would also
+// serialise every accept in an area on its one areas row.
+const unlocked = new Set([
+  'settings',
+  'areas',
+  'spots',
+  'announcements',
+  'dictionary',
+  'appVersions',
+  'blacklist',
+  'deletionLog',
+])
 function repository(client, locked = false, postgis = false) {
   const run = (sql, values) => client.query(sql, values)
   async function find(name, filter, options = {}) {
@@ -216,8 +231,12 @@ function repository(client, locked = false, postgis = false) {
     find,
     point: (p) => ({ longitude: p.longitude, latitude: p.latitude }),
     count: async (name, filter) => (await find(name, filter, { count: true }))[0].total,
+    // Serialises writers of one logical record that has no lockable row (an area, for example).
+    async advisory(key) {
+      await run('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [key])
+    },
     async read(name, id) {
-      const lock = locked && name !== 'settings'
+      const lock = locked && !unlocked.has(name)
       const sql = 'SELECT * FROM ' + table(name) + ' WHERE _id=$1' + (lock ? ' FOR UPDATE' : '')
       let row = (await run(sql, [id])).rows[0]
       if (lock && !row) {
@@ -236,18 +255,67 @@ function repository(client, locked = false, postgis = false) {
       if (!result.rowCount) throw Error('Missing row in ' + name)
     },
     set: (name, id, fields) => put(name, id, fields, true),
+    // Insert under a fixed key, keeping any row already there. Needs only INSERT privilege.
+    async add(name, id, fields) {
+      const keys = Object.keys(fields)
+      const values = [id, ...keys.map((k) => encode(k, fields[k]))]
+      const sql =
+        'INSERT INTO ' +
+        table(name) +
+        ' (_id,' +
+        keys.map(column).join(',') +
+        ') VALUES (' +
+        values.map((_, i) => '$' + (i + 1)).join(',') +
+        ') ON CONFLICT (_id) DO NOTHING'
+      return (await run(sql, values)).rowCount > 0
+    },
     insert: (name, fields) => put(name, randomUUID(), fields, false),
     remove: (name, id) => run('DELETE FROM ' + table(name) + ' WHERE _id=$1', [id]),
     // Keep the ownership predicate even though the deleting account is locked.
     async anonymize(name, ids, uid) {
       if (!ids.length) return
+      // Trips keep fare, times and driver for accounting; places are cut to about 1 km and every
+      // free text the person wrote, their route, share link and masked number are erased.
+      const coarse = (c) =>
+        'point(round(' + c + '[0]::numeric,2)::float8,round(' + c + '[1]::numeric,2)::float8)'
+      const gone = "'已注销'"
       const sql = {
         orders:
-          'UPDATE jdl.orders SET "passengerOpenid"=NULL, "passengerPhone"=$3 WHERE "passengerOpenid"=$1',
-        feedback: 'UPDATE jdl.feedback SET openid=NULL WHERE openid=$1',
+          'UPDATE jdl.orders SET "passengerOpenid"=NULL, "passengerPhone"=\'\', note=NULL, route=NULL,' +
+          ' contacts=NULL, "shareToken"=NULL, "shareUntil"=NULL, "privacyNumber"=NULL, "privacyBinding"=NULL,' +
+          ' "pickupAddress"=' +
+          gone +
+          ', pickup=' +
+          coarse('pickup') +
+          ',' +
+          ' "destinationAddress"=CASE WHEN "destinationAddress" IS NULL THEN NULL ELSE ' +
+          gone +
+          ' END,' +
+          ' destination=CASE WHEN destination IS NULL THEN NULL ELSE ' +
+          coarse('destination') +
+          ' END' +
+          ' WHERE "passengerOpenid"=$1',
+        feedback: 'UPDATE jdl.feedback SET openid=NULL, content=' + gone + ' WHERE openid=$1',
+        ratings: 'UPDATE jdl.ratings SET "passengerOpenid"=NULL, comment=\'\' WHERE "passengerOpenid"=$1',
+        // What the person wrote is erased; staff keep the category, outcome and history.
+        tickets: 'UPDATE jdl.tickets SET "fromOpenid"=NULL, content=' + gone + ' WHERE "fromOpenid"=$1',
+        ticketsAbout: 'UPDATE jdl.tickets SET "passengerOpenid"=NULL WHERE "passengerOpenid"=$1',
+        alerts:
+          'UPDATE jdl.alerts SET "passengerOpenid"=NULL,' +
+          " detail=regexp_replace(detail, '-?\\d{1,3}\\.\\d{3,}', '…', 'g') WHERE \"passengerOpenid\"=$1",
       }
       if (!Object.hasOwn(sql, name)) throw Error('Unexpected cleanup target')
-      await run(sql[name] + ' AND _id = ANY($2::text[])', name === 'orders' ? [uid, ids, ''] : [uid, ids])
+      await run(sql[name] + ' AND _id = ANY($2::text[])', [uid, ids])
+    },
+    // Expired calls whose passenger asked for the 叫车结果 notice and has not been sent one.
+    async queueClosedNotices(now, maxAge) {
+      const result = await run(
+        `UPDATE jdl.orders SET "notifyPending"=true, "notifyEvent"='closed', "notifyAt"=$1, "notifyAttempts"=0
+          WHERE status='expired' AND "expiredAt" > $2 AND subscriptions ? 'closed'
+          AND "notifyEvent" IS DISTINCT FROM 'closed'`,
+        [now, now - maxAge],
+      )
+      return result.rowCount
     },
     async clearExpiredCodes(cutoff) {
       const result = await run(
@@ -375,6 +443,30 @@ function repository(client, locked = false, postgis = false) {
       )
       return result.rows
     },
+    // 指派 calls nobody holds, last searched before `before`. Calls in 抢单 mode never record a
+    // search, so they are not picked up here.
+    async unassignedCalls(now, before, limit) {
+      const result = await run(
+        `SELECT _id FROM jdl.orders WHERE status = 'pending' AND "assignedTo" IS NULL
+          AND "assignCheckedAt" IS NOT NULL AND "assignCheckedAt" <= $2 AND "expiresAt" > $1
+          ORDER BY "assignCheckedAt" LIMIT $3`,
+        [now, before, limit],
+      )
+      return result.rows.map((row) => row._id)
+    },
+    // Running trips whose driver stopped reporting: no fresh presence since `cutoff`, and no
+    // lost-telemetry alert raised since then.
+    async silentTrips(cutoff, limit) {
+      const result = await run(
+        `SELECT o._id FROM jdl.orders o LEFT JOIN jdl."driverPresence" p ON p._id = o."driverId"
+          WHERE o.status = 'riding' AND o."boardedAt" <= $1
+          AND coalesce(p."lastSeenAt", 0) < $1
+          AND coalesce(o."silentAlertAt", 0) < greatest(coalesce(p."lastSeenAt", 0), o."boardedAt")
+          ORDER BY o."boardedAt" LIMIT $2`,
+        [cutoff, limit],
+      )
+      return result.rows.map((row) => row._id)
+    },
     // Assigned calls whose driver did not answer in time.
     async staleAssignments(now, limit) {
       const result = await run(
@@ -396,7 +488,7 @@ function repository(client, locked = false, postgis = false) {
         ? `SELECT count(*)::int AS available FROM jdl."driverPresence" WHERE status='active' AND online AND "activeOrderId" IS NULL AND "lastSeenAt">=$4`
         : `SELECT _id,pickup,"pickupAddress","destinationAddress","createdAt","expiresAt",note,"estimateMeters","fareRule",
           "assignedTo","assignedUntil","areaId",${metres} AS meters FROM jdl.orders o WHERE status='pending' AND "expiresAt">$4
-          AND "passengerOpenid"<>$5 AND ${assignedOnly ? '"assignedTo" = $6 AND "assignedUntil" > $4' : '("assignedTo" IS NULL OR "assignedTo" = $6)'}
+          AND "passengerOpenid"<>$5 AND ${assignedOnly ? '"assignedTo" = $6 AND "assignedUntil" > $4' : '("assignedTo" IS NULL OR "assignedTo" = $6 OR "assignedUntil" <= $4)'}
           AND NOT EXISTS (SELECT 1 FROM jdl.declines x WHERE x."orderId" = o._id AND x."driverId" = $6)`
       if (!availability) args.push(uid, driverId)
       if (postgis) {

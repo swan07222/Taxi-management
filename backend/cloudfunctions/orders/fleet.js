@@ -9,6 +9,7 @@ const { transact } = require('./repository')
 const { estimate, roadFactor } = require('./fare')
 const { rulesFor } = require('./config')
 const { record, fatigue, ruleOf } = require('./trips')
+const { release } = require('./assign')
 
 function presenceUpdate(driver, point, now, toPoint, force = false) {
   const changes = {}
@@ -48,7 +49,10 @@ async function duty(db, uid, { online, location }) {
         plate: driver.plate,
         ...presenceUpdate({}, location, now, repo.point, true),
       })
-    else if (await repo.read('driverPresence', driver._id)) await repo.remove('driverPresence', driver._id)
+    else {
+      if (await repo.read('driverPresence', driver._id)) await repo.remove('driverPresence', driver._id)
+      await release(repo, driver._id, now)
+    }
     return { online }
   })
 }
@@ -116,7 +120,8 @@ async function nearby(db, uid, { action, location }) {
   const visible = async (row) => {
     const mine = row.assignedTo === d._id && row.assignedUntil > now
     if ((await rulesOf(row.areaId || '')).dispatch.mode === 'assign') return mine
-    return !row.assignedTo || row.assignedTo === d._id
+    // A lapsed assignment no longer holds the call.
+    return !row.assignedTo || row.assignedTo === d._id || !(row.assignedUntil > now)
   }
   let list = await db.nearby(false, location, radiusMeters, now, uid, d._id, false)
   // A full page of open calls could push out the one assigned to this driver. Fetch it separately.
@@ -168,6 +173,7 @@ async function pause(db, uid, { paused }) {
     const live = await repo.read('driverPresence', d._id)
     if (live)
       await repo.update('driverPresence', d._id, { online: !paused, ...(paused ? { alertUntil: null } : {}) })
+    if (paused) await release(repo, d._id, now)
     return { paused }
   })
 }

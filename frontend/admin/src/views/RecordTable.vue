@@ -12,8 +12,10 @@ withDefaults(
     text: (row: Row, key: string) => string
     rowClass?: (row: Row) => Record<string, boolean>
     actions?: boolean
+    failed?: boolean
+    total?: number
   }>(),
-  { rowClass: () => ({}), actions: true },
+  { rowClass: () => ({}), actions: true, failed: false, total: undefined },
 )
 defineEmits<{ go: [page: number] }>()
 </script>
@@ -35,5 +37,12 @@ defineEmits<{ go: [page: number] }>()
       </tr>
     </tbody>
   </table>
-  <Pager :page="page" :more="more" :empty="!items.length" @go="$emit('go', $event)" />
+  <Pager
+    :page="page"
+    :more="more"
+    :empty="!items.length"
+    :failed="failed"
+    :total="total"
+    @go="$emit('go', $event)"
+  />
 </template>

@@ -35,7 +35,6 @@ const allowed = {
   'pending accept otherDriver': 'accepted',
   'pending cancel passenger': 'cancelled',
   'accepted arrive assigned': 'arrived',
-  'accepted board assigned': 'riding',
   'accepted cancel passenger': 'cancelled',
   'accepted cancel assigned': 'cancelled',
   'arrived board assigned': 'riding',
@@ -70,6 +69,23 @@ test('every state, event and actor follows the transition table', () => {
         else assert.throws(run, undefined, key)
       }
   assert.equal(cells, 7 * 5 * 3)
+})
+test('arrival is confirmed only near the pickup, and boarding only after arrival', () => {
+  const far = { ...driver('o1'), place: { name: '', latitude: 42.01, longitude: 129 } }
+  assert.throws(() => change(order('accepted'), 'arrive', 'u-d', far, NOW, 2500), { code: 'OUT_OF_RANGE' })
+  const near = { ...driver('o1'), place: { name: '', latitude: 42.002, longitude: 129 } }
+  assert.equal(change(order('accepted'), 'arrive', 'u-d', near, NOW, 2500).status, 'arrived')
+  const unknown = { ...driver('o1'), place: undefined }
+  assert.throws(() => change(order('accepted'), 'arrive', 'u-d', unknown, NOW, 2500), {
+    code: 'OUT_OF_RANGE',
+  })
+  assert.throws(() => change(order('accepted'), 'board', 'u-d', driver('o1'), NOW, 2500))
+})
+test('a passenger cancel keeps only a listed reason', () => {
+  const listed = change(order('accepted'), 'cancel', 'p', null, NOW, 2500, '叫错地点')
+  assert.equal(listed.reason, '叫错地点')
+  const other = change(order('accepted'), 'cancel', 'p', null, NOW, 2500, '随便写的')
+  assert.equal(other.reason, '乘客取消')
 })
 test('a pending call past its deadline expires whatever the event', () => {
   const o = order('pending', { expiresAt: NOW })

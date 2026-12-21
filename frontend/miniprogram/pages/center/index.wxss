@@ -3,8 +3,8 @@
 }
 .score {
   text-align: center;
-  padding: 20px;
-  border-radius: 12px;
+  padding: var(--edge);
+  border-radius: var(--r-s);
   margin-bottom: 12px;
 }
 .score-value {
@@ -16,14 +16,14 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   padding: 16px;
-  border-radius: 12px;
+  border-radius: var(--r-s);
   margin-bottom: 12px;
   text-align: center;
 }
 .rule {
   padding: 8px 16px;
-  border-top: 1px solid var(--line, #eeeeea);
+  border-top: 1px solid var(--line);
 }
 .star {
-  color: #e0a800;
+  color: var(--action-down);
 }

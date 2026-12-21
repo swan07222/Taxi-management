@@ -28,6 +28,8 @@ Page({
     font: typeScale(),
     ready: false,
     error: '',
+    // An expired or invalid link cannot recover, so only a lost connection offers 重新加载.
+    canRetry: false,
     stale: '',
     trip: null as SharedTrip | null,
     status: '',
@@ -47,6 +49,12 @@ Page({
   },
   onUnload() {
     halt()
+  },
+  retry() {
+    halt()
+    failures = 0
+    this.setData({ error: '', canRetry: false })
+    void this.load()
   },
   async load() {
     if (!token) return this.setData({ error: '分享链接无效' })
@@ -73,11 +81,12 @@ Page({
       })
     } catch (e) {
       if (current !== generation) return
-      if (!retryable.includes(codeOf(e))) return this.setData({ ready: false, error: message(e), stale: '' })
+      if (!retryable.includes(codeOf(e)))
+        return this.setData({ ready: false, error: message(e), canRetry: false, stale: '' })
       failures++
       schedule(next, Math.min(120000, every * 2 ** Math.min(failures - 1, 3)))
       if (this.data.ready) this.setData({ stale: '网络不稳定，车辆位置可能不是最新' })
-      else this.setData({ error: message(e) })
+      else this.setData({ error: message(e), canRetry: true })
     } finally {
       if (current === generation) loading = false
     }

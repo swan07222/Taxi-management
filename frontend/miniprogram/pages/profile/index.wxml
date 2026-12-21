@@ -1,7 +1,9 @@
 <page-meta page-style="{{font}}"/>
 <view wx:if="{{!ready}}" class="state">
- <view class="muted">{{error||'正在加载…'}}</view>
- <button wx:if="{{error}}" class="btn btn-outline" bindtap="load">重试</button>
+ <view class="t-xl">{{error?'暂时无法加载':'司机资料'}}</view>
+ <view class="muted">{{error||'正在加载资料与证照…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
+ <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
 <view wx:else class="profile-page">
  <view wx:if="{{profile.papers.expired.length}}" class="paper-alert danger">有证照已过期，更新并通过审核前无法接单。</view>
@@ -9,8 +11,8 @@
  <view wx:if="{{profile.pending}}" class="paper-alert">资料变更已提交，等待后台审核。</view>
  <view wx:elif="{{profile.changeReason}}" class="paper-alert danger wrap-text">上次变更未通过：{{profile.changeReason}}</view>
 
- <view class="section surface row" bindtap="avatar">
-  <image wx:if="{{profile.avatar}}" class="avatar" src="{{profile.avatar}}" mode="aspectFill"/>
+ <view class="section surface row" aria-role="button" aria-label="更换头像" bindtap="avatar">
+  <image wx:if="{{profile.avatar}}" class="avatar" src="{{profile.avatar}}" mode="aspectFill" aria-hidden="true"/>
   <view wx:else class="avatar avatar-empty center">头像</view>
   <view class="grow"><view class="t-xl">{{profile.name}}</view><view class="muted num">{{profile.phone}}</view></view>
   <text class="muted t-s">点按更换头像</text>
@@ -19,7 +21,7 @@
  <view class="section surface">
   <view class="t-l">服务标签（最多 3 个）</view>
   <view class="tags">
-   <button wx:for="{{serviceTags}}" wx:key="*this" class="tag {{chosen[item]?'on':''}}" data-tag="{{item}}" disabled="{{busy}}" bindtap="tag">{{item}}</button>
+   <button wx:for="{{serviceTags}}" wx:key="*this" class="tag {{chosen[item]?'on':''}}" aria-label="{{item}}{{chosen[item]?'，已选':''}}" data-tag="{{item}}" disabled="{{busy}}" bindtap="tag">{{item}}</button>
   </view>
  </view>
 
@@ -36,10 +38,10 @@
   </block>
   <block wx:else>
    <view class="t-s muted">车牌、车型、核载人数和证照修改需后台审核，通过后生效。手机号如需更换请联系客服。</view>
-   <view class="form-row"><text class="field-label">车牌号</text><input class="grow num" maxlength="10" data-field="plate" value="{{plate}}" bindinput="input"/></view>
-   <view class="form-row"><text class="field-label">车型</text><input class="grow" maxlength="50" data-field="model" value="{{model}}" bindinput="input"/></view>
+   <view class="form-row"><text class="field-label">车牌号</text><input class="grow num" maxlength="10" aria-label="车牌号" placeholder="如 吉H12345" placeholder-class="hint" data-field="plate" value="{{plate}}" bindinput="input"/></view>
+   <view class="form-row"><text class="field-label">车型</text><input class="grow" maxlength="50" aria-label="车型" placeholder="如 大众捷达" placeholder-class="hint" data-field="model" value="{{model}}" bindinput="input"/></view>
    <picker range="{{seatOptions}}" value="{{seats-1}}" bindchange="seat"><view class="form-row"><text class="field-label">核载人数</text><text class="grow num">{{seats}} 人</text></view></picker>
-   <view class="t-s muted" style="margin-top:12px">只需上传要更新的证件照片，并选择新的有效期。</view>
+   <view class="t-s muted papers-hint">只需上传要更新的证件照片，并选择新的有效期。</view>
    <papers-form photos="{{photos}}" expiry="{{expiry}}" bind:photo="photo" bind:date="date"/>
    <view wx:if="{{error}}" class="problem">{{error}}</view>
    <button class="btn btn-primary btn-xl" disabled="{{busy}}" bindtap="submit">{{busy?'正在提交…':'提交审核'}}</button>

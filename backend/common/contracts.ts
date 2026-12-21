@@ -31,7 +31,12 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
   acceptTerms: consent,
   sendCode: (v) => consent(v) && typeof v.phone === 'string',
   bindPhone: (v) => consent(v) && typeof v.phone === 'string' && typeof v.code === 'string',
-  apply: (v) => typeof v.name === 'string' && typeof v.plate === 'string' && typeof v.model === 'string',
+  apply: (v) =>
+    typeof v.name === 'string' &&
+    typeof v.plate === 'string' &&
+    typeof v.model === 'string' &&
+    (v.areaId === undefined || text(v.areaId, 100)),
+  application: () => true,
   profile: () => true,
   updateProfile: (v) => v.avatar !== undefined || v.tags !== undefined,
   requestChange: () => true,
@@ -45,13 +50,17 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
     typeof v.requestId === 'string' &&
     !!v.pickup &&
     (v.subscribed === undefined || typeof v.subscribed === 'boolean') &&
+    (v.subscriptions === undefined ||
+      (Array.isArray(v.subscriptions) &&
+        v.subscriptions.length <= 3 &&
+        v.subscriptions.every((e) => ['accepted', 'arrived', 'closed'].includes(e as string)))) &&
     (v.note === undefined || text(v.note, 60)),
   get: hasId,
   accept: (v) => hasId(v) && hasLocation(v),
-  arrive: hasId,
+  arrive: (v) => hasId(v) && (v.location === undefined || hasLocation(v)),
   board: hasId,
   complete: (v) => hasId(v) && (v.extras === undefined || (Array.isArray(v.extras) && v.extras.length <= 4)),
-  cancel: hasId,
+  cancel: (v) => hasId(v) && (v.reason === undefined || text(v.reason, 40)),
   decline: (v) => hasId(v) && text(v.reason, 40),
   contact: hasId,
   route: (v) => !!v.from && typeof v.from === 'object' && !!v.to && typeof v.to === 'object',

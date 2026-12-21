@@ -170,6 +170,7 @@ function fixture() {
       destination: { ...at(30), name: '车站' },
     })
     await send('d1', { action: 'accept', id, location: { ...at(0), name: '司机' } })
+    await send('d1', { action: 'arrive', id, location: { ...at(0), name: '司机' } }, 500)
     await send('d1', { action: 'board', id }, 1000)
     return id
   }

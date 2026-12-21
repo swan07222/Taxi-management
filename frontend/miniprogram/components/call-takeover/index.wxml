@@ -33,7 +33,8 @@
    <text class="muted">{{offer.assigned?'剩余应答时间':'剩余抢单时间'}}</text><text class="t-xl num {{offer.urgent?'ct-urgent':''}}">{{offer.remaining}}</text>
   </view>
   <view class="ct-timer" aria-hidden="true"><view class="ct-timer-fill {{offer.urgent?'ct-urgent-fill':''}}" style="width:{{offer.progress}}%"/></view>
-  <button class="btn btn-primary ct-grab" disabled="{{busy}}" aria-label="抢单，{{offer.pickup}}，{{offer.distance}}" bindtap="grab">{{busy?'正在接单…':'抢单'}}</button>
-  <button class="btn btn-outline ct-later" disabled="{{busy}}" bindtap="dismiss">暂不接，查看全部</button>
+  <button class="btn btn-primary ct-grab" disabled="{{busy}}" aria-label="{{offer.assigned?'接单':'抢单'}}，{{offer.pickup}}，直线 {{offer.distance}}" bindtap="grab">{{busy?'正在接单…':(offer.assigned?'接单':'抢单')}}</button>
+  <button wx:if="{{offer.assigned}}" class="btn btn-outline ct-later" disabled="{{busy}}" bindtap="decline">拒单</button>
+  <button wx:else class="btn btn-outline ct-later" disabled="{{busy}}" bindtap="dismiss">暂不接，查看全部</button>
  </view>
 </view>

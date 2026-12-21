@@ -3,13 +3,14 @@ import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type Row } from '../api'
 import { display } from '../columns'
+import { confirmOnce } from '../confirm'
 import { usePagedList } from '../list'
 import { busy, run } from '../session'
 import Pager from './Pager.vue'
 
 // Announcements for passengers, drivers or both, optionally limited to one area. The newest
 // active one that applies is shown in the Mini Program; the list keeps the history.
-const { items, more, page, reload, load } = usePagedList('announcements')
+const { items, more, page, failed, total, reload, load } = usePagedList('announcements')
 const areas = ref<{ _id: string; name: string }[]>([])
 onMounted(() => {
   void reload(0)
@@ -20,10 +21,10 @@ onMounted(() => {
 })
 const audiences = { all: '全部用户', passenger: '乘客', driver: '司机' }
 const draft = reactive({ title: '', content: '', audience: 'all', areaId: '', until: '' })
-function publish() {
+async function publish() {
   const expiresAt = draft.until ? Date.parse(draft.until + 'T23:59:59+08:00') : null
-  if (!window.confirm(`向${audiences[draft.audience as keyof typeof audiences]}发布「${draft.title}」？`))
-    return
+  const audience = audiences[draft.audience as keyof typeof audiences]
+  if (!(await confirmOnce(`向${audience}发布「${draft.title}」？`, { confirmText: '发布' }))) return
   void run(async () => {
     await api('saveAnnouncement', { ...draft, expiresAt })
     Object.assign(draft, { title: '', content: '', audience: 'all', areaId: '', until: '' })
@@ -31,8 +32,10 @@ function publish() {
     await load(0)
   })
 }
-function toggle(row: Row) {
-  if (!window.confirm(row.active ? '撤下这条公告？' : '重新发布这条公告？')) return
+async function toggle(row: Row) {
+  const question = row.active ? '撤下这条公告？' : '重新发布这条公告？'
+  if (!(await confirmOnce(question, { danger: !!row.active, confirmText: row.active ? '撤下' : '发布' })))
+    return
   void run(async () => {
     await api('saveAnnouncement', { id: row._id, active: !row.active })
     await load(page.value)
@@ -95,6 +98,6 @@ const areaName = (id: unknown) =>
         </tr>
       </tbody>
     </table>
-    <Pager :page="page" :more="more" :empty="!items.length" @go="reload" />
+    <Pager :page="page" :more="more" :empty="!items.length" :failed="failed" :total="total" @go="reload" />
   </section>
 </template>

@@ -52,6 +52,10 @@ export function present(input: {
         Math.min(100, Math.round(((o.expiresAt - now) / Math.max(1, o.expiresAt - o.createdAt)) * 100)),
       ),
       urgent: o.expiresAt - now <= 30000,
+      estimate: o.estimate ? meters(o.estimate.meters) + ' · 约 ' + yuan(o.estimate.fare) + ' 元' : '',
+      note: o.note || '',
+      // Assigned calls read 接单 and can be declined; open calls are grabbed.
+      assigned: !!o.assignedUntil && o.assignedUntil > now,
     }))
   const called = offers.find((o) => o.id === spotlight && o.expiresAt > now)
   const at = called?.location && { ...called.location, name: called.pickup }
@@ -150,8 +154,11 @@ export function present(input: {
           }
         : null,
     // Its own key: the route changes on a replan, the markers on every position report.
+    // Drawn on the pickup map before boarding and on the trip map after.
     tripRoute:
-      phase === 'riding' && input.route?.length ? [{ points: input.route, color: '#1f6feb', width: 6 }] : [],
+      (phase === 'riding' || phase === 'enRoute' || phase === 'waiting') && input.route?.length
+        ? [{ points: input.route, color: '#1f6feb', width: 6 }]
+        : [],
     fatigue:
       (input.dutyHours || 0) >= 4
         ? '已连续出车 ' + Math.floor(input.dutyHours || 0) + ' 小时，请找安全地点停车休息 20 分钟'

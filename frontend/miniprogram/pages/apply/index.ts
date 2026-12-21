@@ -4,9 +4,13 @@ import { typeScale } from '../../services/display'
 import { vehicle } from '../../shared/domain/vehicle'
 import { photoKinds, datedKinds, photoLabels, dateLabels, seatsInput } from '../../shared/domain/documents'
 import { uploadAll } from '../../services/upload'
+import type { ApplicationView } from '../../shared/contracts/orders'
 
 // Uploaded file IDs by local path, so a failed submit does not upload the same photo twice.
+// Photos already on the server map to themselves and are sent again as they are.
 const uploaded: Record<string, string> = {}
+// The earlier application fills the form once; later shows (such as after picking a photo) keep edits.
+let filled = false
 
 const errors = {
   name: '请填写真实姓名，至少两个字',
@@ -31,6 +35,12 @@ Page({
     error: '',
     field: '',
     refreshing: false,
+    areas: [] as { id: string; name: string }[],
+    areaNames: [] as string[],
+    areaIndex: -1,
+  },
+  onLoad() {
+    filled = false
   },
   onShow() {
     void this.refresh()
@@ -49,11 +59,50 @@ Page({
         plate: s.driver?.plate || this.data.plate,
         name: s.driver?.name || this.data.name,
       })
+      if (!s.driver) await this.prefill()
     } catch (e) {
       this.setData({ error: message(e) })
     } finally {
       this.setData({ refreshing: false })
     }
+  },
+  // A rejected applicant corrects the earlier form instead of starting again; photos stay uploaded.
+  async prefill() {
+    let a: ApplicationView
+    try {
+      a = await request('application', {})
+    } catch {
+      return // The form still works without the earlier answers.
+    }
+    const areas = a.areas || []
+    const update: Record<string, unknown> = {
+      areas,
+      areaNames: areas.map((x) => x.name),
+      reason: a.reason || this.data.reason,
+    }
+    if (!filled && (a.status === 'rejected' || a.status === 'pending')) {
+      filled = true
+      const photos: Record<string, string> = {}
+      for (const [kind, id] of Object.entries(a.photos || {})) {
+        if (!id) continue
+        photos[kind] = id
+        uploaded[id] = id
+      }
+      Object.assign(update, {
+        name: a.name || this.data.name,
+        plate: a.plate || this.data.plate,
+        model: a.model || this.data.model,
+        seats: a.seats || this.data.seats,
+        photos: { ...photos, ...this.data.photos },
+        expiry: { ...a.expiry, ...this.data.expiry },
+      })
+    }
+    const index = areas.findIndex((x) => x.id === a.areaId)
+    if (this.data.areaIndex < 0 || this.data.areaIndex >= areas.length) update.areaIndex = index
+    this.setData(update)
+  },
+  area(e: WechatMiniprogram.PickerChange) {
+    this.setData({ areaIndex: Number(e.detail.value), field: '', error: '' })
   },
   input(e: WechatMiniprogram.Input) {
     const key = String(e.currentTarget.dataset.field)
@@ -85,11 +134,22 @@ Page({
     const missingDate = datedKinds.find((k) => !this.data.expiry[k])
     if (missingDate)
       return this.setData({ field: missingDate, error: '请选择' + dateLabels[missingDate] + '有效期' })
+    const areas = this.data.areas
+    const area = areas[this.data.areaIndex]
+    if (areas.length && !area) return this.setData({ field: 'area', error: '请选择服务区域' })
     const seats = seatsInput(this.data.seats)
     this.setData({ busy: true, field: '', error: '', name, model, plate })
     try {
       const photos = await uploadAll(this.data.photos, uploaded)
-      await request('apply', { name, plate, model, seats, photos, expiry: this.data.expiry })
+      await request('apply', {
+        name,
+        plate,
+        model,
+        seats,
+        photos,
+        expiry: this.data.expiry,
+        ...(area ? { areaId: area.id } : {}),
+      })
       this.setData({ status: 'pending', reason: '' })
       wx.pageScrollTo({ scrollTop: 0, duration: 0 })
     } catch (e) {

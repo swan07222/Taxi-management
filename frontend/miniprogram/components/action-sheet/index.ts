@@ -1,6 +1,13 @@
 Component({
   options: { styleIsolation: 'apply-shared' },
-  properties: { show: Boolean, title: String, options: Array, busy: Boolean },
+  properties: {
+    show: Boolean,
+    title: String,
+    options: Array,
+    busy: Boolean,
+    hint: { type: String, value: '取消后将通知乘客，您将继续听单。' },
+    confirmText: { type: String, value: '确认取消订单' },
+  },
   data: { selected: -1 },
   observers: {
     show() {

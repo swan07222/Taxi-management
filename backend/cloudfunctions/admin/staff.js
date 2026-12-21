@@ -223,7 +223,10 @@ async function saveRole(tx, input, admin, mine) {
   )
   requireValue(Array.isArray(input.scope) && input.scope.length <= 50, '数据范围无效')
   const scope = input.scope.map((s) => value(s, 100))
-  for (const area of scope) requireValue(await tx.read('areas', area), '区域不存在')
+  for (const area of scope) {
+    await tx.advisory('area:' + area)
+    requireValue(await tx.read('areas', area), '区域不存在')
+  }
   const existing = await tx.read('staffRoles', id)
   const permissions = [...new Set(input.permissions)]
   // Both what the role holds now and what it would hold must be within the caller's own.

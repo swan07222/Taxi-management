@@ -20,7 +20,7 @@
   width: 48px;
   height: 48px;
   box-sizing: border-box;
-  background: #fff;
+  background: var(--logo-bg);
   padding: 4px;
   border-radius: 50%;
 }
@@ -115,4 +115,23 @@
   .profile .nav-action { padding: 0 6px; gap: 3px; }
   .profile .num { font-size: var(--fs-s); }
   .profile .grow { min-width: 5.6em; }
+}
+.tone-success {
+  color: var(--success);
+  font-weight: 600;
+}
+.tone-muted {
+  color: var(--ink-3);
+}
+.tone-danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+.tone-active {
+  color: var(--ink);
+  font-weight: 600;
+}
+.contact-driver {
+  margin-top: 16px;
+  gap: 8px;
 }

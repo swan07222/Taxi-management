@@ -34,12 +34,8 @@ for (const name of domain) {
 }
 for (const file of ['flower.png', 'logo.png', 'skyline.svg', 'taxi.svg'])
   sync('shared/assets/' + file, clientRoot + 'assets/' + file)
-// Presentation only. Neither API needs the festival schedule or its artwork.
+// The Mini Program tracks its own optimized JPEGs. Never replace them with the website originals.
 sync('shared/domain/holidays.ts', clientRoot + 'shared/domain/holidays.ts')
-for (const file of fs.readdirSync('shared/assets/holidays')) {
-  if (/^[a-z-]+\.jpg$/.test(file))
-    sync('shared/assets/holidays/' + file, clientRoot + 'assets/holidays/' + file)
-}
 
 const compiled = '.test-build/strict/'
 for (const unit of ['orders', 'admin']) {
@@ -48,6 +44,8 @@ for (const unit of ['orders', 'admin']) {
   for (const name of domain)
     if (unit === 'orders' || name !== 'dispatch')
       sync(compiled + 'shared/domain/' + name + '.js', dest + name + '.js')
+  // Staff dispatch tools (改派, 指派) need the booking rules under a name that does not clash.
+  if (unit === 'admin') sync(compiled + 'shared/domain/dispatch.js', dest + 'booking.js')
   sync(compiled + 'backend/common/contracts.js', dest + 'contracts.js')
   sync('backend/common/postgres.cjs', dest + 'postgres.cjs')
 }

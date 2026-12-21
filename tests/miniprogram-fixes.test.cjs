@@ -356,3 +356,33 @@ test('driver ratings load more once at a time, keep ties across pages and surviv
   assert.equal(new Set(page.data.ratings.map((r) => r.id)).size, 21)
   assert.equal(page.data.more, false)
 })
+
+test('a remembered trip reopens only to rate it shortly after drop-off', () => {
+  const { resumable } = require('../.test-build/pages/passenger/controller')
+  const at = Date.now()
+  const done = { ...ride('a', 'completed'), completedAt: at - 600000 }
+  assert.equal(resumable(done, at), true)
+  assert.equal(resumable({ ...done, rated: true }, at), false)
+  assert.equal(resumable({ ...done, completedAt: at - 3 * 3600000 }, at), false)
+  assert.equal(resumable(ride('b', 'cancelled'), at), false)
+})
+
+test('the cancel prompt shows the free window, then warns once it has passed', () => {
+  const { cancelNotice } = require('../.test-build/pages/passenger/view')
+  const at = Date.now()
+  assert.match(cancelNotice({ ...ride('a'), freeCancelUntil: at + 83000 }, at), /免费取消剩余 1:23/)
+  assert.match(cancelNotice({ ...ride('a'), freeCancelUntil: at - 1 }, at), /可能计入你的取消记录/)
+})
+
+test('arriving sends the freshest driver position with the request', async (t) => {
+  const sent = []
+  t.mock.method(api, 'request', async (action, input) => {
+    sent.push([action, input])
+    return action === 'arrive' ? { id: 'a', status: 'arrived' } : {}
+  })
+  const c = new DriverController({ render: noop, leave: assert.fail })
+  c.order = ride('a', 'accepted')
+  c.current = elsewhere
+  await c.advance('arrive')
+  assert.deepEqual(sent[0], ['arrive', { id: 'a', location: elsewhere }])
+})

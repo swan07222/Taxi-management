@@ -1,9 +1,11 @@
-import { simulator } from '../../services/api'
+import { now, simulator } from '../../services/api'
 import { typeScale } from '../../services/display'
 import { PassengerController } from './controller'
+import { cancelNotice } from './view'
 import { changes } from '../../services/task'
 import { emergency } from '../../services/device'
 import { complaintCategories, ratingTags, maxRatingTags } from '../../shared/domain/quality'
+import { passengerCancelReasons } from '../../shared/domain/dispatch'
 import { toast } from '../../services/api'
 
 const shareTitle = '我正在乘坐金达莱出行，点击查看行程'
@@ -24,6 +26,8 @@ Page({
     pickup: '',
     destination: '',
     note: '',
+    // The note for the driver stays behind a link until the passenger asks for it.
+    noteOpen: false,
     ratingTags,
     complaintCategories,
     stars: 5,
@@ -91,25 +95,35 @@ Page({
     void ride.actions.run(() => ride.again(), ride.failed)
   },
   home() {
+    this.setData({ noteOpen: false })
     ride.home()
   },
-  cancel() {
-    wx.showModal({
+  // 取消叫车: what it costs first, then why. Backing out of either step keeps the booking.
+  async cancel() {
+    const { confirm } = await wx.showModal({
       title: '确定取消叫车吗？',
-      content: '取消后，司机将无法继续接您。',
+      content: cancelNotice(ride.order, now()),
       confirmText: '取消叫车',
       cancelText: '继续等待',
-      success: ({ confirm }) => {
-        if (confirm) void ride.actions.run(() => ride.cancel(), ride.failed)
-      },
     })
+    if (!confirm) return
+    const tapIndex = await wx
+      .showActionSheet({ alertText: '请选择取消原因', itemList: passengerCancelReasons })
+      .then(
+        (res) => res.tapIndex,
+        () => -1,
+      )
+    const reason = passengerCancelReasons[tapIndex]
+    if (reason) void ride.actions.run(() => ride.cancel(reason), ride.failed)
   },
   callDriver() {
     void ride.actions.run(() => ride.contact(), ride.failed)
   },
   sos() {
-    void ride.sos()
-    void emergency()
+    void emergency(() => ride.sos())
+  },
+  openNote() {
+    this.setData({ noteOpen: true })
   },
   noteInput(e: WechatMiniprogram.Input) {
     ride.note = e.detail.value

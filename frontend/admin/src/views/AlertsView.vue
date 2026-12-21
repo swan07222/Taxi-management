@@ -1,35 +1,54 @@
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue'
+import { onMounted, onUnmounted, reactive } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, type Row } from '../api'
 import { columns, display } from '../columns'
+import { askReason } from '../confirm'
 import { usePagedList } from '../list'
-import { busy, run } from '../session'
+import { busy, refreshPending, run } from '../session'
 import RecordTable from './RecordTable.vue'
 
 // 异常提醒: raised by the trip service for detours, long stops, fatigue, frequent cancels, fare
 // changes and SOS presses. Staff check each one and record what they did.
-const filters = reactive({ handled: 'open', kind: '' })
+// The SOS banner links here with ?kind=sos.
+const filters = reactive({ handled: 'open', kind: useRoute().query.kind === 'sos' ? 'sos' : '' })
 let applied = { ...filters }
-const { items, more, page, reload, load } = usePagedList('alerts', () => applied)
+const { items, more, page, failed, total, reload, load } = usePagedList('alerts', () => applied)
 const header = columns.alerts!
-onMounted(() => reload(0))
+// New alerts, SOS calls above all, show up without a manual refresh.
+let timer = 0
+onMounted(() => {
+  void reload(0)
+  timer = window.setInterval(() => {
+    if (!document.hidden && !busy.value) void reload()
+  }, 15000)
+})
+onUnmounted(() => window.clearInterval(timer))
 function search() {
   applied = { ...filters }
   void reload(0)
 }
-function handle(row: Row) {
-  const note = window.prompt('处理说明（如：已电话联系司机，乘客安全）')?.trim()
+async function handle(row: Row) {
+  const note = await askReason('处理异常提醒', '处理说明', {
+    message: row.kind === 'sos' ? '请确认已联系乘客和司机，必要时已报警。' : undefined,
+    input: { label: '处理说明', placeholder: '如：已电话联系司机，乘客安全', maxlength: 100 },
+    confirmText: '标记已处理',
+  })
   if (!note) return
   void run(async () => {
     await api('handleAlert', { id: row._id, note })
     await load(page.value)
+    void refreshPending()
   })
 }
 </script>
 <template>
   <header>
     <h1>异常提醒</h1>
-    <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
+    <div class="tools">
+      <small>每 15 秒自动刷新</small>
+      <t-button variant="outline" :loading="busy" @click="reload()">刷新</t-button>
+    </div>
   </header>
   <p v-if="items.some((r) => r.kind === 'sos' && !r.handled)" role="alert">
     有未处理的紧急求助，请立即联系乘客和司机，必要时报警。
@@ -49,6 +68,7 @@ function handle(row: Row) {
         <option value="fatigue">疲劳驾驶</option>
         <option value="frequentCancel">频繁取消</option>
         <option value="fareChange">费用调整</option>
+        <option value="silent">定位中断</option>
       </select>
       <t-button :disabled="busy" type="submit">查询</t-button>
     </form>
@@ -57,6 +77,8 @@ function handle(row: Row) {
       :items="items"
       :page="page"
       :more="more"
+      :failed="failed"
+      :total="total"
       :text="(row, key) => display(row, key)"
       :row-class="(row) => ({ flag: row.kind === 'sos' && !row.handled })"
       @go="reload"

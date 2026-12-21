@@ -119,4 +119,26 @@ async function fatigue(repo, driver, now) {
   })
   return true
 }
-module.exports = { measure, liveFare, record, settle, fatigue, ruleOf }
+// Timer: a running trip whose driver stopped reporting (phone off, app killed) raises one alert per
+// silence, so staff can reach both parties and close the trip early.
+async function watchTrips(db, transact) {
+  if (!db.silentTrips) return { silentTrips: 0 }
+  const ids = await db.silentTrips(Date.now() - risk.silentMinutes * 60000, 50)
+  for (const id of ids)
+    await transact(db, async (repo, now) => {
+      const order = await repo.read('orders', id)
+      if (order?.status !== 'riding') return
+      await repo.update('orders', id, { silentAlertAt: now })
+      await raise(repo, {
+        kind: 'silent',
+        orderId: id,
+        driverId: order.driverId,
+        areaId: order.areaId,
+        passengerOpenid: order.passengerOpenid,
+        detail: '行程中超过 ' + risk.silentMinutes + ' 分钟未收到司机定位，请联系司机和乘客',
+        createdAt: now,
+      })
+    })
+  return { silentTrips: ids.length }
+}
+module.exports = { measure, liveFare, record, settle, fatigue, ruleOf, watchTrips }

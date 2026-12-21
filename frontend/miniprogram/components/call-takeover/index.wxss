@@ -71,7 +71,7 @@
   background: var(--canvas);
 }
 .ct-actions {
-  padding: 0 var(--edge) env(safe-area-inset-bottom);
+  padding: 0 var(--edge) var(--safe);
   border-top: 1px solid var(--line);
 }
 .ct-clock { padding: 14px 0 8px; }

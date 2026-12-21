@@ -1,4 +1,5 @@
-const { authorize, redact, inScope, scoped } = require('./operations')
+const { authorize, roleOf, redact, inScope, scoped } = require('./operations')
+const { dispatchFlags, assignCandidates } = require('./orderops')
 const {
   authenticate,
   requireSession,
@@ -27,9 +28,7 @@ const content = require('./content')
 // the role so a role limited to some areas sees only those.
 const readers = {
   dispatch: (db, input, role) => dispatch(db, Date.now(), input.bounds, role.scope),
-  pendingCount: async (db, input, role) => ({
-    pending: await db.count('drivers', scoped(db, role, { status: 'pending' })),
-  }),
+  assignCandidates: (db, input, role) => assignCandidates(db, input, role),
   dashboard: (db, input, role) => dashboard(db, Date.now(), role.scope),
   settings: async (db) => {
     const data = await db.read('settings', 'default')
@@ -53,6 +52,17 @@ const readers = {
   blacklist: (db, input) => content.blacklist(db, input),
 }
 
+// Badge counts for the console menu. Each is 0 for a section the role cannot open.
+async function pendingCount(db, role) {
+  const can = (section) => role.permissions.includes(section)
+  const open = (kind) => scoped(db, role, { handled: false, ...(kind ? { kind } : {}) })
+  return {
+    pending: can('applications') ? await db.count('drivers', scoped(db, role, { status: 'pending' })) : 0,
+    alerts: can('alerts') ? await db.count('alerts', open()) : 0,
+    sos: can('alerts') ? await db.count('alerts', open('sos')) : 0,
+  }
+}
+
 // 司机审核 opens applicants with applicantDetail; 司机管理 opens any driver with driverDetail.
 async function driverDetail(db, admin, role, id, action = 'driverDetail') {
   const d = await db.read('drivers', value(id, 100))
@@ -62,6 +72,13 @@ async function driverDetail(db, admin, role, id, action = 'driverDetail') {
   )
   inScope(role, d.areaId)
   await log(db, admin._id, action, id)
+  // Reviewers pick the service area while approving.
+  const areas =
+    action === 'applicantDetail'
+      ? (await rules.areas(db)).items
+          .filter((a) => a.kind === 'city' && a.enabled && (!role.scope.length || role.scope.includes(a._id)))
+          .map((a) => ({ _id: a._id, name: a.name }))
+      : undefined
   const s = stats(d.stats)
   const now = Date.now()
   const complaints = await db.count('tickets', { driverId: d._id, kind: 'complaint' })
@@ -85,6 +102,7 @@ async function driverDetail(db, admin, role, id, action = 'driverDetail') {
     dispatchEnabled: d.dispatchEnabled !== false,
     areaId: d.areaId || '',
     faceCheck: d.faceCheck || null,
+    ...(areas ? { areas } : {}),
     quality: {
       accepted: s.accepted,
       completed: s.completed,
@@ -158,7 +176,9 @@ async function orderDetail(db, admin, role, id) {
     reason: redact(row.reason),
     note: row.note || '',
     canResolve: admin.canResolveOrders === true && overdue(row, now) && row.status !== 'riding',
-    canCloseTrip: admin.canResolveOrders === true && overdue(row, now) && row.status === 'riding',
+    canCloseTrip: admin.canResolveOrders === true && (await risk.closable(db, row, now)),
+    silentMinutes: await risk.silentMinutes(db, row, now),
+    ...dispatchFlags(row, now, role.permissions),
     driver: driver ? driver.name + ' · ' + driver.plate : '—',
     estimateMeters: row.estimateMeters || 0,
     meters: fare?.meters ?? null,
@@ -182,6 +202,7 @@ async function handleAdmin(db, auth, input) {
   requireSession(admin, session)
   // An account given a new password must replace it before anything else.
   if (admin.mustChangePassword === true) requireValue(false, '请先修改初始密码')
+  if (action === 'pendingCount') return pendingCount(db, await roleOf(db, admin))
   const role = await authorize(db, admin, action)
   if (Object.hasOwn(readers, action)) return readers[action](db, input, role)
   switch (action) {

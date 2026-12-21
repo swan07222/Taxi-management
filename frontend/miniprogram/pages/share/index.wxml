@@ -1,5 +1,10 @@
 <page-meta page-style="{{font}}"/>
-<view wx:if="{{!ready}}" class="state"><view class="muted">{{error||'正在加载行程…'}}</view></view>
+<view wx:if="{{!ready}}" class="state">
+ <view class="t-xl">{{error?'暂时无法查看行程':'行程分享'}}</view>
+ <view class="muted">{{error||'正在加载行程…'}}</view>
+ <button wx:if="{{error&&canRetry}}" class="btn btn-primary" bindtap="retry">重新加载</button>
+ <view wx:elif="{{!error}}" class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
+</view>
 <view wx:else class="share">
  <map wx:if="{{trip.location}}" class="share-map" latitude="{{trip.location.latitude}}" longitude="{{trip.location.longitude}}" markers="{{markers}}" scale="15" aria-label="车辆位置"/>
  <view class="section surface">

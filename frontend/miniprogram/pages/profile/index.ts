@@ -42,9 +42,8 @@ Page({
         profile: p,
         states,
         chosen: Object.fromEntries(p.tags.map((t) => [t, true])),
-        plate: p.plate,
-        model: p.model,
-        seats: p.seats || 5,
+        // Picking a photo hides and re-shows the page; keep the driver's unsaved edits.
+        ...(this.data.editing ? {} : { plate: p.plate, model: p.model, seats: p.seats || 5 }),
       })
     } catch (e) {
       this.setData({ error: message(e) })

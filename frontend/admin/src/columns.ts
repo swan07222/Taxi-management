@@ -214,6 +214,7 @@ const labels: Record<string, string> = {
   frequentCancel: '频繁取消',
   fareChange: '费用调整',
   sos: '紧急求助',
+  silent: '定位中断',
 }
 const faultLabels: Record<string, string> = {
   driver: '司机责任',

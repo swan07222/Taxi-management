@@ -1,4 +1,4 @@
-const { authorize, inScope } = require('./operations')
+const { authorize, inScope, scoped, limited, platformWide, requireUnlimited } = require('./operations')
 const { log } = require('./audit')
 const { requireSession, requireValue, value, driverInput, settingsInput } = require('./policy')
 const { resolvePickup } = require('./recovery')
@@ -7,7 +7,16 @@ const tickets = require('./tickets')
 const risk = require('./risk')
 const rules = require('./rules')
 const content = require('./content')
+const orderops = require('./orderops')
+const { reviewed } = require('./notices')
 
+// A driver who can no longer take calls must not keep holding a 指派 offer: the passenger would
+// wait it out and the driver would be charged a miss. The order timer offers it to the next driver.
+async function releaseOffers(tx, driverId) {
+  const held = await tx.find('orders', { status: 'pending', assignedTo: driverId }, { limit: 5 })
+  for (const row of held)
+    await tx.update('orders', row._id, { assignedTo: '', assignedUntil: null, assignCheckedAt: 0 })
+}
 async function saveDriver(tx, { id, data }, admin, role) {
   const fields = driverInput(data)
   const record = await tx.read('drivers', id)
@@ -63,6 +72,13 @@ async function reviewDriver(tx, input, admin, role) {
   requireValue(record && record.status === 'pending', '申请不存在或已处理')
   inScope(role, record.areaId)
   const reviewedAt = Date.now()
+  // The reviewer may set the service area while approving. A limited role only to its own areas.
+  const areaId = input.approve && input.areaId ? value(input.areaId, 100) : ''
+  if (areaId) {
+    inScope(role, areaId)
+    await tx.advisory('area:' + areaId)
+    requireValue(await tx.read('areas', areaId), '区域不存在')
+  }
   if (input.approve) {
     const user = await tx.read('users', record.boundOpenid)
     requireValue(
@@ -73,12 +89,14 @@ async function reviewDriver(tx, input, admin, role) {
         !user.driverId,
       '申请人账号状态已变化，无法通过',
     )
-    await tx.update('drivers', id, { status: 'active', reviewedAt })
+    await tx.update('drivers', id, { status: 'active', reviewedAt, ...(areaId ? { areaId } : {}) })
     await tx.update('users', user._id, { role: 'driver', driverId: id })
-    return '通过司机申请'
+    tx.afterCommit(() => reviewed(record.boundOpenid, true, ''))
+    return '通过司机申请' + (areaId ? ' / 区域 ' + areaId : '')
   }
   const reason = value(input.reason, 60)
   await tx.update('drivers', id, { status: 'rejected', reason, reviewedAt })
+  tx.afterCommit(() => reviewed(record.boundOpenid, false, reason))
   return '驳回：' + reason
 }
 
@@ -94,17 +112,21 @@ async function changeStatus(tx, { id, action, enabled, reason: note }, admin, ro
       !record.activeOrderId,
     '账号类型不符或已有进行中的订单',
   )
-  // Passengers belong to no area; drivers are limited to the role's areas.
+  // Passengers belong to no area: a limited role acts only on passengers who rode in its areas.
   if (driver) inScope(role, record.areaId)
+  else await passengerInScope(tx, role, id)
   if (driver)
     requireValue(
       ['active', 'disabled'].includes(record.status) || (enabled && record.status === 'banned'),
       '请先审核该申请',
     )
   if (driver && (await tx.read('driverPresence', id))) await tx.remove('driverPresence', id)
+  if (driver && !enabled) await releaseOffers(tx, id)
   const status = enabled ? 'active' : driver ? 'disabled' : 'blocked'
   const reason = enabled ? '' : value(note, 100)
-  await tx.update(table, id, driver ? { status, online: false, paused: false, reason } : { status })
+  // Lifting a ban also lifts the dispatch stop the ban set; 停用 never set it.
+  const unban = driver && enabled && record.status === 'banned' ? { dispatchEnabled: true } : {}
+  await tx.update(table, id, driver ? { status, online: false, paused: false, reason, ...unban } : { status })
   return enabled ? '启用' : '停用 ' + reason
 }
 
@@ -117,8 +139,10 @@ async function driverRules(tx, { id, dispatchEnabled, areaId }, admin, role) {
   const area = areaId ? value(areaId, 100) : ''
   // A limited role can move a driver only between its own areas, never to 不限区域.
   inScope(role, area)
+  if (area) await tx.advisory('area:' + area)
   if (area) requireValue(await tx.read('areas', area), '区域不存在')
   await tx.update('drivers', id, { dispatchEnabled, areaId: area })
+  if (!dispatchEnabled) await releaseOffers(tx, id)
   return (dispatchEnabled ? '允许接单' : '暂停派单') + (area ? ' / 区域 ' + area : ' / 不限区域')
 }
 
@@ -131,6 +155,7 @@ async function banDriver(tx, { id, reason: note }, admin, role) {
   inScope(role, record.areaId)
   requireValue(!record.activeOrderId, '司机有进行中的订单，请先处理')
   if (await tx.read('driverPresence', id)) await tx.remove('driverPresence', id)
+  await releaseOffers(tx, id)
   await tx.update('drivers', id, {
     status: 'banned',
     online: false,
@@ -154,10 +179,19 @@ async function faceCheck(tx, { id, passed, note }, admin, role) {
   return (passed ? '人脸核验通过' : '人脸核验未通过') + (result.note ? '：' + result.note : '')
 }
 
-async function flagPassenger(tx, { id, flagged }) {
+async function passengerInScope(tx, role, uid) {
+  if (!role || !limited(role)) return
+  const rides = await tx.find('orders', scoped(tx, role, { passengerOpenid: uid }), {
+    fields: ['_id'],
+    limit: 1,
+  })
+  inScope(role, rides.length ? role.scope[0] : '')
+}
+async function flagPassenger(tx, { id, flagged }, admin, role) {
   requireValue(typeof flagged === 'boolean')
   const record = await tx.read('users', id)
   requireValue(record && record.role === 'passenger', '乘客不存在')
+  await passengerInScope(tx, role, id)
   await tx.update('users', id, { flagged })
   return flagged ? '标记关注' : '取消标记'
 }
@@ -170,9 +204,9 @@ async function handleFeedback(tx, { id }) {
 
 async function saveSettings(tx, { data }) {
   const next = settingsInput(data)
-  // Keep the dispatch, fare and help settings saved from 派单与计价.
-  const { _id, ...current } = (await tx.read('settings', 'default')) || {}
-  await tx.set('settings', 'default', { ...current, ...next })
+  // Write only these columns, so a concurrent save from 派单与计价 is not overwritten.
+  if (await tx.read('settings', 'default')) await tx.update('settings', 'default', next)
+  else await tx.set('settings', 'default', next)
   return next.serviceCity + ' / ' + next.radiusMeters + '米 / ' + next.orderTimeoutSeconds + '秒'
 }
 
@@ -197,6 +231,9 @@ const handlers = {
   flagPassenger,
   judgeFault: risk.judgeFault,
   closeTrip: risk.closeTrip,
+  assignOrder: orderops.assignOrder,
+  extendOrder: orderops.extendOrder,
+  requeueOrder: orderops.requeueOrder,
   handleAlert: risk.handleAlert,
   saveTicket: tickets.saveTicket,
   assignTicket: tickets.assignTicket,
@@ -236,6 +273,9 @@ const needsId = new Set([
   'flagPassenger',
   'judgeFault',
   'closeTrip',
+  'assignOrder',
+  'extendOrder',
+  'requeueOrder',
   'handleAlert',
   'assignTicket',
   'resolveTicket',
@@ -255,6 +295,7 @@ const confirmed = new Set([
   'removeBlacklist',
   'requestJob',
   'closeTrip',
+  'requeueOrder',
 ])
 
 // Any signed-in account may change its own password or sign out, whatever its role.
@@ -266,13 +307,18 @@ async function mutate(db, session, input) {
   if (needsId.has(action)) value(id, 128)
   else if (id !== undefined) requireValue(typeof id === 'string' && id.length <= 128)
   if (confirmed.has(action)) requireValue(input.confirmed === true, '请再次确认此操作')
-  return db.runTransaction(async (tx) => {
+  /** @type {(() => Promise<void>)[]} */
+  const after = []
+  const result = await db.runTransaction(async (tx) => {
+    after.length = 0
+    tx.afterCommit = (fn) => after.push(fn)
     const admin = await tx.read('admins', session.id)
     requireSession(admin, session)
     let role = null
     if (!personal.has(action)) {
       requireValue(admin.mustChangePassword !== true, '请先修改初始密码')
       role = await authorize(tx, admin, action)
+      if (platformWide.has(action)) requireUnlimited(role)
     }
     const detail = await handlers[action](tx, input, admin, role)
     const target =
@@ -280,6 +326,9 @@ async function mutate(db, session, input) {
     await log(tx, session.id, action, target, detail)
     return { ok: true }
   })
+  // Messages go out once the change is committed; they never fail the request.
+  await Promise.allSettled(after.map((fn) => fn()))
+  return result
 }
 
 module.exports = { mutate, isMutation }

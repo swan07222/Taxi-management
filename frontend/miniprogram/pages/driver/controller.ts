@@ -122,6 +122,8 @@ export class DriverController {
   async show() {
     this.hide()
     this.visible = true
+    // The sound setting may have changed on the settings page while this page was hidden.
+    this.alerts.reload()
     const token = this.epoch.next()
     this.network.start()
     this.view.render({ error: '', offers: [], focus: null, focusMap: null })
@@ -388,10 +390,14 @@ export class DriverController {
   }
   async advance(action: 'arrive' | 'board' | 'complete', extras: { amount: number; reason: string }[] = []) {
     if (!this.order) return
-    const ticket = await request(
-      action,
-      action === 'complete' ? { id: this.order.id, extras } : { id: this.order.id },
-    )
+    const id = this.order.id
+    let ticket
+    if (action === 'arrive') {
+      // The server accepts 已到达 only near the pickup, so it needs the freshest fix there is.
+      const location = this.tracker.get() || this.current || (await position(true).catch(() => null))
+      if (this.order?.id !== id) return
+      ticket = await request('arrive', location ? { id, location } : { id })
+    } else ticket = await request(action, action === 'complete' ? { id, extras } : { id })
     if (ticket.status === 'completed') {
       toast('行程已结束，继续听单')
       this.order = null
@@ -400,6 +406,7 @@ export class DriverController {
     if (ticket.status === 'riding' && this.order) {
       // Plan to the destination now, not to the pickup the stale order still points at.
       this.order = { ...this.order, status: 'riding' }
+      this.dropRoute()
       void this.reroute(true)
     }
     if (this.visible) await this.show()
@@ -451,14 +458,17 @@ export class DriverController {
   // Tells staff before the phone dials 110, with the trip and the last position, like the passenger's alert.
   async sos() {
     const location = this.tracker.get() || this.current || (await position(true).catch(() => undefined))
+    // Failures reach device.emergency, which retries and tells the driver whether staff heard.
     await request('sos', {
       id: this.order && active(this.order) ? this.order.id : undefined,
       location: location || undefined,
-    }).catch(() => undefined)
+    })
   }
   async cancel(reason: string) {
     if (!this.order) return
-    await request('cancel', { id: this.order.id, reason })
+    const ticket = await request('cancel', { id: this.order.id, reason })
+    // 车辆故障 or a blocked road hands the call back for another driver instead of ending it.
+    toast(ticket.status === 'pending' ? '已取消，这单将转给其他司机' : '订单已取消')
     this.order = null
     if (this.visible) await this.show()
   }

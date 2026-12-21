@@ -167,8 +167,12 @@ export const risk = {
   fatigueMinutes: 240,
   // Cancellations a driver may make in one China business day before staff are alerted.
   driverCancelsPerDay: 3,
+  // No location from the driver this long during a trip: staff are alerted and may close it.
+  silentMinutes: 5,
+  // Staff may close a trip early once the driver has been silent this long.
+  closeSilentMinutes: 10,
 }
-export type AlertKind = 'detour' | 'longStop' | 'fatigue' | 'frequentCancel' | 'fareChange' | 'sos'
+export type AlertKind = 'detour' | 'longStop' | 'fatigue' | 'frequentCancel' | 'fareChange' | 'sos' | 'silent'
 export function stoppedSince(track: Track, now: number, radius = 50) {
   const last = track[track.length - 1]
   if (!last) return 0

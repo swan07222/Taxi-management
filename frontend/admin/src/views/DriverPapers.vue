@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, can } from '../api'
+import { askReason } from '../confirm'
 import { busy, run } from '../session'
 
 // Paper photos, end dates and pending profile changes for one driver or applicant.
@@ -28,6 +29,8 @@ type Detail = {
   changeReason: string
   score?: number
   faceCheck: null | { passed: boolean; note: string; at: number; source: string }
+  // Applicants only: service areas staff can assign on approval.
+  areas?: { id: string; name: string }[]
   quality?: {
     accepted: number
     completed: number
@@ -42,7 +45,8 @@ type Detail = {
     complaints: number
   }
 }
-const emit = defineEmits<{ changed: [] }>()
+type Applicant = { _id: string; name: string; plate: string; areas?: { id: string; name: string }[] }
+const emit = defineEmits<{ changed: []; decide: [applicant: Applicant, approve: boolean] }>()
 // 司机审核 opens applicants with its own permission; 司机管理 opens any driver.
 const props = withDefaults(defineProps<{ action?: 'driverDetail' | 'applicantDetail' }>(), {
   action: 'driverDetail',
@@ -85,16 +89,25 @@ function review(approve: boolean) {
   })
 }
 // Staff record the outcome of comparing the face photo with the ID card.
-function faceCheck(passed: boolean) {
+async function faceCheck(passed: boolean) {
   const d = detail.value
   if (!d) return
-  const note = passed ? '' : window.prompt('未通过原因')?.trim()
+  const note = passed
+    ? ''
+    : await askReason('人脸核验不通过', '未通过原因', { danger: true, confirmText: '记录' })
   if (!passed && !note) return
   void run(async () => {
     await api('faceCheck', { id: d._id, passed, note })
     detail.value = await api<Detail>(props.action, { id: d._id })
     emit('changed')
   })
+}
+// 司机审核 decides from here after checking the papers; the list view asks for the details.
+function decide(approve: boolean) {
+  const d = detail.value
+  if (!d) return
+  dialog.value?.close()
+  emit('decide', { _id: d._id, name: d.name, plate: d.plate, areas: d.areas }, approve)
 }
 const checkedAt = (ms: number) =>
   new Date(ms).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
@@ -189,6 +202,10 @@ defineExpose({ open })
         </template>
       </section>
       <p v-else-if="detail.changeReason" class="hint">上次变更已驳回：{{ detail.changeReason }}</p>
+      <div v-if="action === 'applicantDetail' && can('reviewDriver')" class="row-actions decision">
+        <t-button :disabled="busy" @click="decide(true)">通过申请</t-button>
+        <t-button theme="danger" variant="outline" :disabled="busy" @click="decide(false)">驳回申请</t-button>
+      </div>
     </template>
   </dialog>
 </template>
@@ -241,6 +258,10 @@ figcaption {
   border-top: 1px solid var(--line);
   margin-top: 16px;
   padding-top: 12px;
+}
+.decision {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
 }
 .row-actions {
   display: flex;

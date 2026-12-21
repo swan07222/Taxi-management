@@ -1,12 +1,21 @@
 export const labels = {
   free: '空车',
   busy: '接驾中',
+  // Online drivers who stopped taking new calls; drawn muted.
+  paused: '暂停接单',
   pending: '待接单',
   accepted: '已接单',
   arrived: '已到达',
 }
 export type Kind = keyof typeof labels
-export type Point = { kind: Kind; label: string; time: number; latitude: number; longitude: number }
+export type Point = {
+  kind: Kind
+  label: string
+  time: number
+  latitude: number
+  longitude: number
+  paused?: boolean
+}
 export interface Snapshot {
   now: number
   points: Point[]
@@ -15,6 +24,11 @@ export interface Snapshot {
   missing: number
 }
 
+// The service marks paused drivers with paused: true; a free one is shown as its own kind.
+export const normalize = (snapshot: Snapshot): Snapshot => ({
+  ...snapshot,
+  points: snapshot.points.map((p) => (p.paused && p.kind === 'free' ? { ...p, kind: 'paused' } : p)),
+})
 // Group dense points of the same type in roughly 100 m cells. The ungrouped view
 // remains available for selecting individual vehicles and pickup addresses.
 export function cluster(points: Point[]): Point[] {
@@ -28,7 +42,7 @@ export function cluster(points: Point[]): Point[] {
   return [...groups.values()].map((group) => {
     const first = group[0]
     if (group.length === 1) return first
-    const vehicles = first.kind === 'free' || first.kind === 'busy'
+    const vehicles = first.kind === 'free' || first.kind === 'busy' || first.kind === 'paused'
     return {
       ...first,
       label: group.length + (vehicles ? ' 辆车' : ' 个上车点') + '（展开查看）',
@@ -112,6 +126,7 @@ export function loadMap(key: string) {
 export const colors: Record<Kind, string> = {
   free: '#107349',
   busy: '#3a59bb',
+  paused: '#83837b',
   pending: '#c33519',
   accepted: '#823c9f',
   arrived: '#355367',

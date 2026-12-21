@@ -3,7 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, type List, type Row } from '../api'
 import { display } from '../columns'
-import { confirmTwice } from '../confirm'
+import { askReason, confirmOnce, confirmTwice } from '../confirm'
 import { busy, run } from '../session'
 
 // 系统设置: data dictionary, Mini Program versions, backups and the registration blacklist.
@@ -24,9 +24,13 @@ const loaders = {
 }
 function show(next: typeof tab.value) {
   tab.value = next
-  void run(async () => {
-    await loaders[next]()
-  })
+  // Queued, so a tab chosen while another load runs still loads.
+  void run(
+    async () => {
+      await loaders[next]()
+    },
+    { queue: true },
+  )
 }
 onMounted(() => show('dictionary'))
 
@@ -43,8 +47,13 @@ function saveEntry(e: Entry & { text: string }) {
 }
 
 const version = reactive({ version: '', minimum: '', notes: '' })
-function publish() {
-  if (!window.confirm(`发布版本 ${version.version}？低于 ${version.minimum} 的小程序会提示用户更新。`)) return
+async function publish() {
+  if (
+    !(await confirmOnce(`发布版本 ${version.version}？低于 ${version.minimum} 的小程序会提示用户更新。`, {
+      confirmText: '发布',
+    }))
+  )
+    return
   void run(async () => {
     await api('saveVersion', version)
     Object.assign(version, { version: '', minimum: '', notes: '' })
@@ -58,17 +67,21 @@ const jobStatus: Record<string, string> = {
   done: '完成',
   failed: '失败',
 }
-function backup() {
-  if (!confirmTwice('立即备份数据库？')) return
+async function backup() {
+  if (!(await confirmTwice('立即备份数据库？', { danger: false, confirmText: '备份' }))) return
   void run(async () => {
     await api('requestJob', { kind: 'backup', confirmed: true })
     await loaders.jobs()
   })
 }
-function restore(row: Row) {
-  const note = window.prompt('恢复原因（必填）')?.trim()
+async function restore(row: Row) {
+  const note = await askReason(`从备份 ${row.file} 恢复`, '恢复原因', {
+    message: '恢复后，备份之后产生的所有订单、账号和设置变更都会丢失。',
+    danger: true,
+    typed: true,
+    confirmText: '恢复',
+  })
   if (!note) return
-  if (!confirmTwice(`从备份 ${row.file} 恢复？恢复后备份之后产生的所有订单、账号和设置变更都会丢失。`)) return
   void run(async () => {
     await api('requestJob', { kind: 'restore', file: row.file, note, confirmed: true })
     await loaders.jobs()
@@ -83,8 +96,13 @@ function addBlacklist() {
     await loaders.blacklist()
   })
 }
-function removeBlacklist(row: Row) {
-  if (!confirmTwice(`将 ${row._id} 移出黑名单？对应的手机号或车牌可以重新申请成为司机。`)) return
+async function removeBlacklist(row: Row) {
+  if (
+    !(await confirmTwice(`将 ${masked(row._id)} 移出黑名单？对应的手机号或车牌可以重新申请成为司机。`, {
+      confirmText: '移出',
+    }))
+  )
+    return
   void run(async () => {
     await api('removeBlacklist', { id: row._id, confirmed: true })
     await loaders.blacklist()

@@ -21,9 +21,12 @@ async function fetchLists() {
 onMounted(() => run(fetchLists))
 function loadHot() {
   tab.value = 'hot'
-  void run(async () => {
-    hot.value = (await api<{ items: Hot[] }>('hotSpots')).items
-  })
+  void run(
+    async () => {
+      hot.value = (await api<{ items: Hot[] }>('hotSpots')).items
+    },
+    { queue: true },
+  )
 }
 
 // The editors reload both lists after a save.
@@ -31,16 +34,21 @@ const areaEditor = ref<InstanceType<typeof AreaEditor>>()
 const spotEditor = ref<InstanceType<typeof SpotEditor>>()
 const edit = (a?: Area) => areaEditor.value?.edit(a)
 const editSpot = (s?: Spot | Hot) => spotEditor.value?.editSpot(s)
-function removeArea(a: Area) {
-  if (!confirmTwice(`删除区域「${a.name}」？使用该区域的账号数据范围、司机区域和公告会失去关联。`)) return
+async function removeArea(a: Area) {
+  if (
+    !(await confirmTwice(`删除区域「${a.name}」？使用该区域的账号数据范围、司机区域和公告会失去关联。`, {
+      confirmText: '删除',
+    }))
+  )
+    return
   void run(async () => {
     await api('removeArea', { id: a._id, confirmed: true })
     await fetchLists()
   })
 }
 
-function removeSpot(s: Spot) {
-  if (!confirmTwice(`删除地点「${s.name}」？`)) return
+async function removeSpot(s: Spot) {
+  if (!(await confirmTwice(`删除地点「${s.name}」？`, { confirmText: '删除' }))) return
   void run(async () => {
     await api('removeSpot', { id: s._id, confirmed: true })
     await fetchLists()

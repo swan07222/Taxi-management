@@ -9,7 +9,7 @@ import {
   seatsInput,
 } from '../shared/domain/documents'
 import { vehicle } from '../shared/domain/vehicle'
-import { active, eligible, distance, validPhone, Role } from '../shared/domain/dispatch'
+import { active, eligible, distance, validPhone, fail, Role } from '../shared/domain/dispatch'
 import type { Detail, Operations, Request } from '../shared/contracts/orders'
 import {
   computeFare,
@@ -22,6 +22,9 @@ import {
 import type { Order } from '../shared/domain/dispatch'
 import { ratingInput, scoreRules, complaintCategories, declineReasons } from '../shared/domain/quality'
 type State = ReturnType<typeof load>
+// Free cancellation after acceptance and masked contact after drop-off, as the server grants them.
+const freeCancelWindow = 120000
+const contactWindow = 24 * 3600000
 // The demo meters a trip from the straight line between the two places and the time on the clock.
 function metered(s: State, o: Order): Detail['trip'] | undefined {
   if (!o.boardedAt) return undefined
@@ -72,9 +75,17 @@ function execute(input: Command): unknown {
       }
     case 'get': {
       const order = s.orders.find((o) => o.id === input.id)
-      if (!order) throw Error('未找到订单')
+      if (!order) fail('未找到订单', 'INVALID')
+      const rider = s.role === 'passenger'
       return {
         ...order,
+        ...(rider && order.status === 'accepted' && order.acceptedAt
+          ? { freeCancelUntil: order.acceptedAt + freeCancelWindow }
+          : {}),
+        ...(rider && order.status === 'pending' && s.redispatched?.[order.id] ? { redispatched: true } : {}),
+        ...(rider && order.status === 'completed' && order.completedAt
+          ? { contactUntil: order.completedAt + contactWindow }
+          : {}),
         driver: order.driverId ? { ...d, location: d.place, rating: 4.9 } : undefined,
         phone: '139****1234',
         nickname: '张女士',
@@ -92,22 +103,45 @@ function execute(input: Command): unknown {
       return { address: distance(nearest, input.location) < 400 ? nearest.name : '文化路附近' }
     }
     case 'sendCode':
-      if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
+      if (!validPhone(input.phone)) fail('请输入正确的手机号', 'INVALID')
       return { resendAfter: 60 }
     case 'acceptTerms':
       return {}
     case 'bindPhone':
-      if (!validPhone(input.phone)) throw Error('请输入正确的手机号')
-      if (input.code !== '123456') throw Error('验证码不正确')
+      if (!validPhone(input.phone)) fail('请输入正确的手机号', 'INVALID')
+      if (input.code !== '123456') fail('验证码不正确', 'CODE_INVALID')
       save({ ...s, verified: true })
       return { phone: '139****1234' }
     case 'apply': {
       const papers = photosInput(input.photos, photoKinds, true)
-      if (!papers.photos) throw Error(papers.error)
+      if (!papers.photos) fail(papers.error, 'INVALID')
       const dates = expiryInput(input.expiry, datedKinds, Date.now())
-      if (!dates.expiry) throw Error(dates.error)
-      save({ ...s, application: 'pending' })
+      if (!dates.expiry) fail(dates.error, 'INVALID')
+      const checked = vehicle(input.name, input.plate, input.model)
+      if (!checked.fields) fail(checked.error, 'INVALID')
+      if (input.areaId) fail('请选择服务区域', 'INVALID')
+      save({
+        ...s,
+        application: 'pending',
+        applied: { ...input, photos: papers.photos, expiry: dates.expiry },
+      })
       return { status: 'pending' }
+    }
+    case 'application': {
+      // The demo has no service areas and no staff, so an application only waits.
+      const a = s.applied
+      return {
+        status: s.application || 'none',
+        name: a?.name || '',
+        plate: a?.plate || '',
+        model: a?.model || '',
+        seats: a?.seats || 5,
+        photos: a?.photos || {},
+        expiry: a?.expiry || {},
+        reason: '',
+        areaId: '',
+        areas: [],
+      }
     }
     case 'profile': {
       const p = demoProfile(s)
@@ -125,7 +159,7 @@ function execute(input: Command): unknown {
       const p = demoProfile(s)
       if (input.tags !== undefined) {
         const tags = tagsInput(input.tags)
-        if (!tags) throw Error('最多选择 3 个服务标签')
+        if (!tags) fail('最多选择 3 个服务标签', 'INVALID')
         p.tags = tags
       }
       if (input.avatar !== undefined) p.avatar = input.avatar
@@ -136,12 +170,13 @@ function execute(input: Command): unknown {
       // The demo has no staff, so a change request simply waits.
       const p = demoProfile(s)
       const checked = vehicle(d.name, input.plate ?? d.plate, input.model ?? d.model)
-      if (!checked.fields) throw Error(checked.error)
-      if (input.seats !== undefined && !seatsInput(input.seats)) throw Error('请填写核载人数（1 至 9 人）')
+      if (!checked.fields) fail(checked.error, 'INVALID')
+      if (input.seats !== undefined && !seatsInput(input.seats))
+        fail('请填写核载人数（1 至 9 人）', 'INVALID')
       const dates = expiryInput(input.expiry || {}, [], Date.now())
-      if (!dates.expiry) throw Error(dates.error)
+      if (!dates.expiry) fail(dates.error, 'INVALID')
       const pics = photosInput(input.photos || {}, [], true)
-      if (!pics.photos) throw Error(pics.error)
+      if (!pics.photos) fail(pics.error, 'INVALID')
       p.pending = {
         plate: input.plate || '',
         model: input.model || '',
@@ -154,13 +189,15 @@ function execute(input: Command): unknown {
       return { status: 'pending' }
     }
     case 'duty':
+      // Going off duty would strand the passenger of the current trip.
+      if (!input.online && d.activeId) fail('请先完成当前订单', 'ACTIVE_ORDER')
       s.driver.online = input.online
       s.paused = false
       save(s)
       return {}
     case 'pause':
-      if (!d.online) throw Error('请先开始接单')
-      if (d.activeId) throw Error('请先完成当前订单')
+      if (!d.online) fail('请先开始接单', 'STATE_CHANGED')
+      if (d.activeId) fail('请先完成当前订单', 'ACTIVE_ORDER')
       save({ ...s, paused: input.paused })
       return { paused: input.paused }
     case 'report':
@@ -187,7 +224,7 @@ function execute(input: Command): unknown {
     }
     case 'complete': {
       const extras = (input.extras || []).map((x) => adjustmentInput(x, 'driver', Date.now()))
-      if (extras.some((x) => !x)) throw Error('附加费金额或原因不正确')
+      if (extras.some((x) => !x)) fail('附加费金额或原因不正确', 'INVALID')
       if (extras.length)
         save({ ...s, extras: { ...s.extras, [input.id]: extras as NonNullable<State['extras']>[string] } })
       act(input.id, 'complete')
@@ -200,11 +237,19 @@ function execute(input: Command): unknown {
       act(input.id, input.action, input.action === 'cancel' ? input.reason : '')
       return load().orders[0]
     case 'decline':
-      if (!declineReasons.includes(input.reason)) throw Error('请选择拒单原因')
+      if (!declineReasons.includes(input.reason)) fail('请选择拒单原因', 'INVALID')
       save({ ...s, declined: (s.declined || 0) + 1 })
       return { declined: true }
-    case 'contact':
+    case 'contact': {
+      // Before drop-off both sides may call; afterwards only the passenger, for a day (lost items).
+      const o = s.orders.find((x) => x.id === input.id)
+      const after =
+        s.role === 'passenger' &&
+        o?.status === 'completed' &&
+        Date.now() < (o.completedAt || 0) + contactWindow
+      if (!o || (!active(o) && !after)) fail('行程已结束，请联系客服', 'STATE_CHANGED')
       return { phone: s.role === 'driver' ? '13900001234' : d.phone, masked: false }
+    }
     case 'route': {
       // A straight line split into steps stands in for the road route.
       const steps = 12
@@ -216,10 +261,10 @@ function execute(input: Command): unknown {
     }
     case 'rate': {
       const r = ratingInput(input)
-      if (!r) throw Error('请选择 1 至 5 星')
+      if (!r) fail('请选择 1 至 5 星', 'INVALID')
       const o = s.orders.find((x) => x.id === input.id)
-      if (!o || o.status !== 'completed') throw Error('行程结束后才能评价')
-      if (s.ratings?.some((x) => x.orderId === input.id)) throw Error('已评价')
+      if (!o || o.status !== 'completed') fail('行程结束后才能评价', 'STATE_CHANGED')
+      if (s.ratings?.some((x) => x.orderId === input.id)) fail('已评价', 'STATE_CHANGED')
       const ratings = [
         { id: 'r' + Date.now(), orderId: input.id, ...r, createdAt: Date.now() },
         ...(s.ratings || []),
@@ -228,7 +273,7 @@ function execute(input: Command): unknown {
       return {}
     }
     case 'complain': {
-      if (!complaintCategories.includes(input.category)) throw Error('请选择投诉类型')
+      if (!complaintCategories.includes(input.category)) fail('请选择投诉类型', 'INVALID')
       const ticketId = 't' + Date.now()
       save({
         ...s,
@@ -259,7 +304,7 @@ function execute(input: Command): unknown {
         canAppeal: false,
       }))
     case 'appeal':
-      throw Error('演示模式没有客服处理，暂不能申诉')
+      return fail('演示模式没有客服处理，暂不能申诉', 'FORBIDDEN')
     case 'ratings': {
       // Newest first; a compound cursor continues after its row, a bare number pages strictly older.
       const all = s.ratings || []
@@ -299,7 +344,7 @@ function execute(input: Command): unknown {
       return { token: 'demo-' + input.id }
     case 'shared': {
       const o = s.orders.find((x) => 'demo-' + x.id === input.token)
-      if (!o) throw Error('分享链接已失效')
+      if (!o) fail('分享链接已失效', 'INVALID')
       return {
         status: o.status,
         pickup: o.pickup.name,
@@ -312,8 +357,8 @@ function execute(input: Command): unknown {
       }
     }
     case 'sos':
-      // Never raised in the demo: device.emergency shows that nothing is sent or dialled.
-      return {}
+      // Nothing reaches staff in the demo; device.emergency says so and never dials.
+      return { received: true }
     case 'nickname':
       return {}
     case 'spots':
@@ -329,7 +374,10 @@ function execute(input: Command): unknown {
             a: '起步价 8 元含 3 公里，之后每公里 2 元，另按时长每分钟 0.3 元；等候超过 3 分钟每分钟 0.5 元。',
           },
           { q: '对车费有疑问怎么办？', a: '在订单结束页点「投诉司机或车费」，客服会核对行程轨迹后处理。' },
-          { q: '物品遗落在车上怎么办？', a: '在行程详情中联系司机，或拨打客服电话。' },
+          {
+            q: '物品遗落在车上怎么办？',
+            a: '行程结束后 24 小时内，可在「我的 · 我的行程」打开这次行程，点「联系司机」。超过 24 小时请拨打客服电话。',
+          },
         ],
         hotline: '0433-0000000',
       }

@@ -1,7 +1,9 @@
 <page-meta page-style="{{font}}"/>
 <view wx:if="{{!ready}}" class="state">
- <view class="muted">{{error||'正在加载…'}}</view>
- <button wx:if="{{error}}" class="btn btn-outline" bindtap="load">重试</button>
+ <view class="t-xl">{{error?'暂时无法加载':'我的服务分'}}</view>
+ <view class="muted">{{error||'正在加载服务分…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
+ <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
 <view wx:else class="center-page">
  <view class="score surface">

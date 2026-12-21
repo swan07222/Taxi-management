@@ -113,6 +113,7 @@ Page({
   closeFinish() {
     this.setData({ finishing: false })
   },
+  noop() {},
   extraInput(e: WechatMiniprogram.Input & { currentTarget: { dataset: { reason: string } } }) {
     this.setData({ ['extras.' + e.currentTarget.dataset.reason]: e.detail.value })
   },
@@ -201,8 +202,7 @@ Page({
     wx.navigateTo({ url: '/pages/account/index?page=guide' })
   },
   sos() {
-    void duty.sos()
-    void emergency()
+    void emergency(() => duty.sos())
   },
   profile() {
     wx.navigateTo({ url: '/pages/profile/index' })

@@ -9,8 +9,15 @@ const batchSize = 20
 // Freeze writes first. A retry or login can finish a partially completed deletion.
 // Check the generation in every transaction so a late worker cannot erase a new account.
 async function finishDeletion(db, uid, token, batches = Infinity) {
-  const targets = { orders: 'passengerOpenid', feedback: 'openid' }
-  for (const [table, field] of Object.entries(targets)) {
+  const targets = [
+    ['orders', 'orders', 'passengerOpenid'],
+    ['feedback', 'feedback', 'openid'],
+    ['ratings', 'ratings', 'passengerOpenid'],
+    ['tickets', 'tickets', 'fromOpenid'],
+    ['ticketsAbout', 'tickets', 'passengerOpenid'],
+    ['alerts', 'alerts', 'passengerOpenid'],
+  ]
+  for (const [target, table, field] of targets) {
     while (true) {
       const data = await db.find(table, { [field]: uid }, { fields: ['_id'], limit: batchSize })
       if (!data.length) break
@@ -19,7 +26,7 @@ async function finishDeletion(db, uid, token, batches = Infinity) {
         const user = await repo.read('users', uid)
         if (user?.status !== 'deleting' || user.token !== token) return false
         await repo.anonymize(
-          table,
+          target,
           data.map((row) => row._id),
           uid,
         )
@@ -135,6 +142,8 @@ async function deleteAccount(db, uid, storage = undefined) {
       if (binding?.boundTo === uid) await repo.update('smsPhones', key, { boundTo: '' })
     }
     if (await repo.read('smsCodes', uid)) await repo.remove('smsCodes', uid)
+    // Kept outside backups so a restore can erase this account again (see maintenance-worker).
+    await repo.add('deletionLog', uid, { requestedAt: now })
     const token = randomUUID()
     await repo.set('users', uid, {
       status: 'deleting',

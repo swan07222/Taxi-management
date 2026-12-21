@@ -47,6 +47,13 @@ export const labels: Record<Status, string> = {
   expired: '无人接单',
 }
 export const reasons = ['车辆故障', '无法联系乘客', '乘客要求取消', '道路无法通行']
+// A driver who cancels for one of these before boarding hands the call back for another driver.
+export const redispatchReasons = ['车辆故障', '道路无法通行']
+// Reasons a passenger may give. 司机迟迟未到 is free when the driver did not get closer.
+export const passengerCancelReasons = ['行程有变', '司机迟迟未到', '叫错地点', '其他原因']
+export const passengerLateReason = '司机迟迟未到'
+// 已到达 counts only within this distance of the pickup, so waiting fees cannot start early.
+export const arriveRadius = 300
 // Stable error codes shared by the cloud functions and the client. Branch on the code, never the text.
 export type ErrorCode =
   | 'UNAUTHENTICATED'
@@ -202,12 +209,18 @@ export function change(
       return { ...o, status: 'accepted', driverId: driver.id, acceptedAt: now }
     case 'arrive':
       if (assigned && o.status === 'arrived') return o
-      if (assigned && o.status === 'accepted') return { ...o, status: 'arrived', arrivedAt: now }
+      if (assigned && o.status === 'accepted') {
+        if (!driver.place) fail('请更新司机定位', 'OUT_OF_RANGE')
+        const away = distance(driver.place, o.pickup)
+        if (away > arriveRadius)
+          fail('距上车点还有约 ' + Math.round(away / 10) * 10 + ' 米，到达后再确认', 'OUT_OF_RANGE')
+        return { ...o, status: 'arrived', arrivedAt: now }
+      }
       break
     case 'board':
       if (assigned && o.status === 'riding') return o
-      if (assigned && (o.status === 'accepted' || o.status === 'arrived'))
-        return { ...o, status: 'riding', boardedAt: now }
+      // The meter starts only after 已到达, so the drive to the pickup is never billed.
+      if (assigned && o.status === 'arrived') return { ...o, status: 'riding', boardedAt: now }
       break
     case 'complete':
       if (sameDriver && o.status === 'completed') return o
@@ -227,7 +240,7 @@ export function change(
           ...o,
           status: 'cancelled',
           cancelBy: owner ? 'passenger' : 'driver',
-          reason: owner ? '乘客取消' : reason,
+          reason: owner ? (passengerCancelReasons.includes(reason) ? reason : '乘客取消') : reason,
           cancelledAt: now,
         }
       }

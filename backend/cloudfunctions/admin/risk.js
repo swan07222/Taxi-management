@@ -3,12 +3,13 @@
 // Also the staff decisions on an order: cancellation responsibility and closing a stuck trip.
 const { requireValue, value, mask } = require('./policy')
 const { redact, inScope, scoped } = require('./operations')
-const { bumpDriver } = require('./counters')
+const { bumpDriver, bumpPassenger } = require('./counters')
 const { computeFare, defaultFareRule, fareRuleInput } = require('./fare')
-const { trackMeters, maxSpeed } = require('./areas')
+const { trackMeters, maxSpeed, risk } = require('./areas')
+const { leaseMs } = require('./contracts')
 const { overdue } = require('./contracts')
 
-const kinds = ['detour', 'longStop', 'fatigue', 'frequentCancel', 'fareChange', 'sos']
+const kinds = ['detour', 'longStop', 'fatigue', 'frequentCancel', 'fareChange', 'sos', 'silent']
 const page = 20
 
 /**
@@ -91,11 +92,25 @@ async function judgeFault(tx, input, admin, role) {
  * rule saved with the booking (today's rule for older orders) and the same distance and speed cap as
  * a drop-off by the driver.
  */
+// Minutes since the driver of a running trip last reported, or null while reports are fresh.
+async function silentMinutes(db, order, now) {
+  if (order?.status !== 'riding' || !order.driverId) return null
+  const live = await db.read('driverPresence', order.driverId)
+  const last = Math.max(live?.lastSeenAt || 0, order.boardedAt || 0)
+  return now - last >= leaseMs ? Math.floor((now - last) / 60000) : null
+}
+// A trip may be closed once it is overdue, or early once the driver has been silent long enough.
+async function closable(db, order, now) {
+  if (order?.status !== 'riding') return false
+  if (overdue(order, now)) return true
+  const silent = await silentMinutes(db, order, now)
+  return silent !== null && silent >= risk.closeSilentMinutes
+}
 async function closeTrip(tx, input, admin, role) {
   requireValue(admin.canResolveOrders === true, '没有处理异常订单的权限')
   const order = await tx.read('orders', value(input.id, 100))
   const now = Date.now()
-  requireValue(order && order.status === 'riding' && overdue(order, now), '订单状态已变化，请刷新')
+  requireValue(await closable(tx, order, now), '订单状态已变化，请刷新')
   inScope(role, order.areaId)
   const reason = value(input.reason, 100)
   let rule = fareRuleInput(order.fareRule)
@@ -122,6 +137,9 @@ async function closeTrip(tx, input, admin, role) {
   )
   await tx.update('orders', order._id, { status: 'completed', completedAt: last, fare, notifyPending: false })
   if (order.passengerOpenid) await tx.update('users', order.passengerOpenid, { activeOrderId: '' })
+  // Count it as a completed trip, as a drop-off by the driver would, so completion rates stay true.
+  await bumpPassenger(tx, order.passengerOpenid, (s) => s.completed++)
+  await bumpDriver(tx, order.driverId, (s) => s.completed++, now, { lastTripAt: last })
   if (order.driverId) {
     await tx.update('drivers', order.driverId, { activeOrderId: '' })
     if (await tx.read('driverPresence', order.driverId))
@@ -149,4 +167,4 @@ async function sensitive(db, order) {
   }
 }
 
-module.exports = { alerts, handleAlert, judgeFault, closeTrip, sensitive }
+module.exports = { alerts, handleAlert, judgeFault, closeTrip, sensitive, silentMinutes, closable }

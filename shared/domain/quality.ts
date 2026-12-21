@@ -10,6 +10,8 @@ export interface DriverStats {
   cancels: number[]
   // Every cancellation by the driver, whoever was at fault. Feeds the daily frequent-cancel alert.
   driverCancels: number[]
+  // Today's cancellations given as 乘客要求取消, which nothing verifies.
+  passengerAsked: number[]
   ratingSum: number
   ratingCount: number
   // Points removed by upheld complaints, net of successful appeals.
@@ -27,6 +29,7 @@ export function stats(value: unknown): DriverStats {
     completed: n(v.completed),
     cancels: times(v.cancels),
     driverCancels: times(v.driverCancels),
+    passengerAsked: times(v.passengerAsked),
     ratingSum: n(v.ratingSum),
     ratingCount: n(v.ratingCount),
     deductions: n(v.deductions),
@@ -125,12 +128,15 @@ export function cancelFault(
     arrivedAt?: number
     cancelledAt?: number
     contacts?: unknown
+    // Set by the server when the passenger gave 司机迟迟未到 and the driver did not get closer.
+    driverStalled?: boolean
   },
   freeWaitMinutes = 3,
 ): Fault {
   if (order.cancelBy === 'admin') return 'platform'
   if (order.cancelBy === 'passenger') {
     if (!order.acceptedAt) return 'none'
+    if (!order.arrivedAt && order.reason === '司机迟迟未到' && order.driverStalled === true) return 'none'
     // A free change of mind within two minutes of acceptance.
     if (!order.arrivedAt && (order.cancelledAt || 0) - order.acceptedAt <= 120000) return 'none'
     return 'passenger'

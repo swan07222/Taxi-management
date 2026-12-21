@@ -38,6 +38,9 @@ function fixture() {
     smsPhones: {},
     smsCodes: {},
     feedback: {},
+    ratings: {},
+    tickets: {},
+    deletionLog: {},
   }
   const calls = { candidates: [] }
   let queue = Promise.resolve()
@@ -47,7 +50,12 @@ function fixture() {
       : Object.entries(query).every(([k, v]) => (typeof v === 'function' ? v(row[k]) : row[k] === v))
   const db = {
     point: ({ longitude, latitude }) => ({ longitude, latitude }),
-    command: { lte: (x) => (y) => y <= x, lt: (x) => (y) => y < x, gte: (x) => (y) => y >= x },
+    command: {
+      lte: (x) => (y) => y <= x,
+      lt: (x) => (y) => y < x,
+      gte: (x) => (y) => y >= x,
+      gt: (x) => (y) => y > x,
+    },
     // One transaction at a time, like row locks on the same order.
     runTransaction(fn) {
       const run = queue.then(() => fn(db))
@@ -71,6 +79,12 @@ function fixture() {
       return id
     },
     anonymize: async () => {},
+    add: async (t, id, values) => {
+      tables[t] ||= {}
+      if (tables[t][id]) return false
+      tables[t][id] = { ...values, _id: id }
+      return true
+    },
     count: async (t, q) => Object.values(tables[t]).filter((r) => matches(r, q)).length,
     find: async (t, q, { limit = 20, fields } = {}) =>
       Object.values(tables[t])
@@ -305,6 +319,31 @@ test('3. a lapsed offer is not a miss when the driver was busy with another trip
   assert.equal(stats(tables.drivers.dr2.stats).missed, 1)
 })
 
+test('3. a lapsed offer is released once the area has switched to grab mode', async () => {
+  const { tables, db, driver, order } = fixture()
+  tables.settings.default.dispatch = { ...assignRules, mode: 'grab' }
+  driver('d1', 'dr1', { stats: {} })
+  const now = Date.now()
+  const o = order('o1', { assignedTo: 'dr1', assignedUntil: now - 1, assignTried: ['dr1'] })
+  await assign.passOn(db, { ...o, id: 'o1', pickup, passenger: 'p' }, now)
+  // The call is open to every driver again, and the lapse is counted once, not on every pass.
+  assert.equal(tables.orders.o1.assignedTo, '')
+  assert.equal(tables.orders.o1.assignedUntil, null)
+  assert.equal(await assign.passOn(db, { ...tables.orders.o1, id: 'o1', pickup, passenger: 'p' }, now), false)
+  assert.equal(stats(tables.drivers.dr1.stats).missed, 1)
+})
+
+test('3. a driver who goes off duty hands back a live offer without a miss', async () => {
+  const { tables, db, driver, order } = fixture()
+  tables.settings.default.dispatch = assignRules
+  driver('d1', 'dr1', { stats: {} })
+  const now = Date.now()
+  order('o1', { assignedTo: 'dr1', assignedUntil: now + 20000, assignTried: ['dr1'] })
+  await assign.release(db, 'dr1', now)
+  assert.equal(tables.orders.o1.assignedTo, '')
+  assert.equal(stats(tables.drivers.dr1.stats).missed, 0)
+})
+
 test('3. unassigned retries are throttled and a missed driver is offered again after a cooldown', async () => {
   const { tables, db, driver, order, calls } = fixture()
   tables.settings.default.dispatch = assignRules
@@ -378,9 +417,12 @@ test('4. every driver cancellation counts toward the daily alert; only fault low
   const s = stats(tables.drivers.dr1.stats)
   assert.equal(s.driverCancels.length, 3)
   assert.equal(s.cancels.length, 1)
+  // The third cancel of the day raises the daily alert; the second 乘客要求取消 of the day is
+  // flagged on its own, since that reason carries no fault and could hide refusals.
   const alerts = Object.values(tables.alerts).filter((a) => a.kind === 'frequentCancel')
-  assert.equal(alerts.length, 1)
-  assert.equal(alerts[0].driverId, 'dr1')
+  assert.equal(alerts.length, 2)
+  assert.ok(alerts.every((a) => a.driverId === 'dr1'))
+  assert.equal(alerts.filter((a) => a.detail.includes('乘客要求取消')).length, 1)
 })
 
 test('5. the acceptance message never carries the driver’s own number', async () => {
@@ -492,7 +534,8 @@ test('7. unique violations behind business rules become STATE_CHANGED', async ()
   assert.equal(businessError(unique('one_complaint')).code, 'STATE_CHANGED')
   assert.equal(businessError(unique('one_complaint')).business, true)
   assert.equal(businessError(unique('one_passenger_booking')).code, 'STATE_CHANGED')
-  const other = unique('users_phone')
+  assert.equal(businessError(unique('users_phone')).code, 'STATE_CHANGED')
+  const other = unique('some_other_index')
   assert.equal(businessError(other), other)
   const db = {
     runTransaction: async () => {
@@ -519,7 +562,7 @@ test('9. the assigned driver of an open trip raises SOS as the reporter', async 
   order('o1', { status: 'riding', driverId: 'dr1', acceptedAt: 1, boardedAt: 2, areaId: 'north' })
   tables.drivers.dr2.areaId = 'south'
   const location = { ...pickup, name: '当前位置' }
-  assert.deepEqual(await call('d', 'sos', { id: 'o1', location }), { reporter: 'driver' })
+  assert.deepEqual(await call('d', 'sos', { id: 'o1', location }), { received: true, reporter: 'driver' })
   const [alert] = Object.values(tables.alerts)
   assert.equal(alert.kind, 'sos')
   assert.equal(alert.orderId, 'o1')
@@ -540,7 +583,7 @@ test('9. the assigned driver of an open trip raises SOS as the reporter', async 
   await call('d', 'sos', { id: 'o1' })
   assert.equal(Object.values(tables.alerts)[2].orderId, '')
   // The passenger still reports from their own order.
-  assert.deepEqual(await call('p', 'sos', { id: 'o1' }), { reporter: 'passenger' })
+  assert.deepEqual(await call('p', 'sos', { id: 'o1' }), { received: true, reporter: 'passenger' })
   assert.match(Object.values(tables.alerts)[3].detail, /^乘客/)
 })
 

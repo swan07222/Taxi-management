@@ -30,12 +30,15 @@ async function resolvePickup(tx, admin, input, now, role = null) {
   const d = await tx.read('drivers', order.driverId)
   const live = await tx.read('driverPresence', order.driverId)
   requireValue(p?.activeOrderId === id && d?.activeOrderId === id, '订单关联不一致，请核实')
+  // The passenger's 叫车结果 notice, if they asked for one, goes out from the order timer.
+  const notice = Array.isArray(order.subscriptions) && order.subscriptions.includes('closed')
   await tx.update('orders', id, {
     status: 'cancelled',
     cancelBy: 'admin',
     reason: '平台已结束本次叫车',
     cancelledAt: now,
-    notifyPending: false,
+    notifyPending: notice,
+    ...(notice ? { notifyEvent: 'closed', notifyAt: now, notifyAttempts: 0 } : {}),
   })
   await tx.update('users', order.passengerOpenid, { activeOrderId: '' })
   await tx.update('drivers', order.driverId, { activeOrderId: '' })

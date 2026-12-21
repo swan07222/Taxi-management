@@ -66,9 +66,15 @@ function fixture() {
       return result
     },
     read: async (t, id) => structuredClone(tables[t][id] || null),
+    advisory: async () => undefined,
     update: async (t, id, values) => Object.assign(tables[t][id], values),
     set: async (t, id, values) => {
       tables[t][id] = { ...values, _id: id }
+    },
+    add: async (t, id, values) => {
+      if (tables[t][id]) return false
+      tables[t][id] = { ...values, _id: id }
+      return true
     },
     remove: async (t, id) => {
       delete tables[t][id]
@@ -223,6 +229,18 @@ test('area-limited roles cannot change drivers, orders, tickets or alerts outsid
   await assert.rejects(call({ action: 'driverRules', id: 'dn', dispatchEnabled: true, areaId: '' }), outside)
   await assert.rejects(call({ action: 'driverRules', id: 'ds', dispatchEnabled: true, areaId: 'n' }), outside)
   await call({ action: 'driverRules', id: 'dn', dispatchEnabled: false, areaId: 'n' })
+  // Areas themselves: only the role's own, never a new one, and never one still in use.
+  const ring = [
+    { longitude: 129.4, latitude: 42.8 },
+    { longitude: 129.6, latitude: 42.8 },
+    { longitude: 129.5, latitude: 43 },
+  ]
+  const area = { name: '南区', kind: 'city', polygon: ring, enabled: true }
+  await assert.rejects(call({ action: 'saveArea', id: 's', ...area }), outside)
+  await assert.rejects(call({ action: 'saveArea', ...area }), outside)
+  await assert.rejects(call({ action: 'removeArea', id: 's', confirmed: true }), outside)
+  await assert.rejects(call({ action: 'removeArea', id: 'n', confirmed: true }), /仍有司机/)
+  assert.ok(tables.areas.n && tables.areas.s)
   assert.equal(tables.drivers.dn.dispatchEnabled, false)
   await assert.rejects(call({ action: 'judgeFault', id: 'os', fault: 'passenger', reason: '核实' }), outside)
   await call({ action: 'judgeFault', id: 'on', fault: 'passenger', reason: '核实' })
@@ -291,9 +309,10 @@ test('area-limited roles read only their areas in tickets, alerts, maps, dashboa
       location: { longitude: 129.5, latitude: 42.9 },
       activeOrderId: '',
     }
+  // Only on-duty drivers of the role's areas are looked up for the map.
+  Object.assign(tables.drivers.dn, { online: true })
   const map = await call({ action: 'dispatch' })
   assert.deepEqual(map.points.map((p) => p.label).sort(), [tables.drivers.dn.plate, 'n 站'].sort())
-  Object.assign(tables.drivers.dn, { online: true })
   tables.drivers.ap.areaId = 's'
   const dashboard = await call({ action: 'dashboard' })
   assert.equal(dashboard.calls, 1)

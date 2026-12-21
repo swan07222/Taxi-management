@@ -2,13 +2,13 @@
 // Driver and passenger counters changed by staff decisions. Same shapes as the orders service keeps.
 const { stats, serviceScore, complaintFlag } = require('./quality')
 
-async function bumpDriver(tx, driverId, change, now) {
+async function bumpDriver(tx, driverId, change, now, extra = {}) {
   if (!driverId) return
   const d = await tx.read('drivers', driverId)
   if (!d) return
   const s = stats(d.stats)
   change(s)
-  await tx.update('drivers', driverId, { stats: s, score: serviceScore(s, now) })
+  await tx.update('drivers', driverId, { stats: s, score: serviceScore(s, now), ...extra })
 }
 const passengerDefaults = { orders: 0, completed: 0, cancelled: 0, complaints: 0 }
 /** Counts complaints upheld against a passenger and flags the account at the threshold. */

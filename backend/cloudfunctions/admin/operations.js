@@ -6,7 +6,6 @@ const { mask } = require('./policy')
 const sectionOf = {
   dashboard: 'dashboard',
   dispatch: 'dispatch',
-  pendingCount: 'applications',
   applications: 'applications',
   applicantDetail: 'applications',
   reviewDriver: 'applications',
@@ -27,6 +26,10 @@ const sectionOf = {
   resolvePickup: 'orders',
   judgeFault: 'orders',
   closeTrip: 'orders',
+  assignCandidates: 'dispatch',
+  assignOrder: 'dispatch',
+  extendOrder: 'dispatch',
+  requeueOrder: 'dispatch',
   exportOrders: 'export',
   feedback: 'feedback',
   handleFeedback: 'feedback',
@@ -115,7 +118,8 @@ const builtin = {
 async function roleOf(db, admin) {
   const name = admin?.staffRole
   if (typeof name !== 'string') return { permissions: [], scope: [] }
-  const row = await db.read('staffRoles', name)
+  // A plain lookup, not a locked read: every request by staff sharing a role would queue on its row.
+  const row = (await db.find('staffRoles', { _id: name }, { limit: 1 }))[0]
   if (row && Array.isArray(row.permissions))
     return {
       permissions: row.permissions.filter((p) => sections.includes(p)),
@@ -138,6 +142,21 @@ const redact = (s) => s?.replace(/1\d{10}/g, mask)
 // limited scope, the same as the list queries: `areaId IN scope` never matches an empty area.
 /** @param {{ scope: string[] }} role */
 const limited = (role) => role.scope.length > 0
+// Writes that change every area at once. A role limited to some areas may not make them.
+const platformWide = new Set([
+  'saveRules',
+  'saveSettings',
+  'saveDictionary',
+  'saveVersion',
+  'requestJob',
+  'saveBlacklist',
+  'removeBlacklist',
+])
+/** @param {{ scope: string[] } | null | undefined} role */
+function requireUnlimited(role) {
+  if (role && limited(role))
+    throw Object.assign(Error('该操作影响全部区域，请使用不限区域的账号'), { safe: true, status: 403 })
+}
 /** @param {{ scope: string[] } | null | undefined} role @param {string | undefined} areaId */
 function inScope(role, areaId) {
   if (role && limited(role) && !(areaId && role.scope.includes(areaId)))
@@ -150,4 +169,17 @@ function scoped(db, role, query = {}) {
   const area = { areaId: c.in(role.scope) }
   return typeof query === 'function' || Object.keys(query).length ? c.and([query, area]) : area
 }
-module.exports = { authorize, roleOf, actionsFor, sections, builtin, redact, inScope, scoped, limited, deny }
+module.exports = {
+  authorize,
+  roleOf,
+  actionsFor,
+  sections,
+  builtin,
+  redact,
+  inScope,
+  scoped,
+  limited,
+  deny,
+  platformWide,
+  requireUnlimited,
+}

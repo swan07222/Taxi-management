@@ -1,7 +1,7 @@
 import { config } from '../config'
 import { simulator } from './runtime'
 import { ErrorCode } from '../shared/domain/dispatch'
-import type { Request, Operations } from '../shared/contracts/orders'
+import type { Request, Operations, SubscriptionEvent } from '../shared/contracts/orders'
 
 export { simulator }
 export const configured = !!(simulator || config.environment)
@@ -87,7 +87,8 @@ export function message(e: unknown) {
 export function toast(title: string) {
   wx.showToast({ title, icon: 'none' })
 }
-export function subscribe(id = config.templateId) {
+// Asks for one subscription template. Resolves whether the user accepted it.
+export function subscribe(id: string) {
   // 设置 · 订单消息提醒 turned off: never ask.
   if (simulator || !id || wx.getStorageSync('notify-off') === true) return Promise.resolve(false)
   return new Promise<boolean>((resolve) =>
@@ -95,6 +96,36 @@ export function subscribe(id = config.templateId) {
       tmplIds: [id],
       success: (res) => resolve(res[id] === 'accept'),
       fail: () => resolve(false),
+    }),
+  )
+}
+const events: SubscriptionEvent[] = ['accepted', 'arrived', 'closed']
+// The passenger's trip templates, asked for together in one prompt (WeChat allows three at most).
+// Release builds made before `templates` existed only carry templateId, which stands for `accepted`.
+export function tripTemplates(): Partial<Record<SubscriptionEvent, string>> {
+  const set = ((config as Record<string, unknown>).templates || {}) as Partial<
+    Record<SubscriptionEvent, string>
+  >
+  const ids: Partial<Record<SubscriptionEvent, string>> = {}
+  for (const event of events) {
+    const id = (set[event] || (event === 'accepted' ? config.templateId : '')).trim()
+    if (id && !Object.values(ids).includes(id)) ids[event] = id
+  }
+  return ids
+}
+// Returns the trip events the passenger accepted messages for.
+export function subscribeTrip(): Promise<SubscriptionEvent[]> {
+  const ids = tripTemplates()
+  const tmplIds = Object.values(ids).slice(0, 3) as string[]
+  if (simulator || !tmplIds.length || wx.getStorageSync('notify-off') === true) return Promise.resolve([])
+  return new Promise<SubscriptionEvent[]>((resolve) =>
+    wx.requestSubscribeMessage({
+      tmplIds,
+      success: (res) =>
+        resolve(
+          events.filter((event) => ids[event] && (res as Record<string, string>)[ids[event]] === 'accept'),
+        ),
+      fail: () => resolve([]),
     }),
   )
 }

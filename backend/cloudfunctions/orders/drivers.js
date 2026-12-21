@@ -35,6 +35,51 @@ function requirePapers(driver, now) {
   const { expired } = expiryState(driver.expiry, now)
   check(!expired.length, '证照已过期，请在「司机资料」中更新后再接单', 'PAPERS_EXPIRED')
 }
+// Service areas an applicant may choose, so area-limited reviewers see the application.
+async function serviceAreas(repo) {
+  if (!repo.find) return []
+  const rows = await repo.find(
+    'areas',
+    { kind: 'city', enabled: true },
+    { fields: ['_id', 'name'], sort: [['name', 'asc']], limit: 100 },
+  )
+  return rows.map((row) => ({ id: row._id, name: row.name }))
+}
+// The applicant's own latest submission, to prefill the form after a rejection.
+async function application(db, uid) {
+  return transact(db, async (repo) => {
+    const user = await repo.read('users', uid)
+    check(user?.status === 'active', '账号不可用，请联系客服')
+    const areas = await serviceAreas(repo)
+    const id = user.applicationId || user.driverId
+    const d = id ? await repo.read('drivers', id) : null
+    if (!d || d.boundOpenid !== uid || d.status === 'deleted')
+      return {
+        status: 'none',
+        name: '',
+        plate: '',
+        model: '',
+        seats: 0,
+        photos: {},
+        expiry: {},
+        reason: '',
+        areaId: '',
+        areas,
+      }
+    return {
+      status: d.status,
+      name: d.name || '',
+      plate: d.plate || '',
+      model: d.vehicleModel || '',
+      seats: d.seats || 0,
+      photos: d.photos || {},
+      expiry: d.expiry || {},
+      reason: d.status === 'rejected' ? d.reason || '' : '',
+      areaId: d.areaId || '',
+      areas,
+    }
+  })
+}
 async function apply(db, uid, input) {
   const fields = applicationInput(input)
   return transact(db, async (repo, now) => {
@@ -52,7 +97,16 @@ async function apply(db, uid, input) {
       )
       check(!banned.length, '该手机号或车牌暂不能申请，请联系客服', 'INVALID')
     }
+    /** @type {Record<string, any>} */
     const reset = { ...fields, status: 'pending', reason: '', submittedAt: now }
+    if (input.areaId !== undefined && input.areaId !== '') {
+      check(
+        (await serviceAreas(repo)).some((a) => a.id === input.areaId),
+        '请选择有效的服务区域',
+        'INVALID',
+      )
+      reset.areaId = input.areaId
+    }
     if (user.applicationId) {
       const current = await repo.read('drivers', user.applicationId)
       check(current?.boundOpenid === uid && current.phone === user.phone, '申请资料已变更', 'STATE_CHANGED')
@@ -73,4 +127,4 @@ async function apply(db, uid, input) {
     return { status: 'pending' }
   })
 }
-module.exports = { activeDriver, driverFor, applicationInput, apply, requirePapers }
+module.exports = { activeDriver, driverFor, applicationInput, apply, application, requirePapers }
