@@ -1,7 +1,7 @@
-const { transact } = require('./repository')
-const { decode, expire } = require('./model')
-const { finishDeletion, deleteAccount, removeFiles } = require('./deletion')
-const { watchTrips } = require('./trips')
+const { transact } = require('./core/repository')
+const { decode, expire } = require('./core/model')
+const { finishDeletion, deleteAccount, removeFiles } = require('./account/deletion')
+const { watchTrips } = require('./booking/trips')
 
 // A bounded bulk sweep handles bursts without one transaction per passenger.
 // Use individual transactions for isolation if a bad row causes a batch to fail.

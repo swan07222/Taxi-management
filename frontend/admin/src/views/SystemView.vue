@@ -1,26 +1,28 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type List, type Row } from '../api'
-import { display } from '../columns'
-import { askReason, confirmOnce, confirmTwice } from '../confirm'
-import { busy, run } from '../session'
+import { api, type Row } from '../lib/api'
+import { display } from '../lib/columns'
+import { askReason, confirmOnce, confirmTwice } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { busy, commit, run } from '../lib/session'
+import Pager from '../components/Pager.vue'
 
 // 系统设置: data dictionary, Mini Program versions, backups and the registration blacklist.
 type Entry = { _id: string; label: string; items: string[] }
 const tab = ref<'dictionary' | 'versions' | 'jobs' | 'blacklist'>('dictionary')
 const dictionary = ref<(Entry & { text: string })[]>([])
-const versions = ref<Row[]>([])
-const jobs = ref<Row[]>([])
-const blacklist = ref<Row[]>([])
+const versions = reactive(usePagedList('versions'))
+const jobs = reactive(usePagedList('jobs'))
+const blacklist = reactive(usePagedList('blacklist'))
 const loaders = {
   dictionary: async () => {
     const r = await api<{ items: Entry[] }>('dictionary')
     dictionary.value = r.items.map((e) => ({ ...e, text: e.items.join('\n') }))
   },
-  versions: async () => (versions.value = (await api<List>('versions')).items),
-  jobs: async () => (jobs.value = (await api<List>('jobs')).items),
-  blacklist: async () => (blacklist.value = (await api<List>('blacklist')).items),
+  versions: () => versions.load(0),
+  jobs: () => jobs.load(0),
+  blacklist: () => blacklist.load(0),
 }
 function show(next: typeof tab.value) {
   tab.value = next
@@ -54,7 +56,7 @@ async function publish() {
     }))
   )
     return
-  void run(async () => {
+  void commit(async () => {
     await api('saveVersion', version)
     Object.assign(version, { version: '', minimum: '', notes: '' })
     await loaders.versions()
@@ -69,7 +71,7 @@ const jobStatus: Record<string, string> = {
 }
 async function backup() {
   if (!(await confirmTwice('立即备份数据库？', { danger: false, confirmText: '备份' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('requestJob', { kind: 'backup', confirmed: true })
     await loaders.jobs()
   })
@@ -82,7 +84,7 @@ async function restore(row: Row) {
     confirmText: '恢复',
   })
   if (!note) return
-  void run(async () => {
+  void commit(async () => {
     await api('requestJob', { kind: 'restore', file: row.file, note, confirmed: true })
     await loaders.jobs()
   })
@@ -103,9 +105,9 @@ async function removeBlacklist(row: Row) {
     }))
   )
     return
-  void run(async () => {
+  void commit(async () => {
     await api('removeBlacklist', { id: row._id, confirmed: true })
-    await loaders.blacklist()
+    await blacklist.load(blacklist.page)
   })
 }
 const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****').replace(/^plate:/, '车牌 ')
@@ -159,7 +161,7 @@ const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****'
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in versions" :key="row._id">
+          <tr v-for="row in versions.items" :key="row._id">
             <td data-label="时间">{{ display(row, 'createdAt') }}</td>
             <td data-label="版本">{{ row.version }}</td>
             <td data-label="最低版本">{{ row.minimum }}</td>
@@ -167,7 +169,13 @@ const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****'
           </tr>
         </tbody>
       </table>
-      <p v-if="!versions.length" class="empty">暂无记录</p>
+      <Pager
+        :page="versions.page"
+        :more="versions.more"
+        :empty="!versions.items.length"
+        :failed="versions.failed"
+        @go="versions.reload"
+      />
     </section>
   </template>
   <template v-if="tab === 'jobs'">
@@ -189,7 +197,7 @@ const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****'
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in jobs" :key="row._id">
+          <tr v-for="row in jobs.items" :key="row._id">
             <td data-label="时间">{{ display(row, 'createdAt') }}</td>
             <td data-label="类型">{{ row.kind === 'backup' ? '备份' : '恢复' }}</td>
             <td data-label="文件">{{ row.file || '—' }}</td>
@@ -210,7 +218,13 @@ const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****'
           </tr>
         </tbody>
       </table>
-      <p v-if="!jobs.length" class="empty">暂无记录</p>
+      <Pager
+        :page="jobs.page"
+        :more="jobs.more"
+        :empty="!jobs.items.length"
+        :failed="jobs.failed"
+        @go="jobs.reload"
+      />
     </section>
   </template>
   <template v-if="tab === 'blacklist'">
@@ -243,7 +257,7 @@ const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****'
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in blacklist" :key="row._id">
+          <tr v-for="row in blacklist.items" :key="row._id">
             <td data-label="对象">{{ masked(row._id) }}</td>
             <td data-label="原因">{{ row.reason }}</td>
             <td data-label="时间">{{ display(row, 'createdAt') }}</td>
@@ -251,7 +265,13 @@ const masked = (id: string) => id.replace(/^phone:(\d{3})\d{4}/, '手机 $1****'
           </tr>
         </tbody>
       </table>
-      <p v-if="!blacklist.length" class="empty">暂无记录</p>
+      <Pager
+        :page="blacklist.page"
+        :more="blacklist.more"
+        :empty="!blacklist.items.length"
+        :failed="blacklist.failed"
+        @go="blacklist.reload"
+      />
     </section>
   </template>
 </template>

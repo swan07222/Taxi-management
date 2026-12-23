@@ -187,7 +187,7 @@ test('a new booking drops the old trip share link and rating form, even mid-requ
   Object.assign(data, { stars: 2, picked: ['准时到达'], comment: '好' })
   id = 'b'
   await c.show()
-  assert.deepEqual([data.stars, data.picked, data.comment], [5, [], ''])
+  assert.deepEqual([data.stars, data.picked, data.comment], [0, [], ''])
   // Trip a's link arrives after trip b was restored: it must not be offered for b.
   shares.list[0].resolve({ token: 'old' })
   await flush()
@@ -900,58 +900,13 @@ test('boarding requires confirmation and a pending modal cannot board another or
   await flush()
   assert.equal(boards, 0)
 })
-test('a refreshed fee dictionary drops hidden amounts and keeps valid drafts on the same trip', async (t) => {
-  Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
-  let reasons = ['停车费', '过路费', '行李费']
-  t.mock.method(api, 'watchOrder', () => noop)
-  t.mock.method(api, 'request', async (action) => {
-    if (action === 'login')
-      return {
-        ...session,
-        driverOrder: 'trip',
-        driver: { online: false },
-        options: { extraReasons: reasons },
-      }
-    if (action === 'get')
-      return {
-        ...ride('trip', 'riding'),
-        trip: { meters: 1000, seconds: 120, fare: { total: 800, lines: [] } },
-      }
-    return {}
-  })
-  const page = open('driver')
-  page.onLoad()
-  t.after(() => page.onUnload())
-  page.onShow()
-  await flush()
-  page.openFinish()
-  for (const reason of reasons)
-    page.extraInput({ detail: { value: '1' }, currentTarget: { dataset: { reason } } })
-  assert.equal(page.data.review.estimate, '11.00')
-  page.onHide()
-  reasons = reasons.slice(1)
-  page.onShow()
-  await flush()
-  assert.deepEqual(page.data.extras, { 过路费: '1', 行李费: '1' })
-  assert.equal(page.data.review.estimate, '10.00')
-  assert.equal(page.data.review.error, '')
-  page.closeFinish()
-  page.onHide()
-  reasons = reasons.slice(1)
-  page.onShow()
-  await flush()
-  page.openFinish()
-  assert.deepEqual(page.data.review.extras, [{ reason: '行李费', amount: 100 }])
-  assert.equal(page.data.review.estimate, '9.00')
-})
-
-test('driver checks combined extras, preserves rejected drafts and serializes confirmation', async (t) => {
+test('finishing asks once, survives a failed request and mentions no fees', async (t) => {
   Object.assign(wx, { setBackgroundColor: noop, setNavigationBarColor: noop })
   let id = 'ride1',
-    attempts = 0,
-    modals = 0
-  wx.showModal = async () => {
-    modals++
+    attempts = 0
+  const modals = []
+  wx.showModal = async (modal) => {
+    modals.push(modal)
     return { confirm: true }
   }
   t.mock.method(api, 'watchOrder', () => noop)
@@ -961,10 +916,7 @@ test('driver checks combined extras, preserves rejected drafts and serializes co
       return { ...ride(id, 'riding'), trip: { meters: 1000, seconds: 120, fare: { total: 800, lines: [] } } }
     if (action === 'complete') {
       attempts++
-      assert.deepEqual(input.extras, [
-        { reason: '停车费', amount: 5000 },
-        { reason: '过路费', amount: 5000 },
-      ])
+      assert.deepEqual(input.extras, [])
       if (attempts === 1) throw new api.ApiError('模拟失败', 'NETWORK')
       id = ''
       return { status: 'completed' }
@@ -977,32 +929,56 @@ test('driver checks combined extras, preserves rejected drafts and serializes co
   page.onShow()
   await flush()
   page.openFinish()
-  const enter = (reason, value) =>
-    page.extraInput({ detail: { value }, currentTarget: { dataset: { reason } } })
-  assert.equal(page.data.review.estimate, '8.00')
-  enter('停车费', '0.01')
-  assert.equal(page.data.review.estimate, '8.01')
-  enter('停车费', '50')
-  for (const value of ['60', '50.01']) {
-    enter('过路费', value)
-    assert.match(page.data.review.error, /100.00/)
-    await page.finish()
-    assert.equal(modals, 0)
-  }
-  enter('过路费', '50')
-  assert.equal(page.data.review.estimate, '108.00')
   await Promise.all([page.finish(), page.finish()])
   assert.equal(attempts, 1)
-  assert.equal(modals, 1)
+  assert.equal(modals.length, 1)
+  assert.doesNotMatch(modals[0].content, /费|¥/)
   assert.equal(page.data.finishing, true)
-  assert.equal(page.data.extras.停车费, '50')
-  page.closeFinish()
-  page.openFinish()
-  assert.equal(page.data.review.added, '100.00')
   await page.finish()
   assert.equal(attempts, 2)
-  assert.deepEqual(page.data.extras, {})
   assert.equal(page.data.finishing, false)
+})
+
+test('accepting uses the fix the shift already has instead of waiting for a new one', async (t) => {
+  const location = require('../.test-build/services/location')
+  const { DriverController } = require('../.test-build/pages/driver/controller')
+  const fix = { name: '', latitude: 42.9, longitude: 129.5 }
+  const asked = t.mock.method(location, 'position', async () => ({ ...fix, latitude: 43 }))
+  const sent = []
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'accept') sent.push(input.location.latitude)
+    return { status: 'accepted' }
+  })
+  const c = new DriverController({ render: noop, leave: noop })
+  c.tracker.recent = () => fix
+  await c.accept('o1')
+  assert.equal(asked.mock.callCount(), 0)
+  c.tracker.recent = () => undefined
+  await c.accept('o2')
+  assert.deepEqual(sent, [42.9, 43])
+})
+
+test('a failing route service is not asked again on every trip refresh', async (t) => {
+  const { DriverController } = require('../.test-build/pages/driver/controller')
+  let routes = 0
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'request', async (action) => {
+    if (action === 'route') {
+      routes++
+      throw new api.ApiError('模拟失败', 'NETWORK')
+    }
+    return { ...ride('r1', 'riding'), destination: { name: '终点', latitude: 43, longitude: 129.6 } }
+  })
+  const c = new DriverController({ render: noop, leave: noop })
+  t.after(() => c.close())
+  c.current = { name: '', latitude: 42.9, longitude: 129.5 }
+  const token = c.epoch.current
+  await c.refreshTrip('r1', token)
+  await c.refreshTrip('r1', token)
+  assert.equal(routes, 1)
+  c.replannedAt -= 30000
+  await c.refreshTrip('r1', token)
+  assert.equal(routes, 2)
 })
 
 test('SOS accepts a late acknowledgement and retries with the newest fix', async (t) => {
@@ -1124,4 +1100,45 @@ test('minimum version uses numeric segments and waits for an idle session', asyn
   await signIn()
   await signIn()
   assert.equal(prompts.length, 1)
+})
+
+test('leaving the driver page after a shift needs one press to switch to the passenger side', async (t) => {
+  // The driver page opened because of the shift, while the saved preference was still passenger.
+  const store = { 'preferred-role': 'passenger' }
+  const opened = []
+  Object.assign(wx, {
+    getStorageSync: (key) => store[key] ?? '',
+    setStorageSync: (key, value) => (store[key] = value),
+    getAccountInfoSync: () => ({ miniProgram: { version: '1.0.0', envVersion: 'release' } }),
+    setBackgroundColor: noop,
+    setNavigationBarColor: noop,
+    reLaunch: ({ url }) => opened.push(url),
+  })
+  t.mock.method(api, 'request', async () => ({
+    ...session,
+    driver: { online: false, count: 0, name: '师傅', plate: '吉H12345' },
+  }))
+  const page = open('driver')
+  page.onLoad()
+  t.after(() => page.onUnload())
+  page.onShow()
+  await flush()
+  page.onHide()
+  const account = open('account')
+  await account.load()
+  assert.equal(account.data.role, 'driver')
+  assert.equal(account.data.canSwap, true)
+  account.swap()
+  assert.deepEqual(opened, ['/pages/passenger/index'])
+  assert.equal(store['preferred-role'], 'passenger')
+})
+
+test('every loading and sign-in screen draws the logo at one fixed size', () => {
+  const fs = require('node:fs')
+  for (const name of ['entry', 'passenger', 'driver']) {
+    const markup = fs.readFileSync('frontend/miniprogram/pages/' + name + '/index.wxml', 'utf8')
+    const logos = markup.match(/<image class="(?:entry-)?logo"[^>]*>/g)
+    assert.ok(logos.length)
+    for (const logo of logos) assert.match(logo, /style="width:66px;height:66px"/)
+  }
 })

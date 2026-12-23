@@ -79,15 +79,20 @@ test('standalone services and Mini Program use the current shared sources', () =
     'domain/holidays.ts',
   ])
     same('shared/' + source, 'frontend/miniprogram/shared/' + source)
-  for (const name of ['orders', 'admin']) {
-    const root = 'backend/cloudfunctions/' + name + '/'
-    same('.test-build/strict/backend/common/contracts.js', root + 'contracts.js')
-    same('.test-build/strict/shared/domain/vehicle.js', root + 'vehicle.js')
-    same('.test-build/strict/shared/domain/documents.js', root + 'documents.js')
-    same('backend/common/postgres.cjs', root + 'postgres.cjs')
+  const postgres = fs.readdirSync('backend/common/postgres')
+  const packages = ['backend/cloudfunctions/orders', 'backend/cloudfunctions/admin', 'backend/realtime']
+  for (const root of packages) {
+    for (const name of postgres) same('backend/common/postgres/' + name, root + '/shared/postgres/' + name)
+    // Nothing stale stays behind in a generated folder.
+    assert.deepEqual(fs.readdirSync(root + '/shared/postgres'), postgres)
   }
-  same('backend/common/postgres.cjs', 'backend/realtime/postgres.cjs')
-  same('.test-build/strict/shared/domain/dispatch.js', 'backend/cloudfunctions/orders/dispatch.js')
+  for (const root of packages.slice(0, 2)) {
+    same('.test-build/strict/backend/common/contracts.js', root + '/shared/contracts.js')
+    for (const name of ['dispatch', 'vehicle', 'documents', 'fare', 'areas', 'quality'])
+      same('.test-build/strict/shared/domain/' + name + '.js', root + '/shared/' + name + '.js')
+    for (const name of ['counters.cjs', 'records.cjs'])
+      same('backend/common/' + name, root + '/shared/' + name)
+  }
 })
 
 test('production checks reject a mismatched policy, dev SMS and an invalid provider URL', () => {
@@ -139,6 +144,14 @@ test('production checks reject a mismatched policy, dev SMS and an invalid provi
     preflight(driver, { ...env, DRIVER_TEMPLATE_ID: 'driver-call', DRIVER_TEMPLATE_FIELD: 'thing1' }),
     [],
   )
+  const reviewed = { ...client, reviewTemplateId: 'review' }
+  assert.deepEqual(preflight(reviewed, env), ['DRIVER_REVIEW_TEMPLATE_ID', 'DRIVER_REVIEW_TEMPLATE_FIELDS'])
+  const mapping = {
+    DRIVER_REVIEW_TEMPLATE_ID: 'review',
+    DRIVER_REVIEW_TEMPLATE_FIELDS: '{"phrase1":"result"}',
+  }
+  assert.deepEqual(preflight(reviewed, { ...env, ...mapping }), [])
+  assert.deepEqual(preflight(client, { ...env, ...mapping }), ['DRIVER_REVIEW_TEMPLATE_ID'])
   assert.deepEqual(preflight(client, { ...env, PG_POOL_MAX: '0' }), ['PG_POOL_MAX'])
   assert.deepEqual(preflight(client, { ...env, PG_POOL_MAX: '2' }), [])
   assert.throws(() => publicConfig({ ...client, realtimeUrl: 'ws://invalid/live' }))
@@ -156,6 +169,21 @@ test('production checks reject a mismatched policy, dev SMS and an invalid provi
     }),
     ['SMS_PROVIDER', 'SMS_GATEWAY_URL', 'TERMS_VERSION'],
   )
+  const { SMS_GATEWAY_URL: _url, SMS_GATEWAY_TOKEN: _token, ...base } = env
+  const tencent = {
+    ...base,
+    SMS_PROVIDER: 'tencent',
+    SMS_SECRET_ID: 'fixture-id',
+    SMS_SECRET_KEY: 'fixture-key',
+    SMS_SDK_APP_ID: '1400006666',
+    SMS_SIGN_NAME: '测试',
+    SMS_TEMPLATE_ID: '1110',
+  }
+  assert.deepEqual(preflight(client, tencent), [])
+  assert.deepEqual(preflight(client, { ...tencent, SMS_SECRET_KEY: ' ', SMS_TEMPLATE_ID: 'abc' }), [
+    'SMS_SECRET_KEY',
+    'SMS_TEMPLATE_ID',
+  ])
 })
 test('release refuses empty client configuration', () => assert.throws(() => publicConfig(example)))
 test('isolated production package has no simulator, credentials or sample map', (t) => {

@@ -8,6 +8,7 @@ test('bottom navigation keeps the current map alive and opens the correct roleâ€
     dock = component
   }
   globalThis.wx = {
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }),
     navigateTo: ({ url }) => actions.push(['push', url]),
     redirectTo: ({ url }) => actions.push(['replace', url]),
     navigateBack: ({ delta }) => actions.push(['back', delta]),
@@ -15,7 +16,8 @@ test('bottom navigation keeps the current map alive and opens the correct roleâ€
   }
   globalThis.getCurrentPages = () => [
     { route: 'pages/driver/index' },
-    { route: 'pages/account/index' },
+    { route: 'pages/account/index', options: {} },
+    { route: 'pages/account/index', options: { page: 'jobs' } },
     { route: 'pages/center/index' },
   ]
   require('../.test-build/components/tab-dock/index')
@@ -26,16 +28,19 @@ test('bottom navigation keeps the current map alive and opens the correct roleâ€
   tap(false, 'trips', 'service')
   tap(false, 'service', 'me')
   tap(true, 'home', 'trips')
+  tap(true, 'service', 'trips')
   tap(true, 'trips', 'service')
   tap(true, 'service', 'home')
   tap(false, 'me', 'home')
   assert.deepEqual(actions, [
     ['push', '/pages/account/index?page=history'],
-    ['replace', '/pages/help/index'],
-    ['replace', '/pages/account/index'],
-    ['push', '/pages/account/index?page=jobs'],
-    ['replace', '/pages/center/index'],
+    ['replace', '/pages/feed/index'],
+    // æˆ‘çš„ is already open two pages below, so go back to it.
     ['back', 2],
+    ['push', '/pages/account/index?page=jobs'],
+    ['back', 1],
+    ['replace', '/pages/center/index'],
+    ['back', 3],
     ['relaunch', '/pages/passenger/index'],
   ])
 })

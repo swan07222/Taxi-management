@@ -1,7 +1,7 @@
 process.env.TERMS_VERSION = 'v1'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { handle } = require('../backend/cloudfunctions/orders/service')
+const { handle } = require('../backend/cloudfunctions/orders/booking/service')
 
 const size = Number(process.env.LOCAL_LOAD_SIZE || 1000)
 assert.ok(Number.isSafeInteger(size) && size >= 2 && size <= 10000)
@@ -18,6 +18,7 @@ function workload(size) {
     drivers: new Map(),
     driverPresence: new Map(),
     offers: new Map(),
+    driverBlocks: new Map(),
   }
   const riders = Array.from({ length: size }, (_, i) => 'p' + i)
   const drivers = Array.from({ length: size }, (_, i) => 'd' + i)

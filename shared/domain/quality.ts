@@ -66,6 +66,11 @@ export function serviceScore(s: DriverStats, now: number) {
   score -= s.deductions
   return Math.max(0, Math.min(100, Math.round(score)))
 }
+// The saved score is only refreshed when a counter changes, but cancellations age out by themselves.
+export function currentScore(driver: { stats?: unknown; score?: number }, now: number) {
+  if (driver.stats) return serviceScore(stats(driver.stats), now)
+  return Number.isFinite(driver.score) ? (driver.score as number) : 100
+}
 export const scoreRules = [
   '新司机从 100 分开始',
   '评分每低于 5 星 1 星，扣 10 分（按平均分）',
@@ -83,6 +88,14 @@ export const ratingTags = [
   '车内有异味',
   '驾驶不稳',
 ]
+// Offered only with a low rating. Tags staff add in the console are offered with any rating.
+export const lowRatingTags = ['态度不好', '车内有异味', '驾驶不稳']
+export const lowRating = 3
+export function tagsFor(stars: number, tags: string[]) {
+  if (stars < 1) return []
+  if (stars > lowRating) return tags.filter((t) => !lowRatingTags.includes(t))
+  return [...tags].sort((a, b) => Number(lowRatingTags.includes(b)) - Number(lowRatingTags.includes(a)))
+}
 export const complaintCategories = [
   '服务态度',
   '迟到或未到达',

@@ -37,16 +37,26 @@ for (const file of ['driver.png', 'flower.png', 'logo.png', 'skyline.svg', 'taxi
 // The Mini Program tracks its own optimized JPEGs. Never replace them with the website originals.
 sync('shared/domain/holidays.ts', clientRoot + 'shared/domain/holidays.ts')
 
+// Each server package reads the compiled rules and server modules from its own shared/ folder. Everything
+// in there is generated, so a file that is no longer copied is removed.
 const compiled = '.test-build/strict/'
-for (const unit of ['orders', 'admin']) {
-  const dest = 'backend/cloudfunctions/' + unit + '/'
-  // The staff service has its own dispatch.js (the live map snapshot), so it skips the shared one.
-  for (const name of domain)
-    if (unit === 'orders' || name !== 'dispatch')
-      sync(compiled + 'shared/domain/' + name + '.js', dest + name + '.js')
-  // Staff dispatch tools (改派, 指派) need the booking rules under a name that does not clash.
-  if (unit === 'admin') sync(compiled + 'shared/domain/dispatch.js', dest + 'booking.js')
-  sync(compiled + 'backend/common/contracts.js', dest + 'contracts.js')
-  sync('backend/common/postgres.cjs', dest + 'postgres.cjs')
+const rules = [
+  ...domain.map((name) => [compiled + 'shared/domain/' + name + '.js', name + '.js']),
+  [compiled + 'backend/common/contracts.js', 'contracts.js'],
+  ['backend/common/counters.cjs', 'counters.cjs'],
+  ['backend/common/records.cjs', 'records.cjs'],
+]
+const postgres = fs
+  .readdirSync('backend/common/postgres')
+  .map((name) => ['backend/common/postgres/' + name, 'postgres/' + name])
+function mirror(dest, entries) {
+  for (const [source, name] of entries) sync(source, dest + name)
+  const kept = new Set(entries.map(([, name]) => path.normalize(name)))
+  for (const entry of fs.readdirSync(dest, { recursive: true, withFileTypes: true })) {
+    const file = path.join(entry.parentPath, entry.name)
+    if (entry.isFile() && !kept.has(path.relative(dest, file))) fs.rmSync(file)
+  }
 }
-sync('backend/common/postgres.cjs', 'backend/realtime/postgres.cjs')
+for (const unit of ['orders', 'admin'])
+  mirror('backend/cloudfunctions/' + unit + '/shared/', [...rules, ...postgres])
+mirror('backend/realtime/shared/', postgres)

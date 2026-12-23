@@ -6,11 +6,8 @@ module.exports = [
       '**/node_modules/**',
       '**/miniprogram_npm/**',
       'frontend/miniprogram/shared/**',
-      'backend/cloudfunctions/*/postgres.cjs',
-      'backend/realtime/postgres.cjs',
-      'backend/cloudfunctions/orders/dispatch.js',
-      'backend/cloudfunctions/*/contracts.js',
-      'backend/cloudfunctions/*/vehicle.js',
+      'backend/cloudfunctions/*/shared/**',
+      'backend/realtime/shared/**',
     ],
   },
   {

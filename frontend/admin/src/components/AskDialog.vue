@@ -2,7 +2,7 @@
 // Renders the request from confirm.ts: a question, an optional required reason and, for
 // hard-to-undo actions, a field where 确认 must be typed.
 import { nextTick, ref, watch } from 'vue'
-import { asking, settle } from '../confirm'
+import { asking, settle } from '../lib/confirm'
 
 const dialog = ref<HTMLDialogElement>()
 const text = ref('')

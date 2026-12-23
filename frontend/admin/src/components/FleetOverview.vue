@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { api, can } from '../api'
-import { cluster, frame, labels, loadMap, normalize, streetMap, type Snapshot, type Point } from '../dispatch'
+import { api, can } from '../lib/api'
+import {
+  cluster,
+  frame,
+  labels,
+  loadMap,
+  normalize,
+  streetMap,
+  type Snapshot,
+  type Point,
+} from '../lib/dispatch'
 
 const props = defineProps<{ updated: number }>()
 const key = import.meta.env.VITE_TENCENT_MAP_KEY

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api } from '../api'
-import { confirmOnce, toFen } from '../confirm'
-import { useRead } from '../read'
+import { api } from '../lib/api'
+import { confirmOnce, toFen } from '../lib/confirm'
+import { useRead } from '../lib/read'
 import ReadState from '../components/ReadState.vue'
-import { busy, run } from '../session'
+import { busy, commit, run } from '../lib/session'
 
-// 派单与计价: how calls reach drivers, and the fare rule. Areas can override both (区域与地图).
+// 派单规则: how calls reach drivers. Areas can override it (区域与地图).
 type Rules = {
   dispatch: {
     mode: 'grab' | 'assign'
@@ -84,23 +84,23 @@ async function save() {
   )
   if (
     !(await confirmOnce(
-      changes.join('\n') + '\n保存后新叫车立即按新规则派单和计价，进行中的行程不受影响。确认保存？',
+      changes.join('\n') + '\n保存后新叫车立即按新规则派单，进行中的行程不受影响。确认保存？',
       {
         confirmText: '保存',
       },
     ))
   )
     return
-  void run(async () => {
+  void commit(async () => {
     await api('saveRules', { data: { dispatch, fare: fen, hotline: hotline.value, faq: faq.value } })
     saved.value = submitted
-    void MessagePlugin.success('派单与计价规则已保存')
+    void MessagePlugin.success('派单规则已保存')
   })
 }
 </script>
 <template>
-  <header><h1>派单与计价</h1></header>
-  <ReadState :state="state" label="派单与计价规则" @retry="retry" />
+  <header><h1>派单规则</h1></header>
+  <ReadState :state="state" label="派单规则" @retry="retry" />
   <form v-if="state === 'ready'" @submit.prevent="save">
     <fieldset class="edit-fields" :disabled="busy">
       <section class="card settings">
@@ -160,24 +160,6 @@ async function save() {
         </div>
         <p>
           指派司机拒单或超时未应答时，订单自动转给下一位司机；全部司机都拒绝后回到订单大厅。拒单和超时计入接单率。
-        </p>
-      </section>
-      <section class="card settings">
-        <h2>计价规则</h2>
-        <div class="grid-form">
-          <label v-for="(text, key) in fareLabels" :key="key"
-            >{{ text
-            }}<input
-              v-model="fare[key]"
-              type="number"
-              min="0"
-              :step="money.includes(key as never) ? '0.01' : '1'"
-              required
-          /></label>
-        </div>
-        <p>
-          车费 = 起步价 + 超出起步里程的里程费 + 时长费 + 超出免费时间的等候费 + 夜间附加 +
-          司机填写的附加费（过路费、停车费等）。
         </p>
       </section>
       <section class="card settings">

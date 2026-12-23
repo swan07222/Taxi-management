@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, can, type Row } from '../api'
-import { columns, display } from '../columns'
-import { askReason, confirmOnce } from '../confirm'
-import { usePagedList } from '../list'
-import { takeLookup, busy, run } from '../session'
-import RecordTable from './RecordTable.vue'
-import DriverPapers from './DriverPapers.vue'
+import { api, can, type Row } from '../lib/api'
+import { columns, display } from '../lib/columns'
+import { askReason, confirmOnce } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { takeLookup, busy, commit, run } from '../lib/session'
+import RecordTable from '../components/RecordTable.vue'
+import DriverPapers from '../components/DriverPapers.vue'
 
 // Drivers are never created here: they apply in the mini program. The phone comes from their SMS binding.
 const status = ref('')
@@ -83,15 +83,20 @@ async function ban(row: Row) {
     confirmText: '封禁',
   })
   if (!reason) return
-  void run(async () => {
+  void commit(async () => {
     await api('banDriver', { id: row._id, reason, confirmed: true })
     await load(page.value)
   })
 }
+let revision = ''
 function edit(row: Row) {
-  for (const key of Object.keys(empty) as (keyof typeof empty)[]) driver[key] = String(row[key] || '')
   void run(async () => {
-    const detail = await api<{ expiry: Record<string, string> }>('driverDetail', { id: row._id })
+    // The list may be minutes old: start from the record as it is now, and save only over that version.
+    const detail = await api<Row & { expiry: Record<string, string>; revision: string }>('driverDetail', {
+      id: row._id,
+    })
+    for (const key of Object.keys(empty) as (keyof typeof empty)[]) driver[key] = String(detail[key] || '')
+    revision = detail.revision
     for (const key of Object.keys(expiry) as (keyof typeof expiry)[]) expiry[key] = detail.expiry[key] || ''
     dialog.value?.showModal()
   })
@@ -100,7 +105,7 @@ function save() {
   const dates = Object.fromEntries(Object.entries(expiry).filter(([, v]) => v))
   const data = { ...driver, seats: driver.seats ? Number(driver.seats) : '', expiry: dates }
   void run(async () => {
-    await api('saveDriver', { id: driver._id, data })
+    await api('saveDriver', { id: driver._id, revision, data })
     dialog.value?.close()
     void MessagePlugin.success('车辆资料已保存')
     await load(page.value)
@@ -121,11 +126,22 @@ async function toggle(row: Row) {
     if (!typed) return
     reason = typed
   }
-  void run(async () => {
+  void commit(async () => {
     await api('driverStatus', { id: row._id, enabled, reason })
     await load(page.value)
   })
 }
+// The row menu closes after a choice, on Escape and on a click elsewhere.
+function closeMore(e: Event) {
+  if (e.type === 'click' && !(e.target as Element).closest('.row-menu')) return
+  ;(e.currentTarget as HTMLDetailsElement).open = false
+}
+function closeOutside(e: Event) {
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.row-more[open]'))
+    if (!menu.contains(e.target as Node)) menu.open = false
+}
+onMounted(() => document.addEventListener('click', closeOutside))
+onUnmounted(() => document.removeEventListener('click', closeOutside))
 </script>
 <template>
   <header>
@@ -178,14 +194,18 @@ async function toggle(row: Row) {
       <template #actions="{ row }">
         <template v-if="row.status === 'active' || row.status === 'disabled'">
           <button :disabled="busy" @click="papers?.open(row._id)">证照</button>
-          <button :disabled="busy" @click="edit(row)">编辑车辆</button>
-          <button :disabled="busy" @click="editRules(row)">派单设置</button>
-          <div class="restricted-actions" role="group" aria-label="账号状态操作">
-            <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
-              {{ row.status === 'active' ? '停用' : '启用' }}
-            </button>
-            <button class="danger" :disabled="busy" @click="ban(row)">封禁</button>
-          </div>
+          <details class="row-more" name="driver-more" @click="closeMore" @keydown.esc="closeMore">
+            <summary :aria-label="row.name + '的更多操作'">更多</summary>
+            <div class="row-menu">
+              <button :disabled="busy" @click="edit(row)">编辑车辆</button>
+              <button :disabled="busy" @click="editRules(row)">派单设置</button>
+              <button :class="{ danger: row.status === 'active' }" :disabled="busy" @click="toggle(row)">
+                {{ row.status === 'active' ? '停用' : '启用' }}
+              </button>
+              <hr />
+              <button class="danger" :disabled="busy" @click="ban(row)">封禁</button>
+            </div>
+          </details>
         </template>
         <button v-else-if="row.status === 'banned'" :disabled="busy" @click="toggle(row)">解除封禁</button>
         <router-link v-else-if="row.status === 'pending'" to="/applications">去审核</router-link>

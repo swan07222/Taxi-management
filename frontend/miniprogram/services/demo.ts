@@ -68,6 +68,15 @@ interface DemoState {
   // Calls a driver handed back for another driver, and the drivers each one is no longer offered to.
   redispatched?: Record<string, boolean>
   excluded?: Record<string, string[]>
+  // When the passenger put the demo driver on their blacklist; absent when not blocked.
+  blockedAt?: number
+  // 动态 posts the demo driver wrote; staff posts are fixed text in the simulator.
+  posts?: {
+    id: string
+    content: string
+    status: 'pending' | 'published' | 'rejected' | 'withdrawn'
+    createdAt: number
+  }[]
 }
 const defaultTimeout = 300
 export interface DemoProfile {
@@ -196,7 +205,8 @@ export function act(
   save(s)
 }
 export function offers(s: DemoState) {
-  if (s.paused) return []
+  // A blacklisted driver is never offered this passenger's calls.
+  if (s.paused || s.blockedAt) return []
   return s.orders
     .filter(
       (o) =>

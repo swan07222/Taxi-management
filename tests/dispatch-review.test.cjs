@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { snapshot } = require('../backend/cloudfunctions/admin/dispatch')
-const { settingsInput } = require('../backend/cloudfunctions/admin/policy')
+const { snapshot } = require('../backend/cloudfunctions/admin/trips/dispatch')
+const { settingsInput } = require('../backend/cloudfunctions/admin/core/policy')
 const { driverTheme } = require('../.test-build/services/display')
 const { eligible, dispatchRadius } = require('../.test-build/shared/domain/dispatch')
 

@@ -6,6 +6,8 @@ export const config = {
   // Passenger subscription templates by event. `accepted` falls back to templateId.
   templates: { accepted: '', arrived: '', closed: '' },
   driverTemplateId: '',
+  // Tells an applicant whether staff approved the application.
+  reviewTemplateId: '',
   background: false,
   agreement: '',
   realtimeUrl: '',

@@ -1,0 +1,108 @@
+.feed {
+  padding: 14px var(--gutter) var(--safe);
+}
+.feed .group {
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.post {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  border-radius: var(--r-l);
+  box-shadow: var(--shadow);
+}
+.author {
+  gap: 10px;
+}
+.author-name {
+  gap: 6px;
+  font-weight: 700;
+}
+.avatar {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--canvas);
+  font-weight: 700;
+}
+.avatar-staff {
+  background: var(--action);
+  color: var(--on-action);
+}
+.chip {
+  padding: 2px 10px;
+  border-radius: var(--pill);
+  border: 1px solid currentColor;
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.chip-official {
+  color: var(--info);
+}
+.chip-pending {
+  color: var(--warn);
+}
+.chip-published {
+  color: var(--success);
+}
+.chip-rejected {
+  color: var(--danger);
+}
+.chip-withdrawn {
+  color: var(--ink-2);
+}
+.reason {
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  border-left: 3px solid var(--danger);
+  background: var(--canvas);
+}
+.feed-tabs {
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border-radius: var(--pill);
+  background: var(--surface);
+}
+.feed-tab {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0;
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-m);
+  font-weight: 650;
+}
+.feed-tab.feed-on {
+  background: var(--action);
+  color: var(--on-action);
+}
+.publish {
+  width: 100%;
+  margin-bottom: 12px;
+}
+.feed-end {
+  padding: 8px 0 16px;
+  text-align: center;
+}
+.compose-text {
+  box-sizing: border-box;
+  width: auto;
+  height: 110px;
+  margin: 16px 16px 0;
+  padding: 12px;
+  border-radius: var(--r-s);
+  background: var(--canvas);
+  font-size: var(--fs-m);
+}
+.compose-bar {
+  padding: 10px 16px 14px;
+}

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
-import { api, can, type Row } from '../api'
-import { columns, display, sections } from '../columns'
-import { askReason, confirmOnce } from '../confirm'
-import { usePagedList } from '../list'
-import { busy, run } from '../session'
-import RecordTable from './RecordTable.vue'
+import { api, can, type Row } from '../lib/api'
+import { columns, display, sections } from '../lib/columns'
+import { askReason, confirmOnce } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { busy, commit } from '../lib/session'
+import RecordTable from '../components/RecordTable.vue'
 
 // Simple lists with at most one action per row: feedback and the audit log.
 const props = defineProps<{ area: 'passengers' | 'feedback' | 'logs' }>()
@@ -28,7 +28,7 @@ async function act(row: Row) {
     if (!typed) return
     reason = typed
   } else if (!(await confirmOnce('确认' + label(row) + '？', { confirmText: label(row) }))) return
-  void run(async () => {
+  void commit(async () => {
     await api(props.area === 'feedback' ? 'handleFeedback' : 'passengerStatus', {
       id: row._id,
       reason,

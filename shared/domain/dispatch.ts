@@ -191,6 +191,11 @@ export function eligible(
     distance(driver.place, pickup) <= limit + 1e-7
   )
 }
+// A call belongs to a city and, inside one, possibly to a key area. A driver limited to either may
+// take it; a driver without an area, or a call without one, is not limited.
+export function serves(driverArea: string | undefined, call: { areaId?: string; zoneId?: string }) {
+  return !driverArea || !call.areaId || driverArea === call.areaId || driverArea === call.zoneId
+}
 // Both automatic and staff dispatch recheck the locked driver and presence before assigning.
 export function canOffer(
   driver: {
@@ -210,17 +215,12 @@ export function canOffer(
     location?: Place
   } | null,
   passenger: string,
-  areaId: string | undefined,
+  call: { areaId?: string; zoneId?: string },
   pickup: Place,
   radius: number,
   cutoff: number,
 ) {
-  if (
-    !driver?.boundOpenid ||
-    driver.boundOpenid === passenger ||
-    (areaId && driver.areaId && driver.areaId !== areaId)
-  )
-    return false
+  if (!driver?.boundOpenid || driver.boundOpenid === passenger || !serves(driver.areaId, call)) return false
   if (
     !live?.online ||
     live.status !== 'active' ||

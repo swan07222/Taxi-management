@@ -14,7 +14,8 @@
   font-weight: 500;
   line-height: 1.3;
 }
-.td-tab { flex: 1; height: 100%; justify-content: center; position: relative; color: var(--ink-3); }
+.td-tab { flex: 1; height: 100%; justify-content: center; position: relative; color: var(--ink-2); }
+.td-dot { position: absolute; top: 12px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
 .td-on { font-weight: 700; color: var(--ink); }
 .td-on::before { content: ''; background: var(--action); border-radius: 50%; width: 5px; height: 5px; position: absolute; bottom: 4px; }
 .td-primary { flex: none; width: 82px; margin-top: -24px; align-self: flex-start; font-weight: 650; color: var(--ink); }

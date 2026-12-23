@@ -4,7 +4,7 @@ const path = require('node:path')
 const { randomBytes } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
 const { createServer } = require('node:net')
-const { connect } = require('../backend/cloudfunctions/orders/postgres.cjs')
+const { connect } = require('../backend/cloudfunctions/orders/shared/postgres/index.cjs')
 const { route, sweep, businessError } = require('../backend/cloudfunctions/orders')
 const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
 const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
@@ -25,7 +25,7 @@ const run = (name, args, env = process.env) => {
 const { once } = require('node:events')
 const { WebSocket } = require('../backend/realtime/node_modules/ws')
 const { start } = require('../backend/realtime/index.cjs')
-const { ticket } = require('../backend/cloudfunctions/orders/realtime')
+const { ticket } = require('../backend/cloudfunctions/orders/core/realtime')
 const ci = process.env.CI === 'true' && process.env.JDL_CI_DATABASE_URL
 // This fixture deliberately holds one connection while exercising another.
 process.env.PG_POOL_MAX = '4'
@@ -213,8 +213,8 @@ async function burst(db, staff, backup) {
 }
 // Roll back the entire high-density fixture before running the normal trip workflows.
 async function denseArea(db) {
-  const { repository } = require('../backend/cloudfunctions/orders/postgres.cjs')
-  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
+  const { repository } = require('../backend/cloudfunctions/orders/shared/postgres/index.cjs')
+  const { dashboard } = require('../backend/cloudfunctions/admin/trips/dashboard')
   const client = await db.pool.connect()
   const repo = repository(client, false, !!ci)
   const q = (sql, args) => client.query(sql, args)
@@ -285,11 +285,11 @@ async function denseArea(db) {
     await q("UPDATE jdl.drivers SET online=false WHERE _id='d1'")
     assert.deepEqual(await candidates('A'), ['d51'])
     await q(`UPDATE jdl.areas SET enabled=false WHERE _id='A'`)
-    const { offerRules } = require('../backend/cloudfunctions/orders/config')
+    const { offerRules } = require('../backend/cloudfunctions/orders/core/config')
     const rulesOf = await offerRules(repo, {}, [{ areaId: 'A' }, { areaId: 'B' }, { areaId: 'missing' }])
-    assert.equal(rulesOf('A').dispatch.mode, 'grab')
-    assert.equal(rulesOf('B').dispatch.mode, 'assign')
-    assert.equal(rulesOf('missing').dispatch.mode, 'grab')
+    assert.equal(rulesOf({ areaId: 'A' }).dispatch.mode, 'grab')
+    assert.equal(rulesOf({ areaId: 'B' }).dispatch.mode, 'assign')
+    assert.equal(rulesOf({ areaId: 'missing' }).dispatch.mode, 'grab')
     assert.deepEqual(await offers('', 'assign'), ['o51'])
     await q(`UPDATE jdl.areas SET dispatch='{"idle":1}' WHERE _id='B'`)
     assert.equal((await offers('', 'grab')).length, 50)
@@ -306,6 +306,32 @@ async function denseArea(db) {
     assert.deepEqual(await offers('A', 'grab'), ['o51'])
     assert.deepEqual(await repo.candidates(point, 2500, now - 60000, [], 'p0', now, 'A', 'o1'), [])
     await q(`UPDATE jdl.orders SET "areaId"='B' WHERE _id='o1'`)
+    // A call in key area K of city A: city drivers and K's own drivers may take it, and K's mode wins.
+    await q('SAVEPOINT zone')
+    await q(
+      `INSERT INTO jdl.areas (_id,name,kind,polygon,dispatch,"createdAt") VALUES ('K','K','key','[]','{}',1)`,
+    )
+    await q(`UPDATE jdl.orders SET "zoneId"='K',"alertsChecked"=false WHERE _id='o51'`)
+    await q(`UPDATE jdl.drivers SET "areaId"='K',online=true WHERE _id='d50'`)
+    const zoned = (await repo.candidates(point, 2500, now - 60000, [], 'p0', now, 'A', '', 'K')).map(
+      (r) => r._id,
+    )
+    assert.deepEqual(zoned, ['d50', 'd51'])
+    assert.deepEqual(await offers('A', 'grab'), ['o51'])
+    assert.deepEqual(await offers('K', 'grab'), ['o51'])
+    await q(`UPDATE jdl.areas SET dispatch='{"mode":"assign"}' WHERE _id='K'`)
+    assert.deepEqual(await offers('A', 'grab'), [])
+    assert.deepEqual(await repo.claimAlerts('o51', now), [])
+    await q(`UPDATE jdl.areas SET dispatch=NULL WHERE _id='K'`)
+    await q(`UPDATE jdl.orders SET "alertsChecked"=false WHERE _id='o51'`)
+    await q(`UPDATE jdl."driverPresence" SET "alertUntil"=$1 WHERE _id='d50'`, [now + 60000])
+    assert.ok((await repo.claimAlerts('o51', now)).some((r) => r.recipient === 'p50'))
+    assert.equal((await dashboard({ ...repo }, now, ['K'])).calls, 1)
+    await q(
+      `INSERT INTO jdl.alerts (_id,kind,"orderId",detail,"areaId","createdAt") VALUES ('za','sos','o51','x','A',1)`,
+    )
+    assert.equal((await repo.read('alerts', 'za')).zoneId, 'K')
+    await q('ROLLBACK TO SAVEPOINT zone')
     await q(`UPDATE jdl."driverPresence" SET online=false WHERE _id='d2051'`)
     let count = 1
     for (const target of [5000, 5001, 5101]) {
@@ -831,6 +857,7 @@ async function workflows(db, staff, relay) {
     await assert.rejects(
       admin('saveDriver', {
         id: driverId,
+        revision: (await db.read('drivers', driverId)).reviewRevision,
         data: { name: '测试司机', plate: '吉H·12343', vehicleModel: '捷达' },
       }),
       { code: '23505' },
@@ -1271,7 +1298,12 @@ async function main() {
       path.dirname(folder) === path.resolve('.test-build') &&
       path.basename(folder).startsWith('pg-test-')
     )
-      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+      try {
+        fs.rmSync(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+      } catch (error) {
+        // Windows can hold the files a moment longer. Never let that hide a failed check.
+        console.warn('Left ' + folder + ': ' + error.code)
+      }
   }
 }
 main().catch((e) => {

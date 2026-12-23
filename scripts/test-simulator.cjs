@@ -134,7 +134,7 @@ async function main() {
       }
       const data = await check(predicate, name + ' ' + state)
       if (name === 'passenger' || name === 'driver') {
-        const eligible = state === 'idle' || state === 'offline'
+        const eligible = name === 'passenger' && state === 'idle'
         const art = page.dom.querySelector('holiday-scene [data-id]')
         assert.equal(art?.dataset.id, eligible ? 'spring' : undefined, name + ' ' + state)
       }
@@ -224,6 +224,8 @@ async function main() {
   const profile = await open('account')
   await tap(profile, '.nav-action')
   close(profile)
+  // The automatic setting is already dark in the evening. Start from day at any hour.
+  store.set('driver-theme', 'light')
   const settings = await open('account', { page: 'settings' })
   await tap(settings, '.holiday-toggle')
   assert.equal(store.get('holiday-off'), true)

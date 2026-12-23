@@ -1,6 +1,6 @@
-const { connect } = require('./postgres.cjs')
+const { connect } = require('./shared/postgres/index.cjs')
 const { handleAdmin } = require('./service')
-const { callRecord } = require('./callback')
+const { callRecord } = require('./platform/callback')
 
 /** Messages for the unique indexes a staff write can run into. */
 const duplicates = {

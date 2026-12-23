@@ -73,6 +73,9 @@ Page({
       this.setData({ loadingMore: false })
     }
   },
+  feed() {
+    wx.navigateTo({ url: '/pages/feed/index?driver=1' })
+  },
   help() {
     wx.navigateTo({ url: '/pages/help/index' })
   },

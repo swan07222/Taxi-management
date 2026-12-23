@@ -90,6 +90,15 @@ export function paintChrome(dark: boolean) {
     backgroundColorTop: backgroundColor,
   })
 }
+// Opens a page, or replaces the current one once WeChat's limit of ten open pages is reached.
+export function openPage(url: string) {
+  wx.navigateTo({
+    url,
+    fail: ({ errMsg }) => {
+      if (/limit/i.test(errMsg)) wx.redirectTo({ url })
+    },
+  })
+}
 // Call from onShow (and from a minute timer on pages that stay open at dusk).
 type Themed = {
   data: { dark?: boolean; font?: string }

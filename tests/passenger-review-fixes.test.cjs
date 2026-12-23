@@ -248,7 +248,6 @@ test('copy and formatting are consistent on the passenger page', () => {
   assert.doesNotMatch(template, /stars>0/)
   assert.doesNotMatch(template, /sheet-chevron/)
   assert.match(template, /<textarea[^>]* fixed /)
-  assert.match(template, /wx:key="key"/)
   const view = present({ session, phase: 'calling', order: ride('a', 'pending'), recent: [] })
   assert.ok(!('progress' in view) && !('step' in view))
 })
@@ -261,7 +260,8 @@ test('the done screen only offers the services that remain and the note is shown
     recent: [],
   })
   assert.equal(view.sentNote, '在南门等')
-  assert.match(template, /canContact&&!complained\?'更多服务：联系司机、投诉'/)
+  assert.match(template, /wx:if="\{\{canContact\}\}" class="service-chip[^>]*bindtap="callDriver"/)
+  assert.match(template, /wx:if="\{\{!complained\}\}" class="service-chip[^>]*bindtap="openComplaint"/)
 })
 
 test('rating tags beyond the limit explain why they did not toggle', () => {

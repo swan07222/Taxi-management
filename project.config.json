@@ -49,7 +49,6 @@
   "appid": "wx31df967ddb2b7027",
   "projectname": "JinDalLai",
   "libVersion": "3.18.2",
-  "cloudfunctionTemplateRoot": "backend/cloudfunctionTemplate/",
   "condition": {},
   "compileType": "miniprogram",
   "srcMiniprogramRoot": "frontend/miniprogram/",

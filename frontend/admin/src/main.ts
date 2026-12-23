@@ -1,10 +1,10 @@
 import { createApp } from 'vue'
 import { Button, Input } from 'tdesign-vue-next'
 import 'tdesign-vue-next/es/style/index.css'
-import './style.css'
+import './styles/style.css'
 import App from './App.vue'
 import { router } from './router'
-import { startTheme } from './theme'
+import { startTheme } from './lib/theme'
 startTheme()
 createApp(App).use(router).use(Button).use(Input).mount('#app')
 // Browser validation bubbles follow the browser's language; show them in Chinese like the rest.
@@ -36,4 +36,15 @@ document.addEventListener(
   },
   true,
 )
-document.addEventListener('input', (event) => (event.target as Field).setCustomValidity?.(''), true)
+const accept = (field: Element) => (field as Field).setCustomValidity?.('')
+document.addEventListener('input', (event) => accept(event.target as Element), true)
+// A field filled by the page rather than typed into fires no input event, so its old message would
+// block the form for good. Submitting (Enter clicks the button too) checks every field afresh.
+document.addEventListener(
+  'click',
+  (event) => {
+    const button = (event.target as Element).closest?.('button')
+    if (button?.type === 'submit' && button.form) for (const field of button.form.elements) accept(field)
+  },
+  true,
+)

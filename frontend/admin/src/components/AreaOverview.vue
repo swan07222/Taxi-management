@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { kinds, type Area, type Hot, type Spot } from '../areas'
+import { kinds, type Area, type Hot, type Spot } from '../lib/areas'
 
 const props = defineProps<{ areas: Area[]; spots: Spot[]; hot: Hot[] }>()
 // Fit the coordinates already returned for this operator. No extra location requests.

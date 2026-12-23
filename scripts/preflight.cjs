@@ -42,8 +42,11 @@ function preflight(client, env) {
     check(Number.isSafeInteger(limit) && limit > 0 && limit <= 2147483647, 'SMS_DAILY_LIMIT')
   }
   check(!env.TEST_CODE && (!env.TEST_PHONE || env.TEST_PHONE === 'off'), 'TEST_PHONE/TEST_CODE')
-  check(env.SMS_PROVIDER === 'gateway', 'SMS_PROVIDER')
-  check(env.SMS_GATEWAY_TOKEN?.trim(), 'SMS_GATEWAY_TOKEN')
+  check(['gateway', 'tencent'].includes(env.SMS_PROVIDER), 'SMS_PROVIDER')
+  if (env.SMS_PROVIDER === 'tencent') {
+    for (const key of ['SMS_SECRET_ID', 'SMS_SECRET_KEY', 'SMS_SIGN_NAME']) check(env[key]?.trim(), key)
+    for (const key of ['SMS_SDK_APP_ID', 'SMS_TEMPLATE_ID']) check(/^\d+$/.test(env[key]?.trim() || ''), key)
+  } else check(env.SMS_GATEWAY_TOKEN?.trim(), 'SMS_GATEWAY_TOKEN')
   check(Buffer.byteLength(env.SMS_CODE_SECRET || '') >= 16, 'SMS_CODE_SECRET')
   check(
     Buffer.byteLength(env.ADMIN_TOKEN_SECRET || '') >= 32 && env.ADMIN_TOKEN_SECRET !== env.SMS_CODE_SECRET,
@@ -51,7 +54,8 @@ function preflight(client, env) {
   )
   const endpoint = URL.canParse(env.SMS_GATEWAY_URL) && new URL(env.SMS_GATEWAY_URL)
   check(
-    endpoint && endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password,
+    env.SMS_PROVIDER === 'tencent' ||
+      (endpoint && endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password),
     'SMS_GATEWAY_URL',
   )
   const origin = URL.canParse(env.ADMIN_ORIGIN) && new URL(env.ADMIN_ORIGIN)
@@ -69,9 +73,13 @@ function preflight(client, env) {
   }
   const accepted =
     client.templates?.accepted || (typeof client.templateId === 'string' ? client.templateId.trim() : '')
-  const ids = [accepted, client.templates?.arrived, client.templates?.closed, client.driverTemplateId].filter(
-    Boolean,
-  )
+  const ids = [
+    accepted,
+    client.templates?.arrived,
+    client.templates?.closed,
+    client.driverTemplateId,
+    client.reviewTemplateId,
+  ].filter(Boolean)
   check(new Set(ids).size === ids.length, 'Duplicate template IDs')
   check(
     /^cloud:\/\/[\w.-]+$/.test(env.PAPER_STORAGE_ROOT || '') &&
@@ -112,6 +120,26 @@ function preflight(client, env) {
       'DRIVER_TEMPLATE_ID',
     )
     check(/^thing[0-9]+$/.test(env.DRIVER_TEMPLATE_FIELD || ''), 'DRIVER_TEMPLATE_FIELD')
+  }
+  if (client.reviewTemplateId || env.DRIVER_REVIEW_TEMPLATE_ID) {
+    check(
+      client.reviewTemplateId && client.reviewTemplateId === env.DRIVER_REVIEW_TEMPLATE_ID,
+      'DRIVER_REVIEW_TEMPLATE_ID',
+    )
+    let mapped
+    try {
+      mapped = JSON.parse(env.DRIVER_REVIEW_TEMPLATE_FIELDS || '{}')
+    } catch {
+      mapped = null
+    }
+    check(
+      mapped &&
+        typeof mapped === 'object' &&
+        !Array.isArray(mapped) &&
+        Object.keys(mapped).length > 0 &&
+        Object.values(mapped).every((value) => ['result', 'reason'].includes(value)),
+      'DRIVER_REVIEW_TEMPLATE_FIELDS',
+    )
   }
   let fields
   try {

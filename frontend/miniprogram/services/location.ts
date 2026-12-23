@@ -22,9 +22,6 @@ async function resolveAddress(location: Place): Promise<Place> {
   const info = await request('reverse', { location }).catch(() => ({ address: '' }))
   return { ...location, name: info.address || location.name }
 }
-export function describe(p: Omit<Place, 'name'>): Promise<Place> {
-  return resolveAddress({ ...p, name: '地图选点' })
-}
 // The emergency dialog and confirmation can share a pending fix without waiting for the map label.
 let pendingFix: Promise<Place> | undefined
 export function sosPosition(driver = false): Promise<Place> {

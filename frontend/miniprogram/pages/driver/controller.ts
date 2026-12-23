@@ -25,6 +25,8 @@ const dutyKey = 'driver-duty-since'
 const pauseKey = 'driver-paused-at'
 // A remembered position older than this is not sent as the driver's place.
 const freshFix = 30000
+// A failing route service is not asked again on every refresh.
+const replanGap = 30000
 function storedDuty() {
   const since = wx.getStorageSync(dutyKey)
   return typeof since === 'number' && since > 0 ? since : 0
@@ -55,6 +57,8 @@ export class DriverController {
   private route: { latitude: number; longitude: number }[] = []
   // Bumped whenever the route is asked for or dropped, so an older reply cannot draw over it.
   private routeRevision = 0
+  // When the last automatic plan was asked for.
+  private replannedAt = 0
   // When this shift started, kept in memory so the once-a-second repaint does not read storage.
   private dutySince = storedDuty()
   private network = new NetworkRecovery(
@@ -388,7 +392,11 @@ export class DriverController {
     this.order = o
     this.watchPickup(o)
     // Off the planned road: plan again from here.
-    if (o.status === 'riding' && this.current && offRoute(this.current, this.route)) void this.reroute(true)
+    const due = Date.now() - this.replannedAt >= replanGap
+    if (o.status === 'riding' && due && this.current && offRoute(this.current, this.route)) {
+      this.replannedAt = Date.now()
+      void this.reroute(true)
+    }
     if (!this.presenceLost) this.connection = ''
     this.paint()
     return 10000
@@ -476,7 +484,8 @@ export class DriverController {
     const token = this.epoch.current
     let location: Place
     try {
-      location = await position(true)
+      // A new fix can take seconds and lose the call, so use the one the shift already has if it is fresh.
+      location = this.tracker.recent() || (await position(true))
     } catch {
       if (this.epoch.stale(token)) return
       this.locationOff = true
@@ -543,6 +552,7 @@ export class DriverController {
       // Plan to the destination now, not to the pickup the stale order still points at.
       this.order = { ...this.order, status: 'riding' }
       this.dropRoute()
+      this.replannedAt = Date.now()
       void this.reroute(true)
     }
     if (this.visible) await this.show()

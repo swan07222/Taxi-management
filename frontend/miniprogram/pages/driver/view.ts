@@ -78,7 +78,7 @@ export function present(input: {
       ),
     ),
     urgent: deadline(o) - now <= 30000,
-    estimate: o.estimate ? meters(o.estimate.meters) + ' · 约 ¥' + yuan(o.estimate.fare) : '',
+    estimate: o.estimate ? meters(o.estimate.meters) : '',
     note: o.note || '',
     // Assigned calls read 接单 and can be declined; open calls are grabbed.
     assigned: !!o.assignedUntil && o.assignedUntil > now,
@@ -211,7 +211,7 @@ export function present(input: {
     passengerNote: order?.note || '',
     // From boarding on, the metered trip; before that the estimate for the passenger's destination.
     trip: order?.trip ? receipt(order.trip) : null,
-    estimate: order?.estimate ? meters(order.estimate.meters) + ' · 约 ¥' + yuan(order.estimate.fare) : '',
+    estimate: order?.estimate ? meters(order.estimate.meters) : '',
     tripMap:
       phase === 'riding' && current
         ? {

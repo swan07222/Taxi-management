@@ -1,5 +1,12 @@
-import { isDark, pageStyle, saveThemePreference, syncTheme, themePreference } from '../../services/display'
-import type { Detail, History, Session } from '../../shared/contracts/orders'
+import {
+  isDark,
+  openPage,
+  pageStyle,
+  saveThemePreference,
+  syncTheme,
+  themePreference,
+} from '../../services/display'
+import type { BlockedDriver, Detail, History, Session } from '../../shared/contracts/orders'
 import { request, simulator, toast, message, now } from '../../services/api'
 import { call } from '../../services/device'
 import { canContact } from '../passenger/view'
@@ -20,6 +27,7 @@ const sections: Record<string, string> = {
   feedback: '意见反馈',
   service: '服务协议',
   privacy: '隐私政策',
+  blacklist: '黑名单',
 }
 // China time as 2026-12-21 09:05, the same on every phone (locale formatting differs between engines).
 export function stamp(ms: number) {
@@ -78,6 +86,11 @@ Page({
     fareTotal: '',
     tripText: '',
     canContact: false,
+    blockable: false,
+    blocked: false,
+    // Set right after blocking, so it can be undone from the same screen.
+    undoId: '',
+    blocks: [] as (BlockedDriver & { time: string })[],
     ...preferences(),
     showGreeting: false,
     driverDark: false,
@@ -149,6 +162,9 @@ Page({
           detailTime: stamp(detail.createdAt),
           detailStatus: labels[detail.status],
           canContact: canContact(detail, now()),
+          blockable: !!detail.blockable,
+          blocked: !!detail.blocked,
+          undoId: '',
           fareLines: detail.trip
             ? detail.trip.fare.lines.map((l) => ({ label: l.label, amount: yuan(l.amount) }))
             : [],
@@ -163,6 +179,7 @@ Page({
       }
       this.setData({ ready: true })
       if (this.data.page === 'history' || this.data.page === 'jobs') await this.history()
+      if (this.data.page === 'blacklist') await this.loadBlocks()
     } catch (e) {
       this.setData({ ready: false, error: message(e) })
     }
@@ -219,16 +236,82 @@ Page({
     }
   },
   profile() {
-    wx.navigateTo({ url: '/pages/profile/index' })
+    openPage('/pages/profile/index')
   },
   open(e: WechatMiniprogram.TouchEvent) {
     const page = String(e.currentTarget.dataset.page || '')
-    if (page && sections[page]) wx.navigateTo({ url: '/pages/account/index?page=' + page })
+    if (page && sections[page]) openPage('/pages/account/index?page=' + page)
   },
   detailPage(e: WechatMiniprogram.TouchEvent) {
-    wx.navigateTo({
-      url: '/pages/account/index?page=detail&id=' + encodeURIComponent(e.currentTarget.dataset.id),
+    openPage('/pages/account/index?page=detail&id=' + encodeURIComponent(e.currentTarget.dataset.id))
+  },
+  // 黑名单: drivers this passenger never wants. They stay off the passenger's calls once listed.
+  async loadBlocks() {
+    this.setData({ busy: true, error: '' })
+    try {
+      const rows = await request('blocklist', {})
+      this.setData({ blocks: rows.map((b) => ({ ...b, time: stamp(b.createdAt).slice(0, 10) })) })
+    } catch (e) {
+      this.setData({ error: message(e) })
+    } finally {
+      this.setData({ busy: false })
+    }
+  },
+  async unblock(e: WechatMiniprogram.TouchEvent) {
+    if (this.data.busy) return
+    const id = String(e.currentTarget.dataset.id || '')
+    const { confirm } = await wx.showModal({
+      title: '移出黑名单？',
+      content: '移出后，该司机可以再次接到您的订单。',
+      confirmText: '移出',
     })
+    if (!confirm) return
+    this.setData({ busy: true })
+    try {
+      await request('unblockDriver', { driverId: id })
+      this.setData({ blocks: this.data.blocks.filter((b) => b.id !== id) })
+      toast('已移出黑名单')
+    } catch (err) {
+      toast(message(err))
+    } finally {
+      this.setData({ busy: false })
+    }
+  },
+  // 拉黑司机 from a finished trip: the trip names the driver, the server resolves who it was.
+  async undoBlock() {
+    const driverId = this.data.undoId
+    if (!driverId || this.data.busy) return
+    this.setData({ busy: true })
+    try {
+      await request('unblockDriver', { driverId })
+      this.setData({ blocked: false, undoId: '' })
+      toast('已撤销拉黑')
+    } catch (err) {
+      toast(message(err))
+    } finally {
+      this.setData({ busy: false })
+    }
+  },
+  async blockDriver() {
+    const detail = this.data.detail
+    if (!detail || this.data.busy) return
+    const { confirm } = await wx.showModal({
+      title: '拉黑这位司机？',
+      content: '拉黑后，平台不会再把您的订单派给该司机，对方也无法接您的订单。可在「我的 · 黑名单」中移出。',
+      confirmText: '拉黑',
+      confirmColor: '#c4342b',
+    })
+    if (!confirm) return
+    this.setData({ busy: true })
+    try {
+      const { driverId } = await request('blockDriver', { id: detail.id })
+      this.setData({ blocked: true, undoId: driverId })
+      toast('已加入黑名单')
+    } catch (err) {
+      toast(message(err))
+    } finally {
+      this.setData({ busy: false })
+    }
   },
   // 联系司机 after drop-off, for a day, mainly for things left in the car.
   async contact() {
@@ -272,10 +355,10 @@ Page({
     this.setData({ notify })
   },
   center() {
-    wx.navigateTo({ url: '/pages/center/index' })
+    openPage('/pages/center/index')
   },
   service() {
-    wx.navigateTo({ url: '/pages/help/index' })
+    openPage('/pages/help/index')
   },
   toggleNight() {
     this.setTheme(this.data.autoNight ? 'light' : 'auto')
@@ -290,7 +373,7 @@ Page({
     wx.navigateBack()
   },
   apply() {
-    wx.navigateTo({ url: '/pages/apply/index' })
+    openPage('/pages/apply/index')
   },
   swap() {
     switchRole(this.data.role === 'driver' ? 'passenger' : 'driver')

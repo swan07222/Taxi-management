@@ -17,10 +17,27 @@ export function endedNotice(order: Pick<Detail, 'status' | 'cancelBy'>) {
   if (order.cancelBy === 'admin') return '平台已结束本次叫车'
   return order.status === 'cancelled' ? '乘客已取消叫车' : '订单已结束'
 }
-// Further than this from every point of the planned road: plan again from here.
+// Further than this from the planned road: plan again from here.
 export const offRouteMeters = 300
-export function offRoute(here: Place, route: { latitude: number; longitude: number }[]) {
-  return !route.length || route.every((p) => distance(here, { ...p, name: '' }) > offRouteMeters)
+type Point = { latitude: number; longitude: number }
+// The closest place on the stretch from a to b. Points on a straight road can be kilometres apart,
+// so the road between them counts too. Flat geometry is accurate enough at this scale.
+function nearest(here: Point, a: Point, b: Point): Point {
+  const shrink = Math.cos((here.latitude * Math.PI) / 180)
+  const x = (b.longitude - a.longitude) * shrink
+  const y = b.latitude - a.latitude
+  const length = x * x + y * y
+  const along = (here.longitude - a.longitude) * shrink * x + (here.latitude - a.latitude) * y
+  const share = length ? Math.min(1, Math.max(0, along / length)) : 0
+  return {
+    latitude: a.latitude + y * share,
+    longitude: a.longitude + (b.longitude - a.longitude) * share,
+  }
+}
+export function offRoute(here: Place, route: Point[]) {
+  return route.every(
+    (p, i) => distance(here, { ...nearest(here, route[i - 1] || p, p), name: '' }) > offRouteMeters,
+  )
 }
 // Offers still open at `at`. Never ring for a call that expired before the list arrived.
 export function deadline(o: Offer) {

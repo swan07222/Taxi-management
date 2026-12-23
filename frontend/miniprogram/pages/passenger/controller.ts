@@ -100,7 +100,7 @@ export class PassengerController {
     if (id === this.trackedId) return
     this.trackedId = id
     this.link = undefined
-    this.view.render({ stars: 5, picked: [], comment: '', complaining: false })
+    this.view.render({ stars: 0, tagChoices: [], picked: [], comment: '', complaining: false })
   }
   private prepareShare() {
     this.track()

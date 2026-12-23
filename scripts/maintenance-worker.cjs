@@ -6,8 +6,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
-const { connect } = require('../backend/cloudfunctions/admin/postgres.cjs')
-const { deleteAccount } = require('../backend/cloudfunctions/orders/deletion')
+const { connect } = require('../backend/cloudfunctions/admin/shared/postgres/index.cjs')
+const { deleteAccount } = require('../backend/cloudfunctions/orders/account/deletion')
 
 const url = process.env.MAINTENANCE_DATABASE_URL
 const dir = process.env.BACKUP_DIR

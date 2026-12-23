@@ -89,7 +89,7 @@ test('local five-character cells cover every in-range driver with fewer irreleva
 })
 
 test('dashboard shares in-flight reads, refreshes after ten seconds and drops failed reads', async () => {
-  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
+  const { dashboard } = require('../backend/cloudfunctions/admin/trips/dashboard')
   let counts = 0,
     broken = true
   const db = {
@@ -113,15 +113,15 @@ test('dashboard shares in-flight reads, refreshes after ten seconds and drops fa
   assert.equal(counts, base * 2)
 })
 test('viewport uses a PostgreSQL spatial predicate and rejects malformed bounds', () => {
-  const { viewport } = require('../backend/cloudfunctions/admin/dispatch')
-  const db = require('../backend/cloudfunctions/admin/postgres.cjs')
+  const { viewport } = require('../backend/cloudfunctions/admin/trips/dispatch')
+  const db = require('../backend/cloudfunctions/admin/shared/postgres/index.cjs')
   const bounds = { west: 129, east: 130, north: 43, south: 42 }
   assert.ok(viewport(db, bounds))
   assert.throws(() => viewport(db, { ...bounds, east: 128 }))
   assert.throws(() => viewport(db, { ...bounds, north: NaN }))
 })
 test('API contracts reject incomplete accept and malformed actions before domain execution', () => {
-  const { validCommand } = require('../backend/cloudfunctions/orders/contracts')
+  const { validCommand } = require('../backend/cloudfunctions/orders/shared/contracts')
   for (const value of [
     null,
     [],
@@ -134,7 +134,7 @@ test('API contracts reject incomplete accept and malformed actions before domain
 })
 
 test('dashboard rounds rates, preserves zeroes and expires at China midnight', async () => {
-  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
+  const { dashboard } = require('../backend/cloudfunctions/admin/trips/dashboard')
   const midnight = Date.parse('2026-01-01T00:00:00+08:00')
   const starts = []
   const db = {
@@ -156,8 +156,8 @@ test('dashboard rounds rates, preserves zeroes and expires at China midnight', a
 })
 
 test('one dashboard query binds values and includes every metric', async () => {
-  const { dashboard } = require('../backend/cloudfunctions/admin/dashboard')
-  const { repository } = require('../backend/cloudfunctions/admin/postgres.cjs')
+  const { dashboard } = require('../backend/cloudfunctions/admin/trips/dashboard')
+  const { repository } = require('../backend/cloudfunctions/admin/shared/postgres/index.cjs')
   const statements = []
   const db = repository({
     async query(sql, params) {

@@ -164,7 +164,7 @@ test('the account hub hides the application for a stopped driver and copes with 
   assert.equal(detail.data.error, '未找到这次行程')
   const wxml = read('pages/account/index.wxml')
   assert.match(wxml, /暂无接单记录/)
-  assert.match(wxml, /¥\{\{fareTotal\}\}/)
+  assert.doesNotMatch(wxml, /fareTotal/)
   assert.doesNotMatch(wxml, / 元</)
   assert.doesNotMatch(read('pages/account/index.ts'), /toLocaleString|为你|\bSOS\b|地图上的/)
 })
@@ -211,27 +211,26 @@ test('a stopped driver is sent to customer service instead of filling the applic
   assert.match(read('pages/apply/index.wxml'), /status==='disabled'[\s\S]*联系客服/)
 })
 
-test('an expired date kept from an earlier application stops the submit before any upload', async (t) => {
+test('a driver application needs only the vehicle details, with no photos or dates', async (t) => {
   const sent = []
-  t.mock.method(api, 'request', async (action) => {
+  t.mock.method(api, 'request', async (action, input) => {
     sent.push(action)
     if (action === 'login') return signedIn({ application: { status: 'rejected', reason: '' } })
     if (action === 'application') return { status: 'rejected', areas: [], photos: {}, expiry: {} }
+    if (action === 'apply') {
+      assert.equal(input.photos, undefined)
+      assert.equal(input.expiry, undefined)
+      return {}
+    }
     throw Error('unexpected ' + action)
   })
   const page = open('apply')
   page.onLoad()
   await page.refresh()
-  const year = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10)
   page.setData({ name: '王师傅', plate: '吉H12345', model: '大众捷达' })
-  for (const kind of ['idCard', 'license', 'vehicleLicense', 'vehiclePhoto', 'face'])
-    page.photo({ detail: { kind, path: 'wxfile://tmp/' + kind + '.jpg' } })
-  for (const kind of ['license', 'vehicleLicense', 'permit', 'insurance'])
-    page.date({ detail: { kind, value: kind === 'permit' ? '2020-01-01' : year } })
   await page.submit()
-  assert.equal(page.data.field, 'permit')
-  assert.match(page.data.error, /营运证已过期/)
-  assert.deepEqual(sent, ['login', 'application'])
+  assert.equal(page.data.error, '')
+  assert.deepEqual(sent, ['login', 'application', 'apply'])
 })
 
 test('profile changes validate the plate, never invent seats and wait while one is pending', async (t) => {

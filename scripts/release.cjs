@@ -41,6 +41,8 @@ function publicConfig(input) {
     throw Error('Expected boolean configuration')
   if (input.driverTemplateId !== undefined && typeof input.driverTemplateId !== 'string')
     throw Error('Invalid driver template')
+  if (input.reviewTemplateId !== undefined && typeof input.reviewTemplateId !== 'string')
+    throw Error('Invalid review template')
   // Optional per-event passenger templates; 接单 falls back to templateId.
   const given = input.templates ?? {}
   if (typeof given !== 'object' || Array.isArray(given)) throw Error('Invalid templates')
@@ -53,6 +55,7 @@ function publicConfig(input) {
   )
   return {
     driverTemplateId: input.driverTemplateId?.trim() || '',
+    reviewTemplateId: input.reviewTemplateId?.trim() || '',
     templates,
     appId,
     environment,

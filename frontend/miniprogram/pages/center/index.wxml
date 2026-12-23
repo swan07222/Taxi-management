@@ -15,16 +15,10 @@
  <view class="facts surface">
   <view class="fact"><view class="t-xl num">{{stats.accepted}}</view><view class="muted t-s">累计接单</view></view>
   <view class="fact"><view class="t-xl num">{{stats.completed}}</view><view class="muted t-s">完成订单</view></view>
-  <view class="fact"><view class="t-xl num">{{stats.acceptanceRate}}%</view><view class="muted t-s">接单率</view></view>
-  <view class="fact"><view class="t-xl num">{{stats.completionRate}}%</view><view class="muted t-s">完成率</view></view>
-  <view class="fact"><view class="t-xl num">{{stats.cancels}}</view><view class="muted t-s">近 30 天取消</view></view>
   <view class="fact"><view class="t-l num">{{online}}</view><view class="muted t-s">今日在线</view></view>
  </view>
- <view class="group surface">
-  <view class="menu t-l">服务分规则</view>
-  <view wx:for="{{stats.rules}}" wx:key="*this" class="rule muted t-s wrap-text">{{item}}</view>
- </view>
- <view class="group surface">
+  <view class="group surface">
+  <button class="menu row" bindtap="feed"><text class="grow">动态（发布与查看）</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
   <button class="menu row" bindtap="help"><text class="grow">投诉与申诉</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
   <button class="menu row" bindtap="papers"><text class="grow">证照与有效期</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
  </view>

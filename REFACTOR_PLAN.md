@@ -54,7 +54,7 @@ The largest modules mix responsibilities. The 738-line PostgreSQL adapter contai
 | Driver refresh function lines | 70 | 29 |
 | Gzipped admin entry chunk, kB reported by Vite | 90.59 | 90.66 |
 
-The query and distance counts come from instrumented Node fixtures in [dispatch](tests/dispatch-fixes.test.cjs), [integration](tests/integration.test.cjs) and [metering](tests/metering.test.cjs). The local SOS microbenchmark compared the original comparison logic with [sosChanges](frontend/admin/src/pending.ts) using a Vue ref for the previous response. Each version warmed up for 100 calls, then ran seven batches of 100 comparisons. These timings exclude networking, alerts and rendering. Source lengths include comments and reflect work moved into named helpers.
+The query and distance counts come from instrumented Node fixtures in [dispatch](tests/dispatch-fixes.test.cjs), [integration](tests/integration.test.cjs) and [metering](tests/metering.test.cjs). The local SOS microbenchmark compared the original comparison logic with [sosChanges](frontend/admin/src/lib/pending.ts) using a Vue ref for the previous response. Each version warmed up for 100 calls, then ran seven batches of 100 comparisons. These timings exclude networking, alerts and rendering. Source lengths include comments and reflect work moved into named helpers.
 
 An additional local comparison replayed 10,000 deterministic GPS samples against both versions. Routes and accepted leg distances matched across 7,941 accepted samples, 2,059 rejected samples and six thinning events.
 

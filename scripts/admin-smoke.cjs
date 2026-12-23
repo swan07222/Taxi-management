@@ -2,7 +2,7 @@
 const { chromium } = require('playwright')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const { actionsFor, builtin, sections } = require('../backend/cloudfunctions/admin/operations')
+const { actionsFor, builtin, sections } = require('../backend/cloudfunctions/admin/core/operations')
 async function main() {
   const browser = await chromium.launch({
     headless: true,
@@ -59,7 +59,14 @@ async function main() {
           },
           pendingCount: { pending: 1, alerts: 1, sos: 1 },
           alerts: { items: [{ _id: 'signal', kind: 'sos', handled: false }], more: false },
-          driverDetail: { expiry: {} },
+          driverDetail: {
+            _id: 'taxi-1',
+            revision: 'r1',
+            name: '测试司机',
+            plate: '吉H12345',
+            vehicleModel: '捷达',
+            expiry: {},
+          },
           drivers: {
             items: [
               {
@@ -202,7 +209,9 @@ async function main() {
     const file = await download
     assert.ok(file.suggestedFilename().endsWith('.xlsx'))
     await file.saveAs('.test-build/export.xlsx')
-    await go('意见反馈')
+    // Feedback stays reachable by address but is left out of the menu.
+    await page.goto('https://fixture.test/#/feedback')
+    await page.getByRole('heading', { name: '意见反馈' }).waitFor()
     await go('平台设置')
     await page.locator('form.settings button[type=submit]').waitFor()
     await page.locator('input[type=number]').first().fill('2400')

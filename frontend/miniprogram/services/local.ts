@@ -12,15 +12,7 @@ import {
   demoPhone,
   demoListLimit,
 } from './demo'
-import {
-  expiryState,
-  photosInput,
-  expiryInput,
-  photoKinds,
-  datedKinds,
-  tagsInput,
-  seatsInput,
-} from '../shared/domain/documents'
+import { expiryState, photosInput, expiryInput, tagsInput, seatsInput } from '../shared/domain/documents'
 import { vehicle } from '../shared/domain/vehicle'
 import { active, eligible, distance, validPhone, fail, Role } from '../shared/domain/dispatch'
 import type { Detail, Operations, Request } from '../shared/contracts/orders'
@@ -120,6 +112,9 @@ function execute(input: Command): unknown {
         trip: metered(s, order),
         rated: !!s.ratings?.some((r) => r.orderId === order.id),
         complained: !!s.tickets?.some((t) => t.orderId === order.id),
+        ...(rider && order.status === 'completed' && order.driverId
+          ? { blockable: true, blocked: !!s.blockedAt }
+          : {}),
       }
     }
     case 'availability':
@@ -140,9 +135,9 @@ function execute(input: Command): unknown {
       save({ ...s, verified: true })
       return { phone: demoPhone }
     case 'apply': {
-      const papers = photosInput(input.photos, photoKinds, true)
+      const papers = photosInput(input.photos, [], true)
       if (!papers.photos) fail(papers.error, 'INVALID')
-      const dates = expiryInput(input.expiry, datedKinds, Date.now())
+      const dates = expiryInput(input.expiry, [], Date.now())
       if (!dates.expiry) fail(dates.error, 'INVALID')
       const checked = vehicle(input.name, input.plate, input.model)
       if (!checked.fields) fail(checked.error, 'INVALID')
@@ -411,16 +406,15 @@ function execute(input: Command): unknown {
       return {
         faq: [
           {
-            q: '车费怎么算？',
-            a: '起步价 8 元含 3 公里，之后每公里 2 元，另按时长每分钟 0.3 元；等候超过 3 分钟每分钟 0.5 元。',
+            q: '对行程有疑问怎么办？',
+            a: '在订单结束页点「投诉司机」，客服会核对行程轨迹后处理。',
           },
-          { q: '对车费有疑问怎么办？', a: '在订单结束页点「投诉司机或车费」，客服会核对行程轨迹后处理。' },
           {
             q: '物品遗落在车上怎么办？',
             a: '行程结束后 24 小时内，可在「我的 · 我的行程」打开这次行程，点「联系司机」。超过 24 小时请拨打客服电话。',
           },
         ],
-        hotline: '0433-0000000',
+        hotline: '0433-282111',
       }
     case 'history':
       return s.orders
@@ -452,6 +446,69 @@ function execute(input: Command): unknown {
       save(s)
       return {}
     }
+    case 'feed': {
+      const mine = (s.posts || []).filter((p) => p.status === 'published')
+      const items = [
+        ...mine.map((p) => ({
+          id: p.id,
+          author: d.name.slice(0, 1) + '师傅',
+          staff: false,
+          content: p.content,
+          createdAt: p.createdAt,
+        })),
+        {
+          id: 'staff-1',
+          author: '平台',
+          staff: true,
+          content: '欢迎使用金达莱出行，这里会发布平台通知和司机动态。',
+          // Fixed, so reading it once clears the dot.
+          createdAt: Date.parse('2026-01-01T09:00:00+08:00'),
+        },
+      ].sort((a, b) => b.createdAt - a.createdAt)
+      return { items, more: false }
+    }
+    case 'myPosts':
+      return (s.posts || [])
+        .map((p) => ({
+          id: p.id,
+          author: '我',
+          staff: false,
+          content: p.content,
+          createdAt: p.createdAt,
+          status: p.status,
+          reason: '',
+        }))
+        .sort((a, b) => b.createdAt - a.createdAt)
+    case 'postFeed': {
+      const content = String(input.content || '').trim()
+      if (!content || content.length > 500) fail('请输入 1 至 500 字的内容', 'INVALID')
+      const posts = s.posts || []
+      if (posts.filter((p) => p.status === 'pending').length >= 3)
+        fail('还有未审核的内容，请等待审核后再发布', 'INVALID')
+      s.posts = [...posts, { id: 'post-' + Date.now(), content, status: 'pending', createdAt: Date.now() }]
+      save(s)
+      return { submitted: true }
+    }
+    case 'withdrawPost': {
+      const post = (s.posts || []).find((p) => p.id === input.id)
+      if (!post) fail('只能撤回自己的内容', 'FORBIDDEN')
+      if (post.status === 'pending' || post.status === 'published') post.status = 'withdrawn'
+      save(s)
+      return { withdrawn: true }
+    }
+    case 'blocklist':
+      return s.blockedAt ? [{ id: d.id, name: d.name, plate: d.plate, createdAt: s.blockedAt }] : []
+    case 'blockDriver': {
+      const order = s.orders.find((o) => o.id === input.id)
+      if (!order?.driverId) fail('只能拉黑接过您订单的司机', 'FORBIDDEN')
+      s.blockedAt = s.blockedAt || Date.now()
+      save(s)
+      return { blocked: true, driverId: order.driverId }
+    }
+    case 'unblockDriver':
+      if (input.driverId === d.id) delete s.blockedAt
+      save(s)
+      return { removed: true }
     case 'deleteAccount':
       reset()
       return { deleted: true }

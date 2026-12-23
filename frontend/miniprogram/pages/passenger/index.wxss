@@ -142,7 +142,7 @@
   padding: max(100px, calc(env(safe-area-inset-top) + 59px)) var(--edge) var(--safe);
   overflow-y: auto;
 }
-.phase-calling .map-zone { opacity: .24; pointer-events: none; }
+.phase-calling .map-zone { opacity: .4; pointer-events: none; }
 .phase-calling::before { content:''; position:absolute; inset:0; z-index:1; background: linear-gradient(var(--surface), transparent 48%, var(--surface)); pointer-events:none; }
 .search-head, .search-foot, .search-body { position: relative; z-index: 2; text-align: center; }
 .search-head, .search-foot { flex: none; }
@@ -150,7 +150,13 @@
 .search-icon { width: 52px; height: 52px; background: var(--action); border-radius: 18px; margin: 0 auto 12px; }
 .caption { font-size: calc(var(--fs-s) - 1px); margin-top: 5px; }
 .search-radar { width: min(80vw, 38vh, 288px); height: min(80vw, 38vh, 288px); }
-.radar-car { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 32px; height: 56px; }
+.radar-here { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; z-index: 1; }
+.radar-here image { width: 100%; height: 100%; }
+.search-radar .ring { inset: 0; border: 3px solid #efbc09; background: rgba(255,205,20,.16); opacity: 0; animation: ripple 2.4s ease-out infinite; }
+.search-radar .ring-2 { animation-delay: .8s; }
+.search-radar .ring-3 { animation-delay: 1.6s; }
+@keyframes ripple { from { transform: scale(.12); opacity: .95; } to { transform: scale(1); opacity: 0; } }
+.search-dots { margin: 8px auto 0; }
 .search-chip {
   position: absolute;
   left: 50%;
@@ -238,9 +244,6 @@
 }
 .trip-facts {
   margin: 10px 0;
-}
-.fare-line {
-  padding: 4px 0;
 }
 .rating {
   margin-top: 12px;
@@ -334,5 +337,177 @@
 .tray .trip-facts > view { flex: 1; min-width: 65px; }
 .tray .trip-facts .t-l { white-space: nowrap; font-size: var(--fs-m); }
 .tray-actions .btn { gap: 8px; min-height: 50px; }
-.done-more { margin-top: 4px; }
 .rating .t-l { margin-bottom: 2px; }
+
+/* 打车 / 助老模式 switch under the floating bar */
+.mode-switch {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 4px;
+  gap: 2px;
+  background: var(--surface);
+  border-radius: var(--pill);
+  box-shadow: var(--lift);
+}
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--pill);
+  font-size: var(--fs-s);
+  font-weight: 650;
+  line-height: 1;
+  color: var(--ink-2);
+  background: transparent;
+}
+.mode-tab.mode-on {
+  background: var(--action);
+  color: var(--on-action);
+}
+
+/* 助老模式: big address, one huge button, no map */
+.elder {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 0 var(--edge);
+  background: var(--canvas);
+}
+.elder-head {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  background: var(--action);
+  border-radius: 0 0 36px 36px;
+}
+.mode-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  text-align: center;
+  font-size: var(--fs-s);
+  font-weight: 650;
+  color: var(--on-action);
+}
+.elder-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 10px;
+  width: 100%;
+  padding: 16px 18px;
+  background: var(--surface);
+  border-radius: var(--r-l);
+  box-shadow: var(--lift);
+  text-align: left;
+}
+.elder-address {
+  align-items: flex-start;
+  gap: 12px;
+}
+.elder-mark {
+  flex: none;
+  margin-top: 14px;
+}
+.elder-change {
+  gap: 4px;
+  min-height: 44px;
+  border-radius: var(--pill);
+  border: 2px solid var(--action);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.tray-hidden {
+  display: none;
+}
+.elder-line {
+  flex: 1;
+  min-width: 0;
+  font-size: max(27px, calc(var(--fs-xl) + 6px));
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-all;
+}
+.elder-place {
+  font-weight: 800;
+}
+.elder-note {
+  position: relative;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-m);
+  background: var(--surface);
+  color: var(--ink);
+}
+/* Never squeezed: on a short phone the screen scrolls instead of the button covering its neighbours. */
+.elder-stage {
+  flex: 1 0 auto;
+  padding: 6px 0;
+}
+.elder-call {
+  width: min(56vw, 220px, 24vh);
+  height: min(56vw, 220px, 24vh);
+  padding: 0;
+  border-radius: 50%;
+  background: var(--action);
+  color: var(--on-action);
+  font-size: calc(var(--fs-xxl) + 6px);
+  font-weight: 800;
+  letter-spacing: 6px;
+  box-shadow: 0 10px 28px rgba(234, 183, 9, 0.45);
+}
+.elder-call.button-hover {
+  background: var(--action-down);
+}
+.elder-call[disabled] {
+  background: var(--disabled);
+  box-shadow: none;
+}
+.elder-near {
+  text-align: center;
+  font-size: max(18px, var(--fs-l));
+  color: var(--ink);
+}
+.elder-sos-row {
+  justify-content: flex-start;
+  flex: none;
+  margin: 6px 0 calc(var(--dock-height) + 34px);
+}
+.undo-bar {
+  padding: 4px 12px;
+  border-radius: var(--r-s);
+  background: var(--canvas);
+}
+.services { gap: 8px; margin: 12px 0; }
+.service-chip {
+  flex: 1;
+  min-height: 44px;
+  border-radius: var(--pill);
+  background: var(--raised);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--ink);
+}
+/* 助老模式 after the call: the same trip screens with every text size a step up. */
+.elder-trip {
+  --fs-s: 18px;
+  --fs-m: 20px;
+  --fs-l: 23px;
+  --fs-xl: 28px;
+  --fs-xxl: 36px;
+  /* Plain text inherits a size already worked out on the page, so set it again here. */
+  font-size: var(--fs-m);
+}

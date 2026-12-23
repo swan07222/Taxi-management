@@ -124,10 +124,7 @@ export function present(input: {
     locationDenied: input.locationFailure === 'denied' && !pickup && phase === 'idle',
     recent: phase === 'idle' && !destination ? input.recent.map((p) => p.name) : [],
     spots: phase === 'idle' ? (input.spots || []).map((p) => p.name) : [],
-    estimate:
-      order?.estimate && !trip
-        ? '预计 ' + meters(order.estimate.meters) + '，约 ¥' + yuan(order.estimate.fare)
-        : '',
+    estimate: order?.estimate && !trip ? '预计 ' + meters(order.estimate.meters) : '',
     trip: trip
       ? {
           distance: meters(trip.meters),

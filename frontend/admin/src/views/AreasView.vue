@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api } from '../api'
-import { kinds, type Area, type Hot, type Spot } from '../areas'
-import { confirmTwice } from '../confirm'
-import { busy, run } from '../session'
-import { useRead } from '../read'
+import { api } from '../lib/api'
+import { kinds, type Area, type Hot, type Spot } from '../lib/areas'
+import { confirmTwice } from '../lib/confirm'
+import { busy, commit, run } from '../lib/session'
+import { useRead } from '../lib/read'
 import ReadState from '../components/ReadState.vue'
 import AreaEditor from '../components/AreaEditor.vue'
 import SpotEditor from '../components/SpotEditor.vue'
@@ -51,7 +51,7 @@ async function removeArea(a: Area) {
     }))
   )
     return
-  void run(async () => {
+  void commit(async () => {
     await api('removeArea', { id: a._id, confirmed: true })
     await fetchLists()
   })
@@ -59,7 +59,7 @@ async function removeArea(a: Area) {
 
 async function removeSpot(s: Spot) {
   if (!(await confirmTwice(`删除地点「${s.name}」？`, { confirmText: '删除' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('removeSpot', { id: s._id, confirmed: true })
     await fetchLists()
   })

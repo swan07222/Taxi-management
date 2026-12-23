@@ -1,6 +1,11 @@
 const test = require('node:test'),
   assert = require('node:assert/strict')
-const { change, eligible, dispatchRadius, distance } = require('../backend/cloudfunctions/orders/dispatch')
+const {
+  change,
+  eligible,
+  dispatchRadius,
+  distance,
+} = require('../backend/cloudfunctions/orders/shared/dispatch')
 const NOW = 1_000_000
 const place = { name: 'a', latitude: 42, longitude: 129 }
 const order = (status, extra = {}) => ({

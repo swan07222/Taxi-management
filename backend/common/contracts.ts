@@ -6,6 +6,8 @@ export function dayStart(now: number) {
   return Math.floor((now + 28800000) / 86400000) * 86400000 - 28800000
 }
 
+// 客服电话 until staff save another number under 派单规则.
+export const defaultHotline = '0433-282111'
 export const leaseMs = 60000
 // How far a sent location may be from the last report and still count as the driver's own: the
 // tracker reports every ~10 s or 150 m, so at road speed the car is far past it. The cap keeps a
@@ -87,6 +89,13 @@ const actions: Record<keyof Operations, (v: Command) => boolean> = {
     Number.isSafeInteger(v.before) ||
     (!!v.before && typeof v.before === 'object' && Number.isSafeInteger((v.before as Command).createdAt)),
   driverStats: () => true,
+  feed: (v) => v.before === undefined || (!!v.before && typeof v.before === 'object'),
+  myPosts: () => true,
+  postFeed: (v) => typeof v.content === 'string' && v.content.trim().length > 0 && v.content.length <= 500,
+  withdrawPost: hasId,
+  blocklist: () => true,
+  blockDriver: hasId,
+  unblockDriver: (v) => typeof v.driverId === 'string' && v.driverId.length > 0 && v.driverId.length <= 100,
   share: hasId,
   shared: (v) => typeof v.token === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(v.token),
   sos: (v) =>

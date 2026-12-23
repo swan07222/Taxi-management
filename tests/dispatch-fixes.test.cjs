@@ -5,11 +5,11 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { route, businessError } = require('../backend/cloudfunctions/orders')
 const { sweep } = require('../backend/cloudfunctions/orders/maintenance')
-const { distance } = require('../backend/cloudfunctions/orders/dispatch')
-const { cancelFault, stats } = require('../backend/cloudfunctions/orders/quality')
-const { notify } = require('../backend/cloudfunctions/orders/integrations')
-const assign = require('../backend/cloudfunctions/orders/assign')
-const privacy = require('../backend/cloudfunctions/orders/privacy')
+const { distance } = require('../backend/cloudfunctions/orders/shared/dispatch')
+const { cancelFault, stats } = require('../backend/cloudfunctions/orders/shared/quality')
+const { notify } = require('../backend/cloudfunctions/orders/notify/integrations')
+const assign = require('../backend/cloudfunctions/orders/booking/assign')
+const privacy = require('../backend/cloudfunctions/orders/safety/privacy')
 
 const pickup = { name: '广场', latitude: 42.9, longitude: 129.5 }
 const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10)
@@ -32,6 +32,7 @@ function fixture() {
     offers: {},
     settings: { default: { radiusMeters: 2500, orderTimeoutSeconds: 300 } },
     declines: {},
+    driverBlocks: {},
     alerts: {},
     areas: {},
     dictionary: {},
@@ -105,7 +106,7 @@ function fixture() {
         .filter((r) => matches(r, q))
         .slice(0, limit ?? undefined)
         .map((r) => (fields ? Object.fromEntries(fields.map((k) => [k, r[k]])) : structuredClone(r))),
-    // Mirrors the SQL in backend/common/postgres.cjs.
+    // Mirrors the SQL in backend/common/postgres/dispatch.cjs.
     async candidates(point, radius, cutoff, exclude, uid, now, areaId) {
       calls.candidates.push({ exclude, now })
       return Object.values(tables.drivers)
@@ -270,7 +271,7 @@ test('1. deleting a driver erases papers, pending changes and profile, and delet
 test('1. a deleted blocked account keeps only its restriction markers', async () => {
   const { tables, db, user } = fixture()
   user('b', { status: 'blocked', nickname: '某人', stats: { orders: 9 }, flagged: true })
-  const { deleteAccount } = require('../backend/cloudfunctions/orders/deletion')
+  const { deleteAccount } = require('../backend/cloudfunctions/orders/account/deletion')
   await deleteAccount(db, 'b')
   const row = tables.users.b
   assert.equal(row.status, 'blocked')
@@ -837,4 +838,140 @@ test('masked-number revocation retries a transient failure and skips expired bin
   assert.equal(await privacy.drainBindings(db, now + 61000), 0)
   assert.deepEqual(sent, ['new', 'new'])
   assert.deepEqual(tables.retiredBindings, {})
+})
+
+const square = (size) => [
+  [129.5 - size, 42.9 - size],
+  [129.5 + size, 42.9 - size],
+  [129.5 + size, 42.9 + size],
+  [129.5 - size, 42.9 + size],
+]
+test('a key area inside a city keeps the city’s drivers and layers its rules over the city’s', async () => {
+  const { tables, driver, order, user, call } = fixture()
+  const fare = (base) => ({ base })
+  tables.areas.city = { _id: 'city', enabled: true, kind: 'city', polygon: square(0.2), fare: fare(900) }
+  tables.areas.station = {
+    _id: 'station',
+    enabled: true,
+    kind: 'key',
+    polygon: square(0.01),
+    fare: { perKm: 333 },
+  }
+  user('p')
+  const booked = await call('p', 'create', { requestId: 'key-area', pickup })
+  const row = tables.orders[booked.id]
+  assert.deepEqual([row.areaId, row.zoneId], ['city', 'station'])
+  assert.deepEqual([row.fareRule.base, row.fareRule.perKm], [900, 333])
+  driver('c', 'cityDriver', { areaId: 'city' })
+  driver('k', 'stationDriver', { areaId: 'station' })
+  driver('o', 'otherDriver', { areaId: 'elsewhere' })
+  order('late', { areaId: 'city', zoneId: 'station' })
+  await assert.rejects(call('o', 'accept', { id: 'late', location: pickup }), { code: 'OUT_OF_RANGE' })
+  await call('c', 'accept', { id: 'late', location: pickup })
+  await call('k', 'accept', { id: booked.id, location: pickup })
+  assert.equal(tables.orders.late.driverId, 'cityDriver')
+  assert.equal(tables.orders[booked.id].driverId, 'stationDriver')
+})
+
+test('applying again without papers keeps those on file, and a banned plate is refused as a change', async () => {
+  const { tables, call, user, driver } = fixture()
+  tables.blacklist = { 'plate:吉H99999': { _id: 'plate:吉H99999' } }
+  user('a')
+  const form = { name: '王师傅', plate: '吉H12345', model: '捷达', seats: 5 }
+  await call('a', 'apply', form)
+  const id = tables.users.a.applicationId
+  Object.assign(tables.drivers[id], { status: 'rejected', photos, expiry })
+  for (const [kind, file] of Object.entries(photos)) tables.uploads[file] = { _id: file, owner: 'a', kind }
+  await call('a', 'apply', { ...form, model: '丰田' })
+  assert.equal(tables.drivers[id].status, 'pending')
+  assert.equal(tables.drivers[id].vehicleModel, '丰田')
+  assert.deepEqual(tables.drivers[id].photos, photos)
+  assert.deepEqual(tables.drivers[id].expiry, expiry)
+  driver('d', 'dr1')
+  await assert.rejects(call('d', 'requestChange', { plate: '吉H99999' }), /该车牌暂不能使用/)
+  assert.equal(tables.drivers.dr1.changes, undefined)
+})
+
+test('a shift left open overnight starts again, while a short gap or a trip continues it', async () => {
+  const minute = 60000
+  for (const [gap, activeOrderId, restarts] of [
+    [21, '', true],
+    [19, '', false],
+    [21, 'o1', false],
+  ]) {
+    const { tables, call, driver, order } = fixture()
+    const since = Date.now() - 600 * minute
+    driver('d', 'dr1', { onlineSince: since, activeOrderId, fatigueAlertAt: since })
+    if (activeOrderId) order('o1', { status: 'accepted', driverId: 'dr1' })
+    Object.assign(tables.driverPresence.dr1, { lastSeenAt: Date.now() - gap * minute, activeOrderId })
+    await call('d', 'report', { location: pickup })
+    assert.equal(tables.drivers.dr1.onlineSince > since, restarts, gap + activeOrderId)
+  }
+})
+
+test('a finished trip drops its masked number', async () => {
+  const { tables, call, driver, order, user } = fixture()
+  user('p', { activeOrderId: 'o1' })
+  driver('d', 'dr1', { activeOrderId: 'o1' })
+  tables.driverPresence.dr1.activeOrderId = 'o1'
+  const at = Date.now() - 60000
+  const masked = { privacyNumber: '17000000000', privacyBinding: 'b1', privacyUntil: Date.now() + 60000 }
+  order('o1', { status: 'riding', driverId: 'dr1', acceptedAt: at, arrivedAt: at, boardedAt: at, ...masked })
+  await call('d', 'complete', { id: 'o1', extras: [] })
+  const row = tables.orders.o1
+  assert.equal(row.status, 'completed')
+  assert.deepEqual([row.privacyNumber, row.privacyBinding, row.privacyUntil], [null, null, null])
+})
+
+test('a reserved file that was never uploaded does not hold up a deletion', async (t) => {
+  quiet(t, 'warn')
+  const { tables, db } = fixture()
+  const { removeFiles } = require('../backend/cloudfunctions/orders/account/deletion')
+  for (const id of ['gone', 'locked']) tables.uploads[id] = { deleting: true }
+  const statuses = { gone: -503003, locked: -503002 }
+  const storage = {
+    deleteFile: async ({ fileList }) => ({
+      fileList: fileList.map((fileID) => ({ fileID, status: statuses[fileID] })),
+    }),
+  }
+  assert.equal(await removeFiles(db, storage, ['gone', 'locked']), 1)
+  assert.deepEqual(Object.keys(tables.uploads), ['locked'])
+})
+
+test('a call assigned by staff alerts its driver on the passenger’s next read or the timer', async (t) => {
+  quiet(t, 'info', 'warn')
+  const saved = [process.env.DRIVER_TEMPLATE_ID, process.env.DRIVER_TEMPLATE_FIELD]
+  process.env.DRIVER_TEMPLATE_ID = 'test'
+  process.env.DRIVER_TEMPLATE_FIELD = 'thing1'
+  t.after(() => {
+    for (const [i, key] of ['DRIVER_TEMPLATE_ID', 'DRIVER_TEMPLATE_FIELD'].entries())
+      if (saved[i] === undefined) delete process.env[key]
+      else process.env[key] = saved[i]
+  })
+  const { alertWaiting } = require('../backend/cloudfunctions/orders/notify/notifications')
+  for (const path of ['read', 'timer']) {
+    const { tables, db, user, driver, order, call } = fixture()
+    user('p')
+    driver('d', 'dr1')
+    order('o1', { assignedTo: 'dr1', assignedUntil: Date.now() + 20000, alertsChecked: false })
+    db.claimAlerts = async (id) => {
+      if (tables.orders[id].alertsChecked) return []
+      tables.orders[id].alertsChecked = true
+      return [{ recipient: 'd' }]
+    }
+    const sent = []
+    const wechat = { openapi: { subscribeMessage: { send: async ({ touser }) => sent.push(touser) } } }
+    for (let i = 0; i < 2; i++)
+      if (path === 'read') assert.equal('alertDue' in (await call('p', 'get', { id: 'o1' }, wechat)), false)
+      else await alertWaiting(wechat, db)
+    assert.deepEqual(sent, ['d'], path)
+  }
+})
+
+test('help shows the built-in service number until staff save another', async () => {
+  const { tables, user, call } = fixture()
+  user('p')
+  assert.equal((await call('p', 'help')).hotline, '0433-282111')
+  tables.settings.default.hotline = '0433-1234567'
+  assert.equal((await call('p', 'help')).hotline, '0433-1234567')
 })

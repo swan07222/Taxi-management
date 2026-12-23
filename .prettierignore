@@ -4,12 +4,8 @@
 frontend/admin/dist/
 quickstart-backup/
 release/
-backend/cloudfunctions/orders/dispatch.js
-backend/cloudfunctions/*/contracts.js
-backend/cloudfunctions/*/vehicle.js
-backend/cloudfunctions/*/documents.js
-backend/cloudfunctions/*/postgres.cjs
-backend/realtime/postgres.cjs
+backend/cloudfunctions/*/shared/
+backend/realtime/shared/
 frontend/miniprogram/shared/
 frontend/miniprogram/assets/flower.png
 frontend/miniprogram/assets/logo.png

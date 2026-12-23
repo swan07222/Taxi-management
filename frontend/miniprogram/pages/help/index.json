@@ -1,7 +1,6 @@
 {
   "navigationBarTitleText": "帮助与客服",
   "usingComponents": {
-    "app-icon": "/components/app-icon/index",
-    "tab-dock": "/components/tab-dock/index"
+    "app-icon": "/components/app-icon/index"
   }
 }

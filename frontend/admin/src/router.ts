@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { loggedIn, can } from './api'
-import { settle } from './confirm'
+import { loggedIn, can } from './lib/api'
+import { settle } from './lib/confirm'
 
 // Hash history: the console is served as static files from CloudBase hosting with no rewrite rules.
 export const router = createRouter({

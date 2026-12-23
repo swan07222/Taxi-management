@@ -66,6 +66,11 @@ export function setRole(role: Role) {
   wx.setStorageSync(key, role)
   simulator?.changeRole(role)
 }
+// A home page can open without a switch, for example the driver page while on duty. Remember the
+// side actually on screen, or 我的 would offer to switch to the side the user is already on.
+export function openedRole(role: Role) {
+  if (preferredRole() !== role) setRole(role)
+}
 // Where a signed-in user belongs. An order in progress always wins over the saved preference.
 export function homeFor(s: Session): string {
   if (!s.verified) return '/pages/entry/index'

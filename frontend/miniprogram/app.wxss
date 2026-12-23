@@ -164,9 +164,6 @@ button[disabled] {
 .muted {
   color: var(--ink-2);
 }
-.faint {
-  color: var(--ink-3);
-}
 .is-status {
   color: var(--success);
   font-weight: 600;
@@ -227,9 +224,10 @@ button[disabled] {
   text-align: center;
   background: var(--surface);
 }
+/* The size is also set inline: the logo must not change size while styles load or pages change. */
 .state .logo {
-  width: 96px;
-  height: 96px;
+  width: 66px;
+  height: 66px;
   border-radius: 50%;
 }
 .state .t-xl {
@@ -376,17 +374,6 @@ button[disabled] {
   justify-content: center;
   border-radius: 14px;
   background: var(--brand-tint);
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 0 12px;
-  border-radius: var(--pill);
-  background: var(--brand-tint);
-  color: var(--ink);
-  font-size: var(--fs-s);
-  font-weight: 600;
 }
 .enter {
   animation: appear 0.16s ease-out;

@@ -9,7 +9,6 @@
 /* Trip and pickup maps fill the screen under the card; the page frames the markers above it. */
 .job-map { position: absolute; inset: 0; }
 .job-map .map-wait { height: 55%; }
-.job { z-index: 1; margin-top: auto; }
 .shift-map .radar { width: min(80vw, 40vh); height: min(80vw, 40vh); }
 .duty-map, .pickup-map { width: 100%; height: 100%; display: block; }
 .shift-map .duty-map { position: absolute; inset: 0; }
@@ -20,7 +19,6 @@
 }
 .shift-state.warning { background: var(--danger-fill); color: var(--on-danger); }
 .shift-scene { position: absolute; top: 28%; left: 10%; width: 80%; height: 54%; }
-.offline-art { display: block; height: 100%; }
 .shift-sky { position: absolute; bottom: 0; height: 100%; width: 100%; opacity: var(--sky); }
 .shift-car { position: absolute; width: 54%; left: 23%; height: 46%; bottom: 0; }
 .shift-panel, .job {
@@ -29,6 +27,8 @@
   padding: 12px var(--edge) 18px; box-shadow: var(--lift);
   max-height: calc(100vh - var(--safe) - 170px);
 }
+/* After the shared margin above, which would reset it: the card sits at the bottom, with SOS over it. */
+.job { z-index: 1; margin-top: auto; }
 .shift-panel { z-index: 1; margin-bottom: 40px; max-height: calc(100vh - var(--dock-height) - 205px); padding-bottom: 9px; }
 .floating-tools { position: absolute; left: 0; right: 0; bottom: calc(100% + 12px); }
 .floating-tools .map-tool { border-radius: 50%; }
@@ -108,17 +108,7 @@
 .finish-panel > view, .finish-panel > button {
   flex: none;
 }
-.finish-panel .lines {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 8px;
-}
-.extra-row {
-  margin-top: 0;
-  min-height: var(--tap);
-}
-.extra-input {
-  width: 120px;
-  height: var(--tap);
-  text-align: right;
-}
-
+.shift-map .ring { border: 3px solid #efbc09; background: rgba(255,205,20,.16); opacity: 0; animation: ripple 2.4s ease-out infinite; inset: 0; }
+.shift-map .ring-2 { animation-delay: .8s; }
+.shift-map .ring-3 { animation-delay: 1.6s; }
+@keyframes ripple { from { transform: scale(.12); opacity: .95; } to { transform: scale(1); opacity: 0; } }

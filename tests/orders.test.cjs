@@ -1,7 +1,7 @@
 process.env.TERMS_VERSION = 'v1'
 const test = require('node:test'),
   assert = require('node:assert/strict')
-const { handle } = require('../backend/cloudfunctions/orders/service')
+const { handle } = require('../backend/cloudfunctions/orders/booking/service')
 const pickup = { name: '广场', latitude: 42, longitude: 129 }
 const create = { action: 'create', requestId: 'request1', pickup }
 const point = ({ latitude, longitude }) => ({ latitude, longitude })
@@ -14,6 +14,7 @@ function fixture() {
     driverPresence: {},
     drivers: {},
     offers: {},
+    driverBlocks: {},
   }
   for (const id of ['r1', 'r2', 'd1', 'd2']) {
     const driver = id.startsWith('d')

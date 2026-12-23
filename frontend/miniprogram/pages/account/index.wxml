@@ -22,9 +22,9 @@
    <button class="menu row" data-page="{{role==='driver'?'guide':'help'}}" bindtap="open"><view class="tile"><app-icon name="help" size="19px" color="var(--ink)"/></view><text class="grow">{{role==='driver'?'接单帮助':'叫车帮助'}}</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
    <button wx:if="{{role==='driver'}}" class="menu row" bindtap="center"><view class="tile"><app-icon name="star" size="19px" color="var(--ink)"/></view><text class="grow">我的服务分</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" bindtap="service"><view class="tile"><app-icon name="call" size="19px" color="var(--ink)"/></view><text class="grow">客服与投诉</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
+   <button wx:if="{{role==='passenger'}}" class="menu row" data-page="blacklist" bindtap="open"><view class="tile"><app-icon name="user" size="19px" color="var(--ink)"/></view><view class="grow"><view>黑名单</view><view class="muted t-s">不再给我派这些司机</view></view><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" data-page="feedback" bindtap="open"><view class="tile"><app-icon name="feedback" size="19px" color="var(--ink)"/></view><text class="grow">意见反馈</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
    <button class="menu row" data-page="settings" bindtap="open"><view class="tile"><app-icon name="settings" size="19px" color="var(--ink)"/></view><text class="grow">设置</text><app-icon name="chevron-right" size="19px" color="var(--ink-3)"/></button>
-   <button class="menu row" bindtap="toggleNotify"><view class="tile"><app-icon name="bell" size="19px"/></view><text class="grow">订单消息提醒</text><view class="toggle row {{notify?'enabled':''}}" aria-label="{{notify?'已开':'已关'}}"><view class="track"><view/></view></view></button>
   </view>
   <button wx:if="{{isDriver&&canSwap}}" class="nav-action row" bindtap="swap"><view class="tile"><app-icon name="swap" size="19px"/></view><text class="grow">切换{{role==='driver'?'乘客端':'司机端'}}</text><app-icon name="chevron-right" size="16px" color="var(--ink-3)"/></button>
   <button wx:if="{{resettable}}" class="btn-text" bindtap="reset">重置演示数据</button>
@@ -67,7 +67,7 @@
  <block wx:elif="{{page==='history'||page==='jobs'}}">
   <view class="history-list" wx:if="{{items.length}}">
    <button wx:for="{{items}}" wx:key="id" class="trip surface" data-id="{{item.id}}" bindtap="detailPage">
-    <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="tone-{{item.tone}}">{{item.fare?'¥'+item.fare+'　':''}}{{item.label}}</text></view>
+    <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="tone-{{item.tone}}">{{item.label}}</text></view>
     <view class="address t-l row"><view class="route-stop"/><text class="grow">{{item.name}}</text></view>
     <view wx:if="{{item.end}}" class="address muted row wrap-text"><view class="route-stop route-end"/><text class="grow">{{item.end}}</text></view>
    </button>
@@ -84,14 +84,23 @@
   <view class="data-line"><view class="muted t-s">上车地点</view><view class="t-l">{{detail.pickup.name}}</view></view>
   <view wx:if="{{detail.destination}}" class="data-line"><view class="muted t-s">目的地</view><view class="t-l">{{detail.destination.name}}</view></view>
   <view wx:if="{{detail.reason}}" class="data-line wrap-text">取消原因　{{detail.reason}}</view>
-  <view wx:if="{{fareLines.length}}" class="data-line">
-   <view class="muted t-s">费用明细（{{tripText}}）</view>
-   <view wx:for="{{fareLines}}" wx:key="index" class="row between"><text>{{item.label}}</text><text class="num">¥{{item.amount}}</text></view>
-   <view class="row between t-l"><text>合计</text><text class="num">¥{{fareTotal}}</text></view>
-  </view>
   <view class="data-line muted t-s wrap-text">订单编号　<text selectable>{{detail.id}}</text></view>
   <button wx:if="{{canContact}}" class="btn btn-outline contact-driver" disabled="{{busy}}" bindtap="contact"><app-icon name="call" size="19px" color="var(--ink)"/>联系司机（物品遗失）</button>
+  <button wx:if="{{blockable&&!blocked}}" class="btn-text btn-danger" disabled="{{busy}}" bindtap="blockDriver">拉黑司机</button>
+  <view wx:elif="{{blocked}}" class="row between blocked-note"><text class="muted t-s">已将这位司机加入黑名单</text><button wx:if="{{undoId}}" class="btn-text" bindtap="undoBlock">撤销</button></view>
  </view>
+ <block wx:elif="{{page==='blacklist'}}">
+  <view class="muted wrap-text blocks-note">司机被加入黑名单后平台将不会为您指派该司机</view>
+  <view class="group surface" wx:if="{{blocks.length}}">
+   <view wx:for="{{blocks}}" wx:key="id" class="menu row">
+    <view class="grow"><view class="t-l wrap-text">{{item.name}}</view><view class="muted t-s num">{{item.plate}} · {{item.time}} 加入</view></view>
+    <button class="btn-text link" disabled="{{busy}}" data-id="{{item.id}}" bindtap="unblock">移出</button>
+   </view>
+  </view>
+  <view wx:if="{{busy&&!blocks.length}}" class="center muted">正在加载…</view>
+  <button wx:elif="{{error}}" class="btn-text" bindtap="loadBlocks">{{error}}，点此重试</button>
+  <view wx:elif="{{!blocks.length}}" class="blank"><view class="t-xl">黑名单是空的</view><text class="muted">行程结束后，可在行程详情或评价页拉黑司机。</text></view>
+ </block>
  <view wx:elif="{{page==='guide'||page==='help'}}" class="group surface">
   <view wx:for="{{page==='guide'?steps:help}}" wx:key="title" class="step">
    <view class="step-heading row"><text wx:if="{{page==='guide'}}" class="number num">{{index+1}}</text><text class="t-l grow">{{item.title}}</text></view>

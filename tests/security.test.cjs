@@ -1,8 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { driverFor, applicationInput } = require('../backend/cloudfunctions/orders/drivers')
-const { dayStart } = require('../backend/cloudfunctions/orders/contracts')
-const { presenceUpdate } = require('../backend/cloudfunctions/orders/fleet')
+const { driverFor, applicationInput } = require('../backend/cloudfunctions/orders/account/drivers')
+const { dayStart } = require('../backend/cloudfunctions/orders/shared/contracts')
+const { presenceUpdate } = require('../backend/cloudfunctions/orders/booking/fleet')
 const {
   mask,
   orderView,
@@ -11,7 +11,7 @@ const {
   settingsInput,
   authenticate,
   issue,
-} = require('../backend/cloudfunctions/admin/policy')
+} = require('../backend/cloudfunctions/admin/core/policy')
 const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
 const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
 const jwt = require('../backend/cloudfunctions/admin/node_modules/jsonwebtoken')
@@ -65,10 +65,8 @@ test('driver applications are validated server side', () => {
   assert.throws(() => applicationInput({ name: '王师傅', plate: '12345', model: '捷达', ...papers }))
   // Papers are required, must be cloud files and must still be valid.
   const valid = { name: '王师傅', plate: '吉H12345', model: '捷达' }
-  assert.throws(
-    () => applicationInput({ ...valid, ...papers, photos: { ...photos, face: '' } }),
-    /本人正面照/,
-  )
+  // Papers are optional, but any that are sent must still be cloud files and valid.
+  assert.doesNotThrow(() => applicationInput({ ...valid, seats: 5 }))
   assert.throws(() =>
     applicationInput({ ...valid, ...papers, photos: { ...photos, idCard: 'http://x/a.jpg' } }),
   )
@@ -112,7 +110,9 @@ test('admin actions reject wrong credentials, expired tokens and unknown actions
   const admin = { _id: 'a', staffRole: 'owner', passwordHash: await bcrypt.hash('local-test', 4) }
   await assert.rejects(issue(admin, 'wrong'))
   const token = await issue(admin, 'local-test')
-  assert.deepEqual(authenticate('Bearer ' + token), { id: 'a', version: 0 })
+  const { startedAt, ...identity } = authenticate('Bearer ' + token)
+  assert.deepEqual(identity, { id: 'a', version: 0 })
+  assert.ok(Math.abs(startedAt - Date.now()) < 5000)
   assert.throws(() =>
     authenticate(
       'Bearer ' +

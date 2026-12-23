@@ -1,5 +1,5 @@
 <view wx:if="{{scene}}" class="festival festival-{{variant}}">
  <image class="picture" src="/assets/holidays/{{scene.id}}.jpg" mode="aspectFill" aria-hidden="true" data-id="{{scene.id}}" binderror="failed"/>
- <text class="wish" wx:if="{{variant!=='shift'}}">{{scene.greeting}}</text>
+ <text class="wish">{{scene.greeting}}</text>
 </view>
 <slot wx:else/>

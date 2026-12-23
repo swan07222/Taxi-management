@@ -21,7 +21,7 @@ test('the ended-trip notice names who ended it', () => {
   assert.equal(rules.endedNotice({ status: 'completed' }), '订单已结束')
 })
 
-test('off route means farther than 300 m from every planned point, or no plan at all', () => {
+test('off route means farther than 300 m from the planned road, or no plan at all', () => {
   const here = { name: '', latitude: 42, longitude: 129 }
   // About 111 m per 0.001 degree of latitude.
   const near = [{ latitude: 42.0025, longitude: 129 }]
@@ -33,6 +33,13 @@ test('off route means farther than 300 m from every planned point, or no plan at
   assert.equal(rules.offRoute(here, near), false)
   assert.equal(rules.offRoute(here, far), true)
   assert.equal(rules.offRoute(here, [...far, ...near]), false)
+  // Points on a straight road can be kilometres apart: the road between them counts.
+  const straight = (longitude) => [
+    { latitude: 41.98, longitude },
+    { latitude: 42.02, longitude },
+  ]
+  assert.equal(rules.offRoute(here, straight(129.001)), false)
+  assert.equal(rules.offRoute(here, straight(129.006)), true)
 })
 
 test('offers that expire at or before the receive time are dropped', () => {

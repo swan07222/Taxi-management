@@ -5,7 +5,7 @@
  <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
  <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
-<view wx:else class="help {{driver?'':'tab-page'}}">
+<view wx:else class="help">
  <view wx:if="{{error}}" class="menu row" aria-role="alert"><text class="grow problem">{{error}}</text><button class="btn-text" bindtap="load">重试</button></view>
  <view class="group surface">
   <view class="menu t-l">常见问题</view>
@@ -15,8 +15,9 @@
   </view>
   <view wx:if="{{!faq.length}}" class="menu muted">暂无常见问题</view>
  </view>
- <view class="group surface" wx:if="{{hotline}}">
-  <button class="menu row" bindtap="callHotline"><view class="tile"><app-icon name="call" size="20px" color="var(--ink)"/></view><text class="grow">客服电话</text><text class="num muted">{{hotline}}</text></button>
+ <view class="group surface">
+  <button wx:if="{{hotline}}" class="menu row" bindtap="callHotline"><view class="tile"><app-icon name="call" size="20px" color="var(--ink)"/></view><text class="grow">客服电话</text><text class="num muted">{{hotline}}</text></button>
+  <view class="menu row service-hours"><view class="tile"><app-icon name="time" size="20px" color="var(--ink)"/></view><text class="grow">在线时间</text><text class="num muted">{{serviceHours}}</text></view>
  </view>
  <view class="group surface">
   <view class="menu t-l">我的投诉与申诉</view>
@@ -34,5 +35,4 @@
   <view wx:if="{{ticketsError}}" class="menu row"><text class="grow problem">{{ticketsError}}</text><button class="btn-text" bindtap="load">重试</button></view>
   <view wx:elif="{{!tickets.length}}" class="menu muted">{{driver?'暂无投诉或申诉记录。':'暂无记录。行程结束后可在订单页投诉。'}}</view>
  </view>
- <tab-dock wx:if="{{!driver}}" class="ride-dock" active="service"/>
 </view>

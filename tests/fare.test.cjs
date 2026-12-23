@@ -9,7 +9,7 @@ const {
   maxExtra,
   maxExtraTotal,
   driverExtras,
-} = require('../backend/cloudfunctions/orders/fare')
+} = require('../backend/cloudfunctions/orders/shared/fare')
 const at = (iso) => Date.parse(iso)
 const trip = (over = {}) => ({
   meters: 0,

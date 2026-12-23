@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type Row } from '../api'
-import { display } from '../columns'
-import { confirmOnce } from '../confirm'
-import { usePagedList } from '../list'
-import { busy, run } from '../session'
+import { api, type Row } from '../lib/api'
+import { display } from '../lib/columns'
+import { confirmOnce } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { busy, commit, run } from '../lib/session'
 import ReadState from '../components/ReadState.vue'
-import { useRead } from '../read'
-import Pager from './Pager.vue'
+import { useRead } from '../lib/read'
+import Pager from '../components/Pager.vue'
+import FeedPanel from '../components/FeedPanel.vue'
 
 // Announcements for passengers, drivers or both, optionally limited to one area. The newest
 // active one that applies is shown in the Mini Program; the list keeps the history.
@@ -51,7 +52,7 @@ async function publish() {
     ))
   )
     return
-  void run(async () => {
+  void commit(async () => {
     await api('saveAnnouncement', { ...draft, expiresAt })
     Object.assign(draft, { title: '', content: '', audience: 'all', areaId: undefined, until: '' })
     void MessagePlugin.success('公告已发布')
@@ -67,7 +68,7 @@ async function toggle(row: Row) {
     : `向${audience}重新发布「${row.title}」？\n区域：${areaName(row.areaId)}\n截止：${expiry}`
   if (!(await confirmOnce(question, { danger: !!row.active, confirmText: row.active ? '撤下' : '发布' })))
     return
-  void run(async () => {
+  void commit(async () => {
     await api('saveAnnouncement', { id: row._id, active: !row.active })
     await load(page.value)
   })
@@ -76,7 +77,8 @@ const areaName = (id: unknown) =>
   areas.value.find((a) => a._id === id)?.name || (id ? String(id) : '全部区域')
 </script>
 <template>
-  <header><h1>公告通知</h1></header>
+  <header><h1>公告与动态</h1></header>
+  <FeedPanel />
   <form class="card settings" @submit.prevent="publish">
     <h2>发布新公告</h2>
     <fieldset class="edit-fields" :disabled="busy">

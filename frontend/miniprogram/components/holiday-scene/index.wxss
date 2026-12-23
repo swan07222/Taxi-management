@@ -29,14 +29,6 @@
 @media (min-width: 630px) {
   .festival-header .wish { display: block; }
 }
-.festival-shift, .festival-shift .picture {
-  width: 100%;
-  height: 100%;
-}
-.festival-shift {
-  max-width: 390px;
-  margin: auto;
-}
 .festival-profile-greeting {
   padding: 10px 12px;
   margin-top: 12px;

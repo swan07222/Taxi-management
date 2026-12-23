@@ -11,3 +11,4 @@
   border-radius: 5px;
   word-break: break-all;
 }
+.pb-large { padding: 8px 14px; font-size: calc(var(--fs-xxl) + 4px); font-weight: 800; }

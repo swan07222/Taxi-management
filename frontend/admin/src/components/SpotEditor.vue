@@ -1,22 +1,24 @@
 <script setup lang="ts">
 // Add or edit a recommended pickup point, or save a busy pickup spot as one.
 import { reactive, ref } from 'vue'
-import { api } from '../api'
-import type { Hot, Spot } from '../areas'
-import { busy, run } from '../session'
+import { api } from '../lib/api'
+import type { Hot, Spot } from '../lib/areas'
+import { busy, run } from '../lib/session'
 
 // Reloads the lists behind the dialog after a save.
 const props = defineProps<{ reload: () => Promise<unknown> }>()
 const spotEditor = ref<HTMLDialogElement>()
 const spot = reactive({ id: '', name: '', kind: 'pickup', longitude: '', latitude: '', enabled: true })
+// Busy spots are averages with long decimals and full addresses; fit them to what the form accepts.
+const degrees = (n: number | undefined) => (n == null ? '' : String(Number(n.toFixed(6))))
 function editSpot(s?: Spot | Hot) {
   const saved = s && '_id' in s ? s : undefined
   Object.assign(spot, {
     id: saved?._id || '',
-    name: saved?.name || (s && 'address' in s ? s.address : ''),
+    name: saved?.name || (s && 'address' in s ? s.address.trim().slice(0, 30) : ''),
     kind: saved?.kind || 'pickup',
-    longitude: String((saved ? saved.location.longitude : (s as Hot | undefined)?.longitude) ?? ''),
-    latitude: String((saved ? saved.location.latitude : (s as Hot | undefined)?.latitude) ?? ''),
+    longitude: degrees(saved ? saved.location.longitude : (s as Hot | undefined)?.longitude),
+    latitude: degrees(saved ? saved.location.latitude : (s as Hot | undefined)?.latitude),
     enabled: saved?.enabled ?? true,
   })
   spotEditor.value?.showModal()

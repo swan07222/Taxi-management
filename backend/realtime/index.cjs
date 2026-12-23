@@ -3,7 +3,7 @@ const { createServer } = require('node:http')
 const { WebSocketServer, WebSocket } = require('ws')
 const jwt = require('jsonwebtoken')
 const { createClient } = require('redis')
-const { connect } = require('./postgres.cjs')
+const { connect } = require('./shared/postgres/index.cjs')
 
 // Browser sockets carry staff-only SOS tickets in the protocol header.
 function readTicket(req, secret) {

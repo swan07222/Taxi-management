@@ -1,10 +1,10 @@
 process.env.TERMS_VERSION = 'v1'
 const test = require('node:test'),
   assert = require('node:assert/strict')
-const { handle } = require('../backend/cloudfunctions/orders/service')
-const { extend, trackLimit, trackMeters, maxSpeed } = require('../backend/cloudfunctions/orders/areas')
-const { defaultFareRule, maxExtraTotal } = require('../backend/cloudfunctions/orders/fare')
-const { record, liveFare, settle } = require('../backend/cloudfunctions/orders/trips')
+const { handle } = require('../backend/cloudfunctions/orders/booking/service')
+const { extend, trackLimit, trackMeters, maxSpeed } = require('../backend/cloudfunctions/orders/shared/areas')
+const { defaultFareRule, maxExtraTotal } = require('../backend/cloudfunctions/orders/shared/fare')
+const { record, liveFare, settle } = require('../backend/cloudfunctions/orders/booking/trips')
 
 // About 111 m per 0.001 degree of latitude.
 const at = (i, step = 0.001) => ({ latitude: 42 + i * step, longitude: 129 })
@@ -144,6 +144,7 @@ function fixture() {
       d1: { _id: 'd1', status: 'active', boundOpenid: 'd1', phone: 'd1', online: true, lastSeenAt: 100 },
     },
     offers: {},
+    driverBlocks: {},
     alerts: {},
   }
   for (const id of ['r1', 'd1'])
@@ -242,7 +243,7 @@ test('driver extras are capped per trip and shown to the passenger as separate l
 })
 
 test('staff closing an overdue trip price it by the saved rule, the running distance and the speed cap', async () => {
-  const { closeTrip } = require('../backend/cloudfunctions/admin/risk')
+  const { closeTrip } = require('../backend/cloudfunctions/admin/trips/risk')
   const boardedAt = Date.now() - 5 * 3600000
   const saved = { ...defaultFareRule, perKm: defaultFareRule.perKm * 2 }
   const rows = {

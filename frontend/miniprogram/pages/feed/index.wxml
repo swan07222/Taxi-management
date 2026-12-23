@@ -1,0 +1,45 @@
+<page-meta page-style="{{font}}"/>
+<view wx:if="{{!ready}}" class="state">
+ <view class="t-xl">{{error?'暂时无法加载':'动态'}}</view>
+ <view class="muted">{{error||'正在加载动态…'}}</view>
+ <button wx:if="{{error}}" class="btn btn-primary" bindtap="load">重新加载</button>
+ <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
+</view>
+<view wx:else class="feed {{driver?'':'tab-page'}}">
+ <view wx:if="{{error}}" class="menu row" aria-role="alert"><text class="grow problem">{{error}}</text><button class="btn-text" bindtap="load">重试</button></view>
+ <block wx:if="{{driver}}">
+  <view class="feed-tabs row" aria-role="tablist">
+   <button class="feed-tab {{tab==='all'?'feed-on':''}}" aria-role="tab" aria-selected="{{tab==='all'}}" data-tab="all" bindtap="showTab">最新动态</button>
+   <button class="feed-tab {{tab==='mine'?'feed-on':''}}" aria-role="tab" aria-selected="{{tab==='mine'}}" data-tab="mine" bindtap="showTab">我的发布</button>
+  </view>
+  <button class="btn btn-primary publish" bindtap="compose">{{composing?'收起':'发布动态'}}</button>
+  <view wx:if="{{composing}}" class="group surface compose">
+   <textarea class="compose-text t-s" maxlength="{{maxLength}}" placeholder="想对大家说点什么？提交后需平台审核才会展示" value="{{draft}}" bindinput="draftInput"/>
+   <view class="row between compose-bar"><text class="muted t-s num">{{draft.length}}/{{maxLength}}</text><button class="btn btn-primary" disabled="{{busy}}" bindtap="submit">提交审核</button></view>
+  </view>
+ </block>
+ <block wx:if="{{driver&&tab==='mine'}}">
+  <view wx:for="{{mine}}" wx:key="id" class="post surface">
+   <view class="row between t-s"><text class="num muted">{{item.time}}</text><text class="chip chip-{{item.status}}">{{item.statusText}}</text></view>
+   <view class="wrap-text">{{item.content}}</view>
+   <view wx:if="{{item.reason}}" class="reason t-s wrap-text">未通过原因：{{item.reason}}</view>
+   <button wx:if="{{item.canWithdraw}}" class="btn-text" data-id="{{item.id}}" bindtap="withdraw">撤回</button>
+  </view>
+  <view wx:if="{{!mine.length}}" class="blank"><view class="t-xl">还没有发布过</view><text class="muted">发布的内容和审核结果会显示在这里。</text></view>
+ </block>
+ <block wx:else>
+  <view wx:for="{{items}}" wx:key="id" class="post surface">
+   <view class="row author">
+    <view class="avatar center {{item.staff?'avatar-staff':''}}" aria-hidden="true">{{item.initial}}</view>
+    <view class="grow">
+     <view class="row author-name"><text>{{item.author}}</text><text wx:if="{{item.staff}}" class="chip chip-official">官方</text></view>
+     <view class="num muted t-s">{{item.time}}</view>
+    </view>
+   </view>
+   <view class="wrap-text">{{item.content}}</view>
+  </view>
+  <button wx:if="{{more}}" class="btn-text" disabled="{{loadingMore}}" bindtap="loadMore">{{loadingMore?'正在加载…':'加载更多'}}</button>
+  <view class="feed-end muted t-s">{{items.length?'下拉可以刷新':'平台通知和司机动态会显示在这里，下拉可以刷新'}}</view>
+ </block>
+ <tab-dock wx:if="{{!driver}}" class="ride-dock" active="service"/>
+</view>

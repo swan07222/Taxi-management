@@ -1,28 +1,43 @@
 // @ts-check
 const crypto = require('node:crypto')
 const cloud = require('wx-server-sdk')
-const { connect } = require('./postgres.cjs')
-const { ticket } = require('./realtime')
+const { connect } = require('./shared/postgres/index.cjs')
+const { ticket } = require('./core/realtime')
 let database
-const { member, history, feedback } = require('./account')
-const { validCommand, knownAction } = require('./contracts')
-const { handle } = require('./service')
-const { check } = require('./errors')
-const { acceptance } = require('./terms')
-const { login, acceptTerms, bindPhone } = require('./session')
-const { deleteAccount } = require('./deletion')
-const { drainBindings } = require('./privacy')
+const { member, history, feedback, nickname } = require('./account/account')
+const { validCommand, knownAction } = require('./shared/contracts')
+const { handle } = require('./booking/service')
+const { check } = require('./core/errors')
+const { acceptance } = require('./core/terms')
+const { login, acceptTerms, bindPhone } = require('./account/session')
+const { deleteAccount } = require('./account/deletion')
+const { drainBindings } = require('./safety/privacy')
 const { sweep } = require('./maintenance')
-const { reserveUpload } = require('./uploads')
-const { apply, application } = require('./drivers')
-const { profile, updateProfile, requestChange } = require('./profile')
-const { sendCode } = require('./sms')
-const { duty, report, nearby, driverAlert, pause } = require('./fleet')
-const { dispatchTransaction, deliver, retryNotifications } = require('./notifications')
-const { reverse } = require('./integrations')
-const { decline, sweepAssignments } = require('./assign')
-const { rate, complain, tickets, appeal, ratings, driverStats } = require('./reviews')
-const extras = require('./extras')
+const { reserveUpload } = require('./account/uploads')
+const { apply, application } = require('./account/drivers')
+const { profile, updateProfile, requestChange } = require('./account/profile')
+const { sendCode } = require('./account/sms')
+const { duty, report, nearby, driverAlert, pause } = require('./booking/fleet')
+const {
+  dispatchTransaction,
+  deliver,
+  retryNotifications,
+  alertDrivers,
+  alertWaiting,
+} = require('./notify/notifications')
+const { reverse } = require('./notify/integrations')
+const { decline, sweepAssignments } = require('./booking/assign')
+const { rate, complain, tickets, appeal, ratings, driverStats } = require('./community/reviews')
+const extras = {
+  ...require('./safety/contact'),
+  ...require('./safety/sharing'),
+  ...require('./safety/sos'),
+  ...require('./account/help'),
+  ...require('./booking/places'),
+  nickname,
+}
+const { blockDriver, unblockDriver, blocklist } = require('./safety/blocks')
+const feeds = require('./community/feed')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV, throwOnNotFound: false })
 
 // One JSON line per request. Search the CloudBase log by requestId; openids are hashed.
@@ -112,6 +127,20 @@ async function perform(db, uid, input, wechat, sms) {
       return ratings(db, uid, input)
     case 'driverStats':
       return driverStats(db, uid)
+    case 'feed':
+      return feeds.feed(db, uid, input)
+    case 'myPosts':
+      return feeds.myPosts(db, uid)
+    case 'postFeed':
+      return feeds.postFeed(db, uid, input)
+    case 'withdrawPost':
+      return feeds.withdrawPost(db, uid, input)
+    case 'blocklist':
+      return blocklist(db, uid)
+    case 'blockDriver':
+      return blockDriver(db, uid, input)
+    case 'unblockDriver':
+      return unblockDriver(db, uid, input)
     case 'contact':
     case 'share':
     case 'shared':
@@ -126,9 +155,18 @@ async function perform(db, uid, input, wechat, sms) {
         // Read the user, order and contacts from one consistent snapshot. Only
         // an overdue pending order needs a second pass in a write transaction.
         const view = await db.runTransaction((repo) => handle(repo, uid, input), { readOnly: true })
-        if (view) return view
+        if (view) {
+          // Staff assign and requeue calls from a service that cannot message drivers. The change
+          // wakes the passenger, and their read sends the message. The timer covers a closed app.
+          const { alertDue, ...reply } = view
+          if (alertDue)
+            await alertDrivers(wechat, db, reply.id).catch(() =>
+              log('warn', { event: 'driver.alert.failed', order: reply.id }),
+            )
+          return reply
+        }
       }
-      /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean, redispatched?: boolean }} */
+      /** @type {{ id: string, status: string, createdAt: number, expiresAt: number, notify?: boolean, redispatched?: boolean, alertDue?: boolean }} */
       const response = await dispatchTransaction(db, wechat, async (repo) => {
         const result = await handle(repo, uid, input)
         // A read only reports that the call was handed back; the driver cancel already alerted.
@@ -139,6 +177,7 @@ async function perform(db, uid, input, wechat, sms) {
       })
       // The passenger's read keeps the flag so the page can say the call was handed back.
       if (input.action !== 'get') delete response.redispatched
+      delete response.alertDue
       if (response.notify) {
         delete response.notify
         try {
@@ -159,12 +198,14 @@ exports.main = async (event, context) => {
   const requestId = context?.request_id || context?.requestId || crypto.randomUUID()
   if (!OPENID && event?.Type === 'Timer' && event.TriggerName === 'expireOrders') {
     const db = (database ||= connect())
-    const [maintenance, notifications, assignments, revocations] = await Promise.allSettled([
+    const [maintenance, notifications, assignments, revocations, alerts] = await Promise.allSettled([
       sweep(db, cloud),
       retryNotifications(cloud, db),
       sweepAssignments(db, cloud),
       drainBindings(db),
+      alertWaiting(cloud, db),
     ])
+    if (alerts.status === 'rejected') log('warn', { requestId, event: 'driver.alert.sweep_failed' })
     const result = {
       revocationFailures: revocations.status === 'fulfilled' ? revocations.value : 1,
       ...(maintenance.status === 'fulfilled' ? maintenance.value : { failed: 1, cleanupFailed: 1 }),

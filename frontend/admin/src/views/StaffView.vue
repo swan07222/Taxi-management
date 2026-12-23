@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type List, type Row } from '../api'
-import { display, permissionLabels } from '../columns'
-import { confirmTwice } from '../confirm'
-import { busy, run } from '../session'
-import Pager from './Pager.vue'
+import { api, type List, type Row } from '../lib/api'
+import { display, permissionLabels } from '../lib/columns'
+import { confirmTwice } from '../lib/confirm'
+import { busy, commit, run } from '../lib/session'
+import Pager from '../components/Pager.vue'
 
 // 账号与角色: staff accounts, roles made of console sections plus an optional area scope, and
 // the login history.
@@ -82,7 +82,7 @@ async function saveAccount() {
     !(await confirmTwice(`停用账号 ${account.username}？该账号会立即退出登录。`, { confirmText: '停用' }))
   )
     return
-  void run(async () => {
+  void commit(async () => {
     await api(
       'saveStaff',
       account.id ? { id: account.id, staffRole: account.staffRole, status: account.status } : account,
@@ -124,7 +124,7 @@ async function submitReset() {
   const { id, username, password } = reset
   const question = `重置 ${username} 的密码？该账号会立即退出登录，下次登录须修改密码。`
   if (!(await confirmTwice(question, { confirmText: '重置' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('resetPassword', { id, password, confirmed: true })
     resetDialog.value?.close()
     void MessagePlugin.success('密码已重置，请通过安全渠道告知本人')
@@ -160,7 +160,7 @@ function saveRole() {
 }
 async function removeRole(r: Role) {
   if (!(await confirmTwice(`删除角色「${r.name}」？`, { confirmText: '删除' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('removeRole', { id: r._id, confirmed: true })
     await loadRoles()
   })

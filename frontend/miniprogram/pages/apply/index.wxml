@@ -30,8 +30,7 @@
  <view wx:if="{{status==='rejected'}}" class="rejection wrap-text">
   <view class="t-l">请修改后重新提交</view>
   <view>未通过原因：{{reason||'请核对姓名和车辆信息。'}}</view>
-  <view class="t-s">已上传的照片会保留，只需更换有问题的照片。</view>
- </view>
+   </view>
  <view class="form-section surface">
   <view class="t-xl">司机信息</view>
   <view class="form-row"><text class="field-label">联系电话</text><text class="num muted">{{phone}}</text></view>
@@ -51,12 +50,7 @@
    <view class="form-row {{field==='area'?'invalid':''}}" aria-role="button" aria-label="服务区域，{{areaIndex<0?'未选择':areaNames[areaIndex]}}"><text class="field-label">服务区域</text><text class="grow {{areaIndex<0?'hint':''}}">{{areaIndex<0?'选择主要接单的区域':areaNames[areaIndex]}}</text></view>
   </picker>
  </view>
- <view class="form-section surface">
-  <view class="t-xl">证件照片与有效期</view>
-  <view class="t-s muted">请拍摄清晰、在有效期内的原件。本人正面照用于与身份证核对。</view>
-  <papers-form photos="{{photos}}" expiry="{{expiry}}" invalid="{{field}}" bind:photo="photo" bind:date="date"/>
- </view>
- <view class="submit-area">
+  <view class="submit-area">
   <view class="t-s muted">接单后，乘客可通过此号码联系您。</view>
   <view wx:if="{{error}}" class="problem">{{error}}</view>
   <button class="btn btn-primary btn-xl" disabled="{{busy||refreshing}}" bindtap="submit">{{busy?'正在提交…':status==='rejected'?'重新提交':'提交申请'}}</button>

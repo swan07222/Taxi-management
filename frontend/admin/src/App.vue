@@ -21,13 +21,14 @@ import {
   UserIcon,
   VehicleIcon,
 } from 'tdesign-icons-vue-next'
-import { sections, type Section } from './columns'
-import { username, can, mustChangePassword } from './api'
-import PasswordDialog from './views/PasswordDialog.vue'
+import { sections, type Section } from './lib/columns'
+import { username, can, mustChangePassword } from './lib/api'
+import PasswordDialog from './components/PasswordDialog.vue'
 import AskDialog from './components/AskDialog.vue'
-import Brand from './Brand.vue'
+import Brand from './components/Brand.vue'
 import {
   quickFind,
+  keepSession,
   subscribeSos,
   connected,
   busy,
@@ -36,8 +37,8 @@ import {
   refreshPending,
   signOut,
   sos,
-} from './session'
-import { currentPreference, setPreference, type Preference } from './theme'
+} from './lib/session'
+import { currentPreference, setPreference, type Preference } from './lib/theme'
 const themeChoices: [Preference, string][] = [
   ['auto', '自动'],
   ['light', '日间'],
@@ -48,7 +49,11 @@ function choose(value: Preference) {
   preference.value = value
   setPreference(value)
 }
-const menus = computed(() => Object.entries(sections).filter(([key]) => can(key)) as [Section, string][])
+// Sections kept for staff who need them by address but left out of the menu to keep the console simple.
+const hidden = new Set<string>(['feedback', 'system'])
+const menus = computed(
+  () => Object.entries(sections).filter(([key]) => can(key) && !hidden.has(key)) as [Section, string][],
+)
 const directory = ref<HTMLDialogElement>()
 const profile = ref<HTMLDialogElement>()
 const search = ref(''),
@@ -142,7 +147,11 @@ watch(
   (enabled, _, cleanup) => {
     if (enabled) {
       const stop = subscribeSos()
-      if (stop) cleanup(stop)
+      const release = keepSession()
+      cleanup(() => {
+        stop?.()
+        release()
+      })
     }
   },
   { immediate: true },
@@ -160,12 +169,15 @@ function foreground() {
   if (!document.hidden) void poll()
 }
 function menuLabel(key: Section, text: string) {
-  if (key !== 'applications' && key !== 'alerts') return text
+  if (key !== 'applications' && key !== 'alerts' && key !== 'announcements') return text
   if (!counts.value) return text + '，待处理数量未知'
+  if (key === 'announcements' && !counts.value.posts) return text
   const value =
     key === 'applications'
       ? counts.value.pending + ' 条待审核'
-      : counts.value.alerts + ' 条待处理，其中 ' + sos.value + ' 条紧急求助'
+      : key === 'announcements'
+        ? counts.value.posts + ' 条动态待审核'
+        : counts.value.alerts + ' 条待处理，其中 ' + sos.value + ' 条紧急求助'
   return text + '，' + value + (countFailed.value ? '，数据可能已过时' : '')
 }
 // Clicking the banner again must reset filters and paging even at the same URL.
@@ -219,6 +231,7 @@ onUnmounted(() => {
             <component :is="icons[key]" aria-hidden="true" />
             {{ text
             }}<span v-if="key === 'applications' && counts?.pending" class="badge">{{ counts.pending }}</span
+            ><span v-if="key === 'announcements' && counts?.posts" class="badge">{{ counts.posts }}</span
             ><span v-if="key === 'alerts' && sos" class="badge" :title="sos + ' 条紧急求助未处理'">{{
               sos
             }}</span

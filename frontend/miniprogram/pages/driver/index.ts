@@ -3,10 +3,10 @@ import { simulator, subscribe, request, toast, message } from '../../services/ap
 import { isDark, pageStyle, syncTheme, themePreference } from '../../services/display'
 import { DriverController } from './controller'
 import { cancelHint } from './rules'
+import { openedRole } from '../../services/session'
 import { changes } from '../../services/task'
 import { reasons, redispatchReasons } from '../../shared/domain/dispatch'
 import { declineReasons } from '../../shared/domain/quality'
-import { adjustmentInput, extraReasons, maxExtraTotal, yuan, type Fare } from '../../shared/domain/fare'
 
 import { emergency, navigate, type SosDecision } from '../../services/device'
 
@@ -26,28 +26,6 @@ type MapExtras = WechatMiniprogram.MapContext & {
 type Theme = 'dark' | 'light'
 const dutyPhases = ['offline', 'listening', 'paused']
 
-function reviewExtras(values: Record<string, string>, fare?: Fare) {
-  const extras: { amount: number; reason: string }[] = []
-  const prior = fare?.lines.reduce((n, line) => n + (line.kind === 'extra' ? line.amount : 0), 0) ?? 0
-  let added = 0
-  let error = ''
-  for (const [reason, text] of Object.entries(values)) {
-    if (!text) continue
-    const amount = Math.round(Number(text) * 100)
-    if (
-      !/^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(text) ||
-      !adjustmentInput({ reason, amount }, 'driver', Date.now(), duty?.session?.options?.extraReasons)
-    ) {
-      error = reason + '请输入 ¥0.01 至 ¥' + yuan(maxExtraTotal) + '，最多两位小数'
-      break
-    }
-    extras.push({ reason, amount })
-    added += amount
-  }
-  if (prior + added > maxExtraTotal) error = '附加费合计不能超过 ¥' + yuan(maxExtraTotal) + '，请修改金额'
-  const estimate = fare && !error ? yuan(fare.total + added) : ''
-  return { extras, added: yuan(added), estimate, error, remaining: yuan(Math.max(0, maxExtraTotal - prior)) }
-}
 Page({
   data: {
     ready: false,
@@ -65,9 +43,6 @@ Page({
     declining: '',
     finishing: false,
     draftOrder: '',
-    review: reviewExtras({}),
-    extraReasons,
-    extras: {} as Record<string, string>,
     font: pageStyle(),
     dark: isDark(),
     // The journey tests read this so they never book against a real backend.
@@ -104,16 +79,6 @@ Page({
           if (id !== this.data.draftOrder) {
             data.draftOrder = id
             data.finishing = false
-            data.extras = {}
-          } else if (id) {
-            const allowed = duty.session?.options?.extraReasons ?? extraReasons
-            const drafts = Object.entries(this.data.extras)
-            const extras = drafts.some(([reason]) => !allowed.includes(reason))
-              ? Object.fromEntries(drafts.filter(([reason]) => allowed.includes(reason)))
-              : this.data.extras
-            if (extras !== this.data.extras) data.extras = extras
-            if (this.data.finishing || extras !== this.data.extras)
-              data.review = reviewExtras(extras, duty.order?.trip?.fare)
           }
         }
         if (
@@ -133,7 +98,6 @@ Page({
             reasons: cancelReasons,
             cancelHint: cancelHint(cancelReasons, redispatchReasons),
             declineReasons: options?.declineReasons ?? declineReasons,
-            extraReasons: options?.extraReasons ?? extraReasons,
           })
         }
         const diff = changes(this.data, data)
@@ -197,6 +161,7 @@ Page({
     if (kind === 'begin' && (!cause || ['gesture', 'drag', 'scale'].includes(cause))) pannedAt = Date.now()
   },
   onShow() {
+    openedRole('driver')
     clearInterval(nightTimer)
     const apply = () => {
       const dark = syncTheme(this)
@@ -278,8 +243,8 @@ Page({
     void current.actions.run(async () => {
       const result = await wx.showModal({
         title: '确认乘客已上车？',
-        content: '确认后将开始计费，请先核对乘客。',
-        confirmText: '开始计费',
+        content: '请先核对乘客，确认后行程开始。',
+        confirmText: '开始行程',
         cancelText: '继续等待',
       })
       if (result.confirm && current === duty && current.order?.id === id && current.phase === 'waiting')
@@ -293,47 +258,29 @@ Page({
   dismissReceipt() {
     this.setData({ showReceipt: false })
   },
-  // 结束行程: optional 附加费 (tolls, parking) with their reason, then a final check of the amount.
+  // 结束行程: a panel with the trip so far, then one confirmation that the passenger has arrived.
   openFinish() {
     if (!duty.order || duty.phase !== 'riding' || duty.actions.running) return
-    const extras = this.data.draftOrder === duty.order.id ? this.data.extras : {}
-    this.setData({
-      finishing: true,
-      draftOrder: duty.order.id,
-      extras,
-      review: reviewExtras(extras, duty.order.trip?.fare),
-    })
+    this.setData({ finishing: true, draftOrder: duty.order.id })
   },
   closeFinish() {
     if (!duty.actions.running) this.setData({ finishing: false })
   },
   noop() {},
-  extraInput(e: WechatMiniprogram.Input & { currentTarget: { dataset: { reason: string } } }) {
-    if (duty.actions.running) return
-    const extras = { ...this.data.extras, [e.currentTarget.dataset.reason]: e.detail.value }
-    this.setData({ extras, review: reviewExtras(extras, duty.order?.trip?.fare) })
-  },
   async finish() {
     const current = duty
     const id = this.data.draftOrder
     if (!this.data.finishing || !this.data.ready || current.order?.id !== id || current.phase !== 'riding')
       return
-    const review = reviewExtras(this.data.extras, current.order.trip?.fare)
-    if (review.error) return this.setData({ review })
     await current.actions.run(async () => {
       const res = await wx.showModal({
         title: '结束行程',
-        content:
-          '确认乘客已到达目的地？本次附加费 ¥' +
-          review.added +
-          '。' +
-          (review.estimate ? '预计合计 ¥' + review.estimate + '。' : '') +
-          '最终车费按实际里程和时长结算。',
+        content: '确认乘客已到达目的地？',
         confirmText: '结束行程',
       })
       if (!res.confirm || current !== duty || current.order?.id !== id || current.phase !== 'riding') return
-      await current.advance('complete', review.extras)
-      if (alive) this.setData({ finishing: false, draftOrder: '', extras: {}, review: reviewExtras({}) })
+      await current.advance('complete')
+      if (alive) this.setData({ finishing: false, draftOrder: '' })
     }, current.failed)
   },
   decline(e: Tap) {

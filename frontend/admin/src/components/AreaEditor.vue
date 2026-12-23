@@ -2,10 +2,11 @@
 // Add or edit a service area: its boundary and, for cities and key areas, its own rules.
 import { computed, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api } from '../api'
-import { kinds, type Area } from '../areas'
-import { toFen } from '../confirm'
-import { busy, run } from '../session'
+import { api } from '../lib/api'
+import { kinds, type Area } from '../lib/areas'
+import { toFen } from '../lib/confirm'
+import { boundary } from '../lib/polygon'
+import { busy, run } from '../lib/session'
 
 // Reloads the lists behind the dialog after a save.
 const props = defineProps<{ reload: () => Promise<unknown> }>()
@@ -36,18 +37,8 @@ function edit(a?: Area) {
   })
   editor.value?.showModal()
 }
-const ring = computed(
-  () =>
-    area.ring
-      .split('\n')
-      .map((line) =>
-        line
-          .split(/[,，\s]+/)
-          .filter(Boolean)
-          .map(Number),
-      )
-      .filter((p) => p.length === 2 && p.every(Number.isFinite)) as [number, number][],
-)
+const lines = computed(() => boundary(area.ring))
+const ring = computed(() => lines.value.points)
 // A small outline so staff can see the shape before saving.
 const preview = computed(() => {
   const r = ring.value
@@ -62,6 +53,10 @@ const preview = computed(() => {
 // empty field means "use the city rule".
 const given = (v: unknown) => v !== '' && v != null
 function saveArea() {
+  const { points, invalid } = lines.value
+  if (invalid.length)
+    return void MessagePlugin.error('边界第 ' + invalid.join('、') + ' 行不是有效的「经度,纬度」，请修改')
+  if (points.length < 3) return void MessagePlugin.error('边界至少需要 3 个顶点')
   const dispatch =
     area.mode || given(area.assignSeconds)
       ? {
@@ -114,6 +109,9 @@ defineExpose({ edit })
           placeholder="129.50,42.90&#10;129.55,42.90&#10;129.55,42.85"
         />
       </label>
+      <p v-if="lines.invalid.length" class="flag" role="alert">
+        第 {{ lines.invalid.join('、') }} 行不是有效的「经度,纬度」
+      </p>
       <svg v-if="preview" viewBox="0 0 200 200" width="160" height="160" aria-label="边界预览">
         <polygon :points="preview" class="preview" />
       </svg>

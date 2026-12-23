@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api } from '../api'
-import { busy, run } from '../session'
-import { useRead } from '../read'
+import { api } from '../lib/api'
+import { busy, run } from '../lib/session'
+import { useRead } from '../lib/read'
 import ReadState from '../components/ReadState.vue'
 type Settings = {
   serviceCity: string

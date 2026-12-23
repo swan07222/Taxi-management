@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The numbered list beside the dispatch map, and the cars that lost contact recently.
-import { beijingTime as time } from '../columns'
+import { beijingTime as time } from '../lib/columns'
 import { VehicleIcon, MapLocationIcon } from 'tdesign-icons-vue-next'
-import { colors, labels, type Point } from '../dispatch'
+import { colors, labels, type Point } from '../lib/dispatch'
 
 defineProps<{ points: Point[]; selected: number; disconnected: { plate: string; lastSeenAt: number }[] }>()
 const emit = defineEmits<{ choose: [i: number] }>()

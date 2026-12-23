@@ -2,11 +2,12 @@ import { now, simulator } from '../../services/api'
 import { isDark, pageStyle, syncTheme } from '../../services/display'
 import { PassengerController } from './controller'
 import { cancelNotice } from './view'
+import { openedRole } from '../../services/session'
 import { changes } from '../../services/task'
 import { emergency, type SosDecision } from '../../services/device'
-import { complaintCategories, ratingTags, maxRatingTags } from '../../shared/domain/quality'
+import { complaintCategories, ratingTags, maxRatingTags, tagsFor } from '../../shared/domain/quality'
 import { passengerCancelReasons, passengerLateReason } from '../../shared/domain/dispatch'
-import { toast } from '../../services/api'
+import { request, toast, message } from '../../services/api'
 
 const shareTitle = '我正在乘坐金达莱出行，点击查看行程'
 // The map fills the whole screen under the panels. Its working centre (where the pin sits and
@@ -17,6 +18,20 @@ const minCenter = 0.25,
   framePad = { top: 110, side: 56, aboveSheet: 36 },
   // A passenger who pans the trip map keeps their view this long before it re-frames.
   panHold = 15000
+const elderKey = 'elder-mode'
+function readElder() {
+  try {
+    return wx.getStorageSync(elderKey) === true
+  } catch {
+    return false
+  }
+}
+// The switch sits just under the floating bar, whose row lines up with the WeChat capsule.
+function modeTop() {
+  const rect = wx.getMenuButtonBoundingClientRect?.()
+  const bar = rect?.top ? Math.max(0, rect.top + (rect.height - 44) / 2) : 26
+  return Math.round(bar + 48)
+}
 let ride: PassengerController
 let pannedAt = 0,
   framed = ''
@@ -26,6 +41,12 @@ Page({
     font: pageStyle(),
     dark: isDark(),
     localPreview: !!simulator,
+    // 助老模式: a larger, one-button booking screen. Kept on this phone, like the other display choices.
+    elder: readElder(),
+    // 客服电话 offered in 助老模式; empty until it has been read.
+    // The driver just blocked from this screen, so it can be undone.
+    undoId: '',
+    modeTop: modeTop(),
     ready: false,
     sosOpen: false,
     shareState: 'preparing',
@@ -48,13 +69,14 @@ Page({
     sentNote: '',
     // The panel over the map: closed shows the stops and the call button, open adds the extras.
     sheetOpen: false,
-    doneMore: false,
     // Pin position as a share of the map height; matches the map's centre offset.
     centerY: 50,
     points: [] as { latitude: number; longitude: number }[],
     ratingTags,
     complaintCategories,
-    stars: 5,
+    // Unrated until a star is tapped; the tags that fit then appear.
+    stars: 0,
+    tagChoices: [] as string[],
     picked: [] as string[],
     comment: '',
     complaining: false,
@@ -69,7 +91,6 @@ Page({
         // The extras belong to booking; every other step starts with the panel closed.
         if (diff.phase && this.data.sheetOpen) diff.sheetOpen = false
         if (diff.phase) {
-          diff.doneMore = false
           diff.noteFocus = false
           framed = ''
         }
@@ -80,10 +101,13 @@ Page({
     })
   },
   onShow() {
+    openedRole('passenger')
     syncTheme(this)
+    if (readElder() !== this.data.elder) this.setData({ elder: readElder() })
     void ride.show()
   },
   onHide() {
+    if (this.data.undoId) this.setData({ undoId: '' })
     if (this.data.sosOpen) this.setData({ sosOpen: false })
     ride.hide()
   },
@@ -142,11 +166,18 @@ Page({
     const cause = e.detail?.causedBy || e.causedBy
     if (kind === 'begin' && (!cause || ['gesture', 'drag', 'scale'].includes(cause))) pannedAt = Date.now()
   },
+  setMode(e: WechatMiniprogram.TouchEvent) {
+    const elder = e.currentTarget.dataset.mode === 'elder'
+    if (elder === this.data.elder) return
+    try {
+      wx.setStorageSync(elderKey, elder)
+    } catch {
+      // The choice then lasts until the page closes.
+    }
+    this.setData({ elder, sheetOpen: false, noteFocus: false }, () => this.fitMap(false, true))
+  },
   retryLookup() {
     void ride.retryLookup()
-  },
-  toggleMore() {
-    this.setData({ doneMore: !this.data.doneMore })
   },
   toggleSheet() {
     this.openSheet(!this.data.sheetOpen)
@@ -270,7 +301,9 @@ Page({
     ride.pickSpot(Number(e.currentTarget.dataset.index))
   },
   star(e: WechatMiniprogram.TouchEvent) {
-    this.setData({ stars: Number(e.currentTarget.dataset.n) })
+    const stars = Number(e.currentTarget.dataset.n)
+    const tagChoices = tagsFor(stars, this.data.ratingTags)
+    this.setData({ stars, tagChoices, picked: this.data.picked.filter((t) => tagChoices.includes(t)) })
   },
   tag(e: WechatMiniprogram.TouchEvent) {
     const t = String(e.currentTarget.dataset.t)
@@ -283,6 +316,7 @@ Page({
   },
   rate() {
     const { stars, picked, comment } = this.data
+    if (!stars) return toast('请先点星星打分')
     void ride.actions.run(() => ride.rate(stars, picked, comment.trim()), ride.failed)
   },
   openComplaint() {
@@ -314,6 +348,35 @@ Page({
     if (!category) return toast('请选择投诉类型')
     if (complaint.trim().length < 5) return toast('请描述具体情况（至少 5 个字）')
     void ride.actions.run(() => ride.complain(category, complaint.trim()), ride.failed)
+  },
+  // 拉黑司机 after a trip: the driver never gets this passenger's calls again.
+  async blockDriver() {
+    const id = ride.order?.id
+    if (!id || this.data.busy) return
+    const { confirm } = await wx.showModal({
+      title: '拉黑这位司机？',
+      content: '拉黑后，平台不会再把您的订单派给该司机。可在「我的 · 黑名单」中移出。',
+      confirmText: '拉黑',
+      confirmColor: '#c4342b',
+    })
+    if (!confirm) return
+    try {
+      const { driverId } = await request('blockDriver', { id })
+      this.setData({ undoId: driverId })
+    } catch (e) {
+      toast(message(e))
+    }
+  },
+  async undoBlock() {
+    const driverId = this.data.undoId
+    if (!driverId) return
+    try {
+      await request('unblockDriver', { driverId })
+      this.setData({ undoId: '' })
+      toast('已撤销拉黑')
+    } catch (e) {
+      toast(message(e))
+    }
   },
   retryShare() {
     void ride.share()

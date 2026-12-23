@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The schematic shown while the street map is loading or unavailable: north up, relative positions.
-import { colors, type Point } from '../dispatch'
+import { colors, type Point } from '../lib/dispatch'
 
 defineProps<{ points: Point[]; plotted: { x: number; y: number }[]; selected: number }>()
 const emit = defineEmits<{ choose: [i: number] }>()

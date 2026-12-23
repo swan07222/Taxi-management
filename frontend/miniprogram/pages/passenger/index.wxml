@@ -1,22 +1,28 @@
 <page-meta page-style="{{font}}"/>
 <sos-dialog wx:if="{{sosOpen}}" class="emergency-dialog" bind:decision="decideSos"/>
 <view wx:if="{{!ready}}" class="state">
- <image class="logo" src="/assets/logo.png"/>
+ <image class="logo" style="width:66px;height:66px" src="/assets/logo.png" mode="aspectFit"/>
  <view class="t-xl">{{error?'暂时无法连接':'金达莱出行'}}</view>
  <view class="muted">{{error||'正在获取叫车信息…'}}</view>
  <button wx:if="{{error}}" class="btn btn-primary" bindtap="retry">重新连接</button>
  <button wx:if="{{error}}" class="quick-sos emergency center splash-sos" aria-label="紧急求助" bindtap="sos"><app-icon name="shield" size="17px" color="var(--danger)"/>紧急求助</button>
  <view wx:else class="splash-dots" aria-hidden="true"><view/><view/><view/></view>
 </view>
-<view wx:else class="screen">
+<view wx:else class="screen {{elder&&phase!=='idle'?'elder-trip':''}}">
  <nav-bar floating>
   <button slot="left" class="nav-icon center" aria-label="{{phase==='idle'?'金达莱出行，打开我的':'我的'}}" bindtap="account">
    <image src="/assets/flower.png"/>{{phase==='idle'?'金达莱出行':phase==='calling'?'':'我的'}}
   </button>
   <view wx:if="{{phase==='calling'}}" slot="decoration" class="calling-title">正在叫车</view>
-  <holiday-scene slot="decoration" variant="header" wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed&&!connection&&!announcement}}"/>
+  <holiday-scene slot="decoration" variant="header" wx:if="{{phase==='idle'&&!elder&&!blocked&&!locationOff&&!unnamed&&!connection&&!announcement}}"/>
   <button slot="right" wx:if="{{phase==='idle'&&!blocked}}" class="map-tool center" aria-label="搜索上车地点" bindtap="searchPickup"><app-icon name="search" size="19px"/></button>
  </nav-bar>
+ <!-- 打车 and 助老模式 are two looks of the same booking screen. -->
+ <view wx:if="{{phase==='idle'&&!blocked}}" class="mode-switch row" style="top:{{modeTop}}px" aria-role="tablist">
+  <button class="mode-tab {{!elder?'mode-on':''}}" aria-role="tab" aria-selected="{{!elder}}" data-mode="taxi" bindtap="setMode"><app-icon name="taxi" size="17px"/>打车</button>
+  <button class="mode-tab {{elder?'mode-on':''}}" aria-role="tab" aria-selected="{{elder}}" data-mode="elder" bindtap="setMode">助老模式</button>
+ </view>
+ <view wx:if="{{phase==='idle'&&!blocked&&elder}}" class="mode-note" style="top:{{modeTop+48}}px">大字、简单操作</view>
  <view class="stage phase-{{phase}}">
  <!-- The map fills the screen. The pin sits at the map's centre offset, read by getCenterLocation. -->
  <view class="map-zone">
@@ -33,10 +39,30 @@
    <image class="pin-marker" src="/assets/pickup.png" mode="aspectFit" aria-hidden="true"/>
   </view>
  </view>
+ <view wx:if="{{elder&&phase==='idle'&&!blocked&&!locationOff&&!unnamed}}" class="elder" style="padding-top:{{modeTop+76}}px">
+  <view class="elder-head" style="height:{{modeTop+70}}px"/>
+  <view wx:if="{{announcement}}" class="elder-note wrap-text">{{announcement}}</view>
+  <view wx:if="{{connection}}" class="elder-note network row"><text class="grow">{{connection}}</text><button class="nav-action" bindtap="retry">重试</button></view>
+  <button class="elder-card" aria-label="上车地点：{{pickup}}，点击更换" bindtap="searchPickup">
+   <view class="row elder-address">
+    <view class="elder-mark"><view class="route-stop"/></view>
+    <text class="elder-line">从 <text class="elder-place">{{pickup||'点击选择上车地点'}}</text> 出发</text>
+   </view>
+   <view class="elder-change center">更换地点<app-icon name="chevron-right" size="20px"/></view>
+  </button>
+  <view class="elder-stage center">
+   <button class="elder-call center" aria-label="一键叫车" disabled="{{busy||!pickup||resolving}}" bindtap="callTaxi">{{busy?'正在提交…':resolving?'定位中…':'一键叫车'}}</button>
+  </view>
+  <view wx:if="{{pickup&&!connection}}" class="elder-near">{{resolving?'正在更新附近车辆…':nearby}}</view>
+  <view class="elder-sos-row row">
+   <button class="quick-sos emergency center elder-sos" aria-label="紧急求助" bindtap="sos"><app-icon name="shield" size="17px" color="var(--danger)"/>紧急求助</button>
+  </view>
+ </view>
  <block wx:if="{{phase==='calling'}}">
   <view class="search-head">
    <view class="search-icon center"><app-icon name="taxi" size="26px" color="var(--on-accent)"/></view>
    <view class="t-xl">{{checking?'正在确认接单结果…':'正在寻找司机'}}</view>
+<view wx:if="{{!checking}}" class="splash-dots search-dots" aria-hidden="true"><view/><view/><view/></view>
    <view wx:if="{{!checking&&!connection}}" class="caption muted">{{searchRadius?'正在为您寻找 '+searchRadius+'内的空车':'正在为您寻找附近空车'}}</view>
    <view wx:if="{{connection}}" class="network row"><text class="grow t-s">{{connection}}</text><button class="nav-action" bindtap="retry">重试</button></view>
    <view wx:if="{{redispatched}}" class="redispatch t-s" aria-role="alert">原司机因故取消，正在为您重新派单</view>
@@ -44,7 +70,7 @@
   <view class="search-body center">
    <view class="radar search-radar">
     <view class="ring ring-1"/><view class="ring ring-2"/><view class="ring ring-3"/>
-    <image class="radar-car" src="/assets/driver.png" mode="aspectFit" aria-hidden="true"/>
+    <view class="radar-here" aria-hidden="true"><image src="/assets/here.png" mode="aspectFit"/></view>
     <view class="search-chip search-clock row num"><app-icon name="time" size="17px"/>{{title}}　{{remaining}}</view>
     <view class="search-chip search-trip row"><view class="route-stop"/><text class="grow ellipsis">{{pickup}}</text></view>
    </view>
@@ -56,7 +82,7 @@
    <slide-cancel class="cancel-slider" disabled="{{busy}}" bind:confirm="cancel"/>
   </view>
  </block>
- <view wx:else class="tray sheet {{phase==='idle'&&!blocked&&!locationOff&&!unnamed?'idle-tray':''}}">
+ <view wx:else class="tray sheet {{phase==='idle'&&!blocked&&!locationOff&&!unnamed?'idle-tray':''}} {{elder&&phase==='idle'&&!blocked&&!locationOff&&!unnamed?'tray-hidden':''}}">
   <button class="map-button quick-sos emergency center" aria-label="紧急求助" bindtap="sos"><app-icon name="shield" size="17px" color="var(--danger)"/>紧急求助</button>
   <button wx:if="{{phase==='idle'&&!blocked}}" class="map-button map-tool locate center" aria-label="回到当前位置" bindtap="locate"><app-icon name="gps" size="22px" color="var(--ink)"/></button>
   <view class="tray-body">
@@ -113,14 +139,14 @@
     <view class="t-xl {{phase==='arrived'?'is-status':''}}">{{title}}</view>
     <view class="muted t-s">{{phase==='arrived'?'请核对车牌号后上车':away?'距上车点直线距离 '+away:'请在上车地点等候'}}</view>
     <view class="vehicle row between"><view class="grow">
-     <plate-badge plate="{{plate}}"/>
+     <plate-badge plate="{{plate}}" large="{{phase==='arrived'}}"/>
      <view class="muted wrap-text">{{model}}　{{driverName}}</view>
      </view>
-     <image class="matched-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
+     <image wx:if="{{phase==='matched'&&!elder}}" class="matched-car" src="/assets/taxi.svg" mode="aspectFit" aria-hidden="true"/>
     </view>
     <view class="row wrap-text trip-stop"><view class="route-stop"/><text class="grow">{{pickup}}</text></view>
     <view wx:if="{{driverScore}}" class="muted t-s">司机评分 {{driverScore}}</view>
-    <view wx:if="{{estimate}}" class="muted t-s">{{estimate}} · 夜间加价按实际上车时间计算</view>
+    <view wx:if="{{estimate}}" class="muted t-s">{{estimate}}</view>
     <view wx:if="{{sentNote}}" class="muted t-s wrap-text">捎话 · {{sentNote}}</view>
    </view>
    <view wx:elif="{{phase==='riding'}}" class="ride card enter">
@@ -128,8 +154,7 @@
     <view class="row between trip-facts" wx:if="{{trip}}">
      <view><view class="muted t-s">里程</view><view class="t-l num">{{trip.distance}}</view></view>
      <view><view class="muted t-s">时长</view><view class="t-l num">{{trip.minutes}}</view></view>
-     <view><view class="muted t-s">当前车费</view><view class="t-l num">¥{{trip.fare}}</view></view>
-    </view>
+         </view>
     <view class="vehicle row between"><view class="grow"><plate-badge plate="{{plate}}"/><view class="muted wrap-text">{{model}}　{{driverName}}</view></view></view>
     <view wx:if="{{destination}}" class="row wait-end muted wrap-text"><view class="route-stop route-end"/><text class="grow">{{destination}}</text></view>
    </view>
@@ -137,28 +162,22 @@
     <view class="receipt-head">
      <view class="search-icon center"><app-icon name="check" size="22px" color="var(--on-accent)"/></view>
      <view class="t-l">{{title}}</view>
-     <view wx:if="{{trip}}" class="total num">¥{{trip.fare}}</view>
-     <view wx:if="{{trip}}" class="muted t-s">{{trip.distance}} · {{trip.minutes}}</view>
+          <view wx:if="{{trip}}" class="muted t-s">{{trip.distance}} · {{trip.minutes}}</view>
     </view>
-    <block wx:if="{{trip}}">
-     <view wx:for="{{trip.lines}}" wx:key="key" class="row between fare-line"><text>{{item.label}}</text><text class="num">¥{{item.amount}}</text></view>
-     <view class="row between t-l fare-line"><text>合计</text><text class="num">¥{{trip.fare}}</text></view>
-     <view class="muted t-s">请按合计金额向司机付款。对车费有疑问可以投诉。</view>
-    </block>
     <view wx:if="{{!rated}}" class="rating">
      <view class="t-l">为这次乘车打分</view>
      <view class="row stars"><button wx:for="{{[1,2,3,4,5]}}" wx:key="*this" class="star center {{item<=stars?'on':''}}" aria-label="{{item}}星{{item===stars?'，已选':''}}" data-n="{{item}}" bindtap="star">★</button></view>
-     <view class="row tags"><button wx:for="{{ratingTags}}" wx:key="*this" class="previous t-s {{picked.indexOf(item)>=0?'picked':''}}" aria-label="{{item}}{{picked.indexOf(item)>=0?'，已选':''}}" data-t="{{item}}" bindtap="tag">{{item}}</button></view>
+     <view wx:if="{{tagChoices.length}}" class="row tags"><button wx:for="{{tagChoices}}" wx:key="*this" class="previous t-s {{picked.indexOf(item)>=0?'picked':''}}" aria-label="{{item}}{{picked.indexOf(item)>=0?'，已选':''}}" data-t="{{item}}" bindtap="tag">{{item}}</button></view>
      <input class="note-input t-s" maxlength="100" aria-label="评价内容" placeholder="说说这次乘车（选填）" value="{{comment}}" bindinput="commentInput"/>
     </view>
     <view wx:else class="muted t-s">已评价，感谢反馈</view>
-    <button wx:if="{{canContact||!complained}}" class="btn-text done-more" aria-expanded="{{doneMore}}" bindtap="toggleMore">{{doneMore?'收起':canContact&&!complained?'更多服务：联系司机、投诉':canContact?'更多服务：联系司机':'更多服务：投诉'}}</button>
-    <view wx:else class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
-    <view wx:if="{{doneMore}}" class="enter">
-     <button wx:if="{{canContact}}" class="btn-text" bindtap="callDriver"><app-icon name="call" color="var(--ink)" size="21px"/>联系司机（物品遗失）</button>
-     <button wx:if="{{!complained}}" class="btn-text" bindtap="openComplaint">投诉司机或车费</button>
-     <view wx:else class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
+    <view class="row services">
+     <button wx:if="{{canContact}}" class="service-chip center" aria-label="联系司机，寻找遗失物品" bindtap="callDriver">联系司机</button>
+     <button wx:if="{{!complained}}" class="service-chip center" bindtap="openComplaint">投诉司机</button>
+     <button wx:if="{{!undoId}}" class="service-chip center" bindtap="blockDriver">拉黑司机</button>
     </view>
+    <view wx:if="{{undoId}}" class="row between undo-bar" aria-role="alert"><text class="t-s">已加入黑名单</text><button class="btn-text" bindtap="undoBlock">撤销</button></view>
+    <view wx:if="{{complained}}" class="muted t-s">投诉已提交，处理结果会在「我的 · 客服与投诉」中显示</view>
    </view>
    <view wx:else class="ride card enter">
     <view class="t-xl">{{title}}</view>
@@ -188,8 +207,8 @@
    </view>
   </view>
  </view>
- <tab-dock class="ride-dock" wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed}}" action="{{busy?'正在提交…':resolving?'定位中…':'一键叫车'}}" active="home">
-  <view class="orb center">
+ <tab-dock class="ride-dock" wx:if="{{phase==='idle'&&!blocked&&!locationOff&&!unnamed}}" plain="{{elder}}" action="{{busy?'正在提交…':resolving?'定位中…':'一键叫车'}}" active="home">
+  <view wx:if="{{!elder}}" class="orb center">
    <t-button class="book" theme="primary" aria-label="一键叫车" custom-style="width:65px;height:65px;border-radius:50%;padding:0" disabled="{{busy||!pickup||resolving}}" loading="{{busy}}" bind:tap="callTaxi">
     <app-icon wx:if="{{!busy}}" name="taxi" size="30px" color="var(--on-accent)"/>
    </t-button>

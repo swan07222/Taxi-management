@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { can, username, api, type Row } from '../api'
-import { columns, display } from '../columns'
-import { askReason } from '../confirm'
-import { usePagedList } from '../list'
-import { busy, refreshPending, run, wake } from '../session'
-import RecordTable from './RecordTable.vue'
+import { can, username, api, type Row } from '../lib/api'
+import { columns, display } from '../lib/columns'
+import { askReason } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { busy, refreshPending, commit, run, wake } from '../lib/session'
+import RecordTable from '../components/RecordTable.vue'
 
 // 异常提醒: raised by the trip service for detours, long stops, fatigue, frequent cancels, fare
 // changes and SOS presses. Staff check each one and record what they did.
@@ -97,7 +97,7 @@ async function handle(row: Row, stage: string) {
           confirmText: '确认' + title,
         })
   if ((!claim || takeover) && !note) return inspect(row)
-  void run(async () => {
+  void commit(async () => {
     await api('handleAlert', { id: row._id, note, stage, takeover, respondedAt: row.respondedAt })
     void refreshPending()
     await load(page.value)

@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { display } = require('../frontend/admin/src/columns.ts')
-const { sosChanges } = require('../frontend/admin/src/pending.ts')
+const { display } = require('../frontend/admin/src/lib/columns.ts')
+const { sosChanges } = require('../frontend/admin/src/lib/pending.ts')
 
 test('SOS refresh distinguishes reordering, acknowledgements, re-escalation and count-only replies', () => {
   const counts = { pending: 0, alerts: 500, sos: 500 }

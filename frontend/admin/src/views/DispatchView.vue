@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { ArrowRightIcon, RefreshIcon, ControlPlatformIcon } from 'tdesign-icons-vue-next'
-import { can, api, loggedIn } from '../api'
-import { beijingTime as time } from '../columns'
-import { signOut } from '../session'
+import { can, api, loggedIn } from '../lib/api'
+import { beijingTime as time } from '../lib/columns'
+import { signOut } from '../lib/session'
 import {
   cluster,
   colors,
@@ -14,7 +14,7 @@ import {
   loadMap,
   type Snapshot,
   type Kind,
-} from '../dispatch'
+} from '../lib/dispatch'
 import DispatchList from '../components/DispatchList.vue'
 import DispatchSketch from '../components/DispatchSketch.vue'
 

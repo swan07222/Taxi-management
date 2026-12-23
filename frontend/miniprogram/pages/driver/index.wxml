@@ -5,7 +5,7 @@
 </template>
 <view class="workspace" bindtap="unlock">
  <view wx:if="{{!ready}}" class="state">
-  <image class="logo" src="/assets/logo.png"/>
+  <image class="logo" style="width:66px;height:66px" src="/assets/logo.png" mode="aspectFit"/>
   <view class="t-xl">司机接单</view>
   <view class="muted">{{error||'正在获取接单状态…'}}</view>
   <button wx:if="{{error}}" class="btn btn-primary" bindtap="retry">重新连接</button>
@@ -34,8 +34,7 @@
      <view class="shift-map {{dutyPoint&&!showReceipt?'shift-live':''}}">
       <map wx:if="{{dutyPoint&&!focus&&!declineSheet&&!sosOpen&&!showReceipt}}" class="duty-map" latitude="{{dutyPoint.latitude}}" longitude="{{dutyPoint.longitude}}" scale="15" markers="{{dutyPoint.markers}}" enable-scroll="{{false}}" enable-zoom="{{false}}" aria-label="当前听单位置"/>
       <view wx:if="{{phase==='offline'}}" class="shift-scene">
-       <holiday-scene wx:if="{{!dark&&!papers&&tone!=='warn'}}" variant="shift" class="offline-art"><template is="city"/></holiday-scene>
-       <template wx:else is="city"/>
+       <template is="city"/>
       </view>
       <view wx:if="{{phase==='listening'&&dutyPoint&&!showReceipt}}" class="radar" aria-hidden="true">
        <view class="ring ring-1"/><view class="ring ring-2"/><view class="ring ring-3"/>
@@ -50,12 +49,11 @@
       <view class="scroll-body">
        <view class="grip"/>
        <view wx:if="{{showReceipt}}" class="recovery">
-        <view class="t-l">行程已结束{{summary?' · ¥'+summary.fare:''}}</view>
+        <view class="t-l">行程已结束</view>
         <block wx:if="{{summary}}">
          <view class="muted t-s">{{summary.distance}} · {{summary.minutes}}</view>
-         <view wx:for="{{summary.lines}}" wx:key="label" class="row between t-s"><text>{{item.label}}</text><text class="num">¥{{item.amount}}</text></view>
-        </block>
-        <view wx:else>请在订单详情核对最终车费</view>
+                 </block>
+        <view wx:else class="muted t-s">可在订单详情查看本次行程</view>
         <view class="row between"><button class="btn-text" bindtap="recent">订单详情</button><button class="btn-text" bindtap="dismissReceipt">{{phase==='listening'?'继续听单':'收起'}}</button></view>
        </view>
        <view wx:if="{{papers&&(phase==='offline'||papersExpired)}}" class="recovery papers-card" role="alert">
@@ -76,8 +74,7 @@
        </view>
        <view class="facts row num">
         <view><view class="figure">{{today}}</view>完成订单</view>
-        <view><view class="figure">{{todayFare==='—'?'—':'¥'+todayFare}}</view>今日车费</view>
-        <view><view class="figure">{{todayKm}}</view>里程 / 公里</view>
+                <view><view class="figure">{{todayKm}}</view>里程 / 公里</view>
        </view>
        <view class="shift-bottom row between">
         <view class="row grow"><view class="job-dot"/>听单范围 {{radius}}</view>
@@ -139,8 +136,7 @@
       <view wx:if="{{phase==='riding'&&trip}}" class="facts row num">
        <view><view class="figure">{{trip.distance}}</view>里程</view>
        <view><view class="figure">{{trip.minutes}}</view>时长</view>
-       <view><view class="figure">¥{{trip.fare}}</view>当前车费</view>
-      </view>
+             </view>
       <view wx:if="{{fatigue}}" class="recovery">{{fatigue}}</view>
       <view wx:if="{{passengerNote}}" class="t-s muted wrap-text">备注：{{passengerNote}}</view>
       <view wx:if="{{estimate&&!trip}}" class="t-s muted">全程约 {{estimate}}</view>
@@ -161,20 +157,9 @@
    <view wx:if="{{finishing}}" class="finish-mask" bindtap="closeFinish">
    <view class="finish-panel enter" role="dialog" aria-label="结束行程" catchtap="noop">
     <view class="row between"><text class="t-xl">结束行程</text><button class="btn-text btn-danger" bindtap="sos">紧急求助</button></view>
-    <view wx:if="{{trip}}" class="lines">
-     <view wx:for="{{trip.lines}}" wx:key="label" class="row between"><text>{{item.label}}</text><text class="num">¥{{item.amount}}</text></view>
-     <view class="row between t-l"><text>当前车费</text><text class="num">¥{{trip.fare}}</text></view>
-    </view>
-    <view class="muted t-s">按实际金额填写，最多可加 ¥{{review.remaining}}。没有附加费请留空。</view>
-    <view wx:for="{{extraReasons}}" wx:key="*this" class="form-row extra-row">
-     <text class="grow">{{item}}</text>
-     <text class="muted">¥</text>
-     <input disabled="{{busy}}" class="extra-input num" type="digit" maxlength="7" aria-label="{{item}}金额（元）" placeholder="0.00" placeholder-class="hint" value="{{extras[item]}}" data-reason="{{item}}" bindinput="extraInput"/>
-    </view>
-    <view class="row between"><text>本次附加费</text><text class="num">¥{{review.added}}</text></view>
-    <view wx:if="{{review.error}}" class="problem" role="alert">{{review.error}}</view>
-    <view wx:elif="{{review.estimate}}" class="row between t-l"><text>预计合计</text><text class="num">¥{{review.estimate}}</text></view>
-    <button class="btn btn-primary btn-xl" disabled="{{busy||!!review.error}}" bindtap="finish">{{busy?'正在确认…':'确认结束'}}</button>
+    <view wx:if="{{trip}}" class="muted">{{trip.distance}} · {{trip.minutes}}</view>
+    <view class="muted t-s">确认乘客已到达目的地后再结束行程。</view>
+    <button class="btn btn-primary btn-xl" disabled="{{busy}}" bindtap="finish">{{busy?'正在确认…':'确认结束'}}</button>
     <button class="btn-text" disabled="{{busy}}" bindtap="closeFinish">返回</button>
    </view>
    </view>

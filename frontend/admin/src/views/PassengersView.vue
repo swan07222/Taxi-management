@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { api, can, type Row } from '../api'
-import { columns, display } from '../columns'
-import { askReason, confirmOnce } from '../confirm'
-import { usePagedList } from '../list'
-import { takeLookup, busy, run } from '../session'
-import RecordTable from './RecordTable.vue'
+import { api, can, type Row } from '../lib/api'
+import { columns, display } from '../lib/columns'
+import { askReason, confirmOnce } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { takeLookup, busy, commit, run } from '../lib/session'
+import RecordTable from '../components/RecordTable.vue'
 
 // Passengers with their order count, completion rate and complaints upheld against them.
 const filters = reactive({ flagged: '', phone: takeLookup('passengers') })
@@ -34,7 +34,7 @@ async function refresh(id: string) {
 async function flag(row: Row) {
   const flagged = !row.flagged
   if (!(await confirmOnce(flagged ? '标记该乘客为重点关注？' : '取消对该乘客的标记？'))) return
-  void run(async () => {
+  void commit(async () => {
     await api('flagPassenger', { id: row._id, flagged })
     await refresh(row._id)
   })
@@ -53,7 +53,7 @@ async function block(row: Row) {
     if (!typed) return
     reason = typed
   }
-  void run(async () => {
+  void commit(async () => {
     await api('passengerStatus', { id: row._id, enabled, reason })
     await refresh(row._id)
   })

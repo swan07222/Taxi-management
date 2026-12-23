@@ -163,3 +163,7 @@
 .menu .grow, .trip .grow, .profile .grow { word-break: break-all; }
 .nickname-box { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .nickname-box .form-row { margin-top: 6px; }
+.blocks-note { padding: 4px 4px 12px; font-size: var(--fs-s); }
+.blocked-note {
+  padding: 4px 12px;
+}

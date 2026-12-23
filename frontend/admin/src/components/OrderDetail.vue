@@ -3,10 +3,10 @@
 // (cancellation responsibility, ending an overdue pickup or trip, assigning or re-dispatching a call).
 import { reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, can, type Row } from '../api'
-import { details, display, faults } from '../columns'
-import { askReason, confirmOnce, confirmTwice, yuan } from '../confirm'
-import { busy, run } from '../session'
+import { api, can, type Row } from '../lib/api'
+import { details, display, faults } from '../lib/columns'
+import { askReason, confirmOnce, confirmTwice, yuan } from '../lib/confirm'
+import { busy, commit, run } from '../lib/session'
 
 // Reloads the list behind the dialog after a change.
 const props = defineProps<{ reload: () => Promise<unknown> }>()
@@ -45,7 +45,7 @@ async function resolvePickup() {
   if (!row?.canResolve || !note) return
   const question = '已核实双方情况？结束后将解除乘客和司机的订单占用。'
   if (!(await confirmOnce(question, { danger: true, confirmText: '结束订单' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('resolvePickup', { id: row._id, expectedStatus: row.status, reason: note })
     dialog.value?.close()
     await props.reload()
@@ -56,7 +56,7 @@ async function closeTrip() {
   const note = reason.value.trim()
   if (!row?.canCloseTrip || !note) return
   if (!(await confirmTwice('按已记录的轨迹结束该行程并计算车费？', { confirmText: '结束行程' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('closeTrip', { id: row._id, reason: note, confirmed: true })
     dialog.value?.close()
     await props.reload()
@@ -68,7 +68,7 @@ async function judge() {
   const row = detail.value
   if (!row || !judgment.reason) return
   if (!(await confirmOnce(`判定为「${faults[judgment.fault]}」？`, { confirmText: '保存判定' }))) return
-  void run(async () => {
+  void commit(async () => {
     await api('judgeFault', { id: row._id, fault: judgment.fault, reason: judgment.reason })
     void MessagePlugin.success('责任已更新')
     // Refresh the dialog only if it is still open; closing it meanwhile must not reopen it.
@@ -99,7 +99,7 @@ async function assign() {
   if (!row?.canAssign || !driver) return
   if (!(await confirmOnce(`将这单指派给 ${driver.name}（${driver.plate}）？`, { confirmText: '指派' })))
     return
-  void run(async () => {
+  void commit(async () => {
     await api('assignOrder', { id: row._id, driverId: driver._id })
     await changed(row._id, '已指派，等待司机确认')
   })
@@ -125,7 +125,7 @@ async function requeue() {
     confirmText: '改派',
   })
   if (!note) return
-  void run(async () => {
+  void commit(async () => {
     await api('requeueOrder', { id: row._id, assignment: row.assignment, reason: note, confirmed: true })
     await changed(row._id, '已收回，正在重新派单')
   })
@@ -211,16 +211,7 @@ defineExpose({ show })
           <button v-if="candidates.length" type="submit" :disabled="busy || !chosen">指派给所选司机</button>
         </form>
       </section>
-      <template v-if="detail.fareLines.length">
-        <h3>费用明细</h3>
-        <ul class="lines">
-          <li v-for="(line, i) in detail.fareLines" :key="i">
-            <span>{{ line.label }}</span><span>{{ yuan(line.amount) }} 元</span>
-          </li>
-          <li>
-            <b>合计</b><b>{{ yuan(detail.fare) }} 元</b>
-          </li>
-        </ul>
+      <template v-if="detail.adjustments?.length">
         <p v-for="(a, i) in detail.adjustments" :key="i" class="note">
           {{ a.by === 'admin' ? '平台' : '司机' }}调整 {{ yuan(a.amount) }} 元：{{ a.reason }}
         </p>

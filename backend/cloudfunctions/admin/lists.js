@@ -1,11 +1,13 @@
-const { olderRows, newest, pageSize } = require('./pagination')
-const { leaseMs } = require('./contracts')
-const { overdue, overdueQuery } = require('./recovery')
-const { requireValue, value, mask, orderView, orderSummaryFields, filters } = require('./policy')
-const { redact, scoped } = require('./operations')
-const { log } = require('./audit')
-const { expiryNote } = require('./documents')
-const { normalizePlate } = require('./vehicle')
+const { olderRows, newest, pageSize } = require('./core/pagination')
+const { byIds } = require('./shared/records.cjs')
+const { leaseMs } = require('./shared/contracts')
+const { overdue, overdueQuery } = require('./trips/recovery')
+const { requireValue, value, mask, orderView, orderSummaryFields, filters } = require('./core/policy')
+const { redact, scoped } = require('./core/operations')
+const { log } = require('./core/audit')
+const { expiryNote } = require('./shared/documents')
+const { normalizePlate } = require('./shared/vehicle')
+const { currentScore } = require('./shared/quality')
 
 // Fetch only the columns needed for projection, redaction and the next cursor.
 const fields = {
@@ -71,11 +73,14 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   /** @type {Record<string, any>} */
   let query = {}
   if (table === 'orders') {
+    const { areaId, ...others } = filter
     if (filter.status === 'overdue') {
-      const rest = filters({ ...filter, status: '' }, db.command)
+      const rest = filters({ ...others, status: '' }, db.command)
       const due = overdueQuery(db.command, now)
       query = Object.keys(rest).length ? db.command.and([rest, due]) : due
-    } else query = filters(filter, db.command)
+    } else query = filters(others, db.command)
+    // A key area filters by itself; a city includes the key areas inside it.
+    if (areaId) query = scoped(db, { scope: [value(areaId, 100)] }, query)
   } else if (table === 'users') {
     query = { role: 'passenger' }
     if (filter.flagged === 'yes') query.flagged = true
@@ -93,7 +98,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
   // 姓名 / 车牌 / 手机号 search: an exact match on whichever the keyword looks like.
   if (table === 'drivers' && filter.keyword) query = { ...query, ...keywordQuery(filter.keyword) }
   // A role limited to some areas sees only their orders and drivers.
-  if (table === 'orders' || table === 'drivers') query = scoped(db, { scope }, query)
+  if (table === 'orders' || table === 'drivers') query = scoped(db, { scope }, query, table)
   const read = (cursor, size, skip = 0) => {
     const q = olderRows(db, query, cursor, skip)
     return db.find(table, q, {
@@ -141,17 +146,18 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
     for (const row of live) onlineIds.add(row._id)
   }
   // The orders table shows who drove, not an internal id.
-  const drivers = new Map()
-  if (table === 'orders' && !exporting) {
-    const ids = [...new Set(data.map((row) => row.driverId).filter(Boolean))]
-    if (ids.length) {
-      const found = await db.find(
-        'drivers',
-        { _id: db.command.in(ids) },
-        { fields: ['_id', 'name', 'plate'], limit: ids.length },
-      )
-      for (const d of found) drivers.set(d._id, [d.name, d.plate].filter(Boolean).join(' · '))
-    }
+  const drivers =
+    table === 'orders' && !exporting
+      ? await byIds(
+          db,
+          'drivers',
+          data.map((row) => row.driverId),
+          ['_id', 'name', 'plate'],
+        )
+      : new Map()
+  const driverName = (id) => {
+    const d = drivers.get(id)
+    return d ? [d.name, d.plate].filter(Boolean).join(' · ') : ''
   }
   const items = data.map((row) => {
     const { _id, createdAt, phone, name, plate, vehicleModel, status, content, handled, reason } = row
@@ -185,7 +191,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
           papers: expiryNote(row.expiry, now),
           revision: row.reviewRevision,
           changed: !!row.changedAt,
-          score: row.score ?? 100,
+          score: currentScore(row, now),
           dispatchEnabled: row.dispatchEnabled !== false,
           areaId: row.areaId || '',
         }
@@ -198,7 +204,7 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
               boardedAt: row.boardedAt || '',
               meters: row.fare?.meters ?? row.estimateMeters ?? '',
             }
-          : { ...orderView(row), driver: drivers.get(row.driverId) || '', overdue: overdue(row, now) }
+          : { ...orderView(row), driver: driverName(row.driverId), overdue: overdue(row, now) }
       case 'feedback':
         return { _id, content: redact(content), createdAt, handled }
       default:

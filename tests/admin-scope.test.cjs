@@ -1,9 +1,9 @@
 // Staff console: data scope, account hierarchy, login lockout, export audit and ticket privacy.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { issue } = require('../backend/cloudfunctions/admin/policy')
+const { issue } = require('../backend/cloudfunctions/admin/core/policy')
 const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
-const staff = require('../backend/cloudfunctions/admin/staff')
+const staff = require('../backend/cloudfunctions/admin/people/staff')
 const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
 
 const secret = 'local-unit-test-secret-never-used-on-cloud'
@@ -28,6 +28,7 @@ function fixture() {
   const tables = {
     admins: {},
     adminLogs: {},
+    feedPosts: { f: { _id: 'f', status: 'pending' } },
     adminLogins: {},
     staffRoles: {},
     areas: { n: { _id: 'n', name: '北区' }, s: { _id: 's', name: '南区' } },
@@ -154,6 +155,7 @@ function seed(tables) {
     expiry: papers,
     createdAt: 1,
     stats: { cancels: [] },
+    reviewRevision: 'r1',
   })
   tables.drivers.dn = driver('dn', 'n')
   tables.drivers.ds = driver('ds', 's')
@@ -253,6 +255,7 @@ test('unassigned SOS contacts require scoped sensitive access and leave no numbe
   const pending = async () =>
     (await handleAdmin(db, owner, { action: 'pendingCount', includeIds: true })).unacknowledged
   assert.ok((await pending()).includes('u:0'))
+  assert.equal((await handleAdmin(db, owner, { action: 'pendingCount', includeIds: true })).posts, 1)
   assert.deepEqual(await handleAdmin(db, owner, body), { phone: '13800000000', point: '42.12345,129.12345' })
   assert.ok(Object.values(tables.adminLogs).some((l) => l.target === 'u' && l.action === 'sosContact'))
   assert.doesNotMatch(JSON.stringify(tables.adminLogs), /13800000000/)
@@ -305,7 +308,8 @@ test('area-limited roles cannot change drivers, orders, tickets or alerts outsid
   const call = (input) => handleAdmin(db, auth, input)
   const data = { name: '王师傅', plate: '吉H54321', vehicleModel: '捷达' }
   await assert.rejects(call({ action: 'saveDriver', id: 'ds', data }), outside)
-  await call({ action: 'saveDriver', id: 'dn', data })
+  await assert.rejects(call({ action: 'saveDriver', id: 'dn', data, revision: 'old' }), /资料已更新/)
+  await call({ action: 'saveDriver', id: 'dn', data, revision: 'r1' })
   assert.equal(tables.drivers.dn.plate, '吉H54321')
   await assert.rejects(call({ action: 'driverStatus', id: 'ds', enabled: false, reason: '停用' }), outside)
   await assert.rejects(call({ action: 'banDriver', id: 'ds', reason: '投诉', confirmed: true }), outside)
@@ -675,4 +679,60 @@ test('the expiring papers view pages through every active driver', async (t) => 
   assert.equal(second.more, false)
   assert.equal(new Set([...first.items, ...second.items].map((r) => r._id)).size, 30)
   assert.ok([...first.items, ...second.items].every((r) => r.papers))
+})
+
+test('renewing keeps an SOS watcher signed in for at most twelve hours from sign-in', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  const { authenticate, renew } = require('../backend/cloudfunctions/admin/core/policy')
+  const auth = await account(tables, 'a', 'owner')
+  const { token } = await handleAdmin(db, auth, { action: 'renew' })
+  const session = authenticate(auth)
+  assert.equal(authenticate('Bearer ' + token).startedAt, session.startedAt)
+  const role = { permissions: ['alerts'] }
+  const hour = 3600000
+  const late = renew(role, tables.admins.a, session, session.startedAt + 11.5 * hour).token
+  const claims = JSON.parse(Buffer.from(late.split('.')[1], 'base64url'))
+  assert.equal(claims.exp - claims.iat, 1800)
+  assert.throws(() => renew(role, tables.admins.a, session, session.startedAt + 12 * hour), /12 小时/)
+  // Only for accounts on SOS duty, and never for a revoked session.
+  assert.throws(() => renew({ permissions: ['orders'] }, tables.admins.a, session), /无需续期/)
+  tables.admins.a.sessionVersion++
+  await assert.rejects(handleAdmin(db, auth, { action: 'renew' }), { status: 401 })
+})
+
+test('approval keeps, clears or refuses the area as sent, and never admits a banned plate', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  seed(tables)
+  const owner = await account(tables, 'a', 'owner')
+  const north = await account(tables, 'north', 'north')
+  const review = (auth, extra = {}) =>
+    handleAdmin(db, auth, { action: 'reviewDriver', id: 'ap', revision: 'r1', approve: true, ...extra })
+  const pending = () => {
+    Object.assign(tables.drivers.ap, { status: 'pending', areaId: 'n', photos: {} })
+    tables.users.u = { _id: 'u', status: 'active', phone: tables.drivers.ap.phone, applicationId: 'ap' }
+  }
+  pending()
+  const detail = await handleAdmin(db, owner, { action: 'applicantDetail', id: 'ap' })
+  assert.deepEqual([detail.global, detail.areaId], [true, 'n'])
+  assert.equal((await handleAdmin(db, north, { action: 'applicantDetail', id: 'ap' })).global, false)
+  tables.blacklist['plate:' + tables.drivers.ap.plate] = { _id: 'plate:' + tables.drivers.ap.plate }
+  await assert.rejects(review(owner), /黑名单/)
+  tables.blacklist = {}
+  await assert.rejects(review(north, { areaId: '' }), outside)
+  assert.equal(tables.drivers.ap.status, 'pending')
+  db.afterCommit = () => undefined
+  await review(owner)
+  assert.equal(tables.drivers.ap.areaId, 'n')
+  pending()
+  await review(owner, { areaId: '' })
+  assert.equal(tables.drivers.ap.areaId, '')
+})
+
+test('staff of a city or of its key area can both work on a call there', () => {
+  const { inScope } = require('../backend/cloudfunctions/admin/core/operations')
+  for (const scope of [[], ['city'], ['station']]) inScope({ scope }, 'city', 'station')
+  assert.throws(() => inScope({ scope: ['other'] }, 'city', 'station'), outside)
+  assert.throws(() => inScope({ scope: ['station'] }, 'city'), outside)
 })

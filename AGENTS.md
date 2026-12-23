@@ -3,8 +3,8 @@
 ## Project Structure & Module Organization
 
 - `frontend/miniprogram/` contains the passenger and driver pages, components, and services for WeChat. `frontend/admin/src/` contains the Vue 3 staff console.
-- `backend/cloudfunctions/` houses the `orders` and `admin` APIs. The WebSocket gateway lives in `backend/realtime/`. Add numbered PostgreSQL migrations under `backend/database/`, following `014_alert_response.sql`.
-- `shared/` holds TypeScript contracts, domain rules, public artwork in `assets/`, and audio in `media/`. Edit shared server code in `backend/common/`. The build runs `scripts/sync-packages.cjs` to copy these sources into deployment packages. Avoid editing generated copies.
+- `backend/cloudfunctions/` houses the `orders` and `admin` APIs. Group modules by feature inside each function (`booking/`, `account/`, `people/`, `trips/`), with shared helpers in `core/`. The WebSocket gateway lives in `backend/realtime/`. Add numbered PostgreSQL migrations under `backend/database/`, following `023_driver_blocks.sql`.
+- `shared/` holds TypeScript contracts, domain rules, public artwork in `assets/`, and audio in `media/`. Edit shared server code in `backend/common/`. The build runs `scripts/sync-packages.cjs` to copy these sources into each deployment package's ignored `shared/` folder. Avoid editing generated copies.
 
 ## Build, Test, and Development Commands
 

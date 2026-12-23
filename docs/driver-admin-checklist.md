@@ -6,8 +6,8 @@ The checks below cover the driver Mini Program, staff console and related servic
 
 - [x] D01 · In `frontend/miniprogram/pages/driver/rules.ts` and `view.ts`, use the earlier of the order and assignment deadlines. A 20-second assignment on a five-minute order shows 0:05 and 25% after 15 seconds, then disappears at expiry. The controller rechecks the offer after waiting for GPS.
 - [x] D02 · Keep SOS reachable from an incoming call, the decline and cancellation sheets, and the final fare form. Hide native maps behind the emergency dialog. Cancelling SOS preserves the underlying interaction. See `pages/driver/index.wxml` and `components/action-sheet` under `frontend/miniprogram`.
-- [x] A01 · In `backend/cloudfunctions/orders/extras.js` record who requested help. The staff console identifies pre-booking calls without an order and marks the platform-wide queue. Area restrictions still apply. In `backend/cloudfunctions/admin/service.js` require both alerts and sensitive access for callback and location, reject resolved calls, and audit access without storing the phone number in the audit entry.
-- [x] A02 · Notify the live gateway after committed SOS changes through `backend/database/014_alert_response.sql`. Browser connections use scoped single-use tickets. In `frontend/admin/src/session.ts` and `App.vue` poll every five seconds as a fallback, identify new calls even if the total is unchanged and keep the tab alert active until acknowledgment. The unresolved count remains visible until resolution.
+- [x] A01 · In `backend/cloudfunctions/orders/safety/sos.js` record who requested help. The staff console identifies pre-booking calls without an order and marks the platform-wide queue. Area restrictions still apply. In `backend/cloudfunctions/admin/trips/sos.js` require both alerts and sensitive access for callback and location, reject resolved calls, and audit access without storing the phone number in the audit entry.
+- [x] A02 · Notify the live gateway after committed SOS changes through `backend/database/014_alert_response.sql`. Browser connections use scoped single-use tickets. In `frontend/admin/src/lib/session.ts` and `App.vue` poll every five seconds as a fallback, identify new calls even if the total is unchanged and keep the tab alert active until acknowledgment. The unresolved count remains visible until resolution.
 
 ## P1
 
@@ -16,7 +16,7 @@ The checks below cover the driver Mini Program, staff console and related servic
 - [x] D05 · Close stale decline dialogs when an assignment leaves the feed and validate again at submission.
 - [x] D06 · Require confirmation before metering. Block duplicate submissions and discard confirmation for a replaced trip.
 - [x] D07 · Make the pickup map scrollable with the address on short screens, leaving the countdown and response controls outside that scroll region. See `frontend/miniprogram/components/call-takeover`.
-- [x] A03 · In `frontend/admin/src/views/AlertsView.vue` and `backend/cloudfunctions/admin/risk.js` support claim, investigation, escalation, takeover and resolution. Enforce ownership on the server, record the operator and retain action history in admin logs.
+- [x] A03 · In `frontend/admin/src/views/AlertsView.vue` and `backend/cloudfunctions/admin/trips/risk.js` support claim, investigation, escalation, takeover and resolution. Enforce ownership on the server, record the operator and retain action history in admin logs.
 - [x] A04 · In `OrdersView.vue` open an exact order number through the existing scoped detail request.
 - [x] A05 · In `DriversView.vue` and `OrdersView.vue` surface area-load failures with retry. Prevent saving dispatch settings while the selection is unavailable. Limit choices to permitted areas.
 - [x] A06 · Keep order number and status accessible on mobile. Collapse advanced filters and status chips. Check the first detail button at 375 × 812 with an active SOS banner.

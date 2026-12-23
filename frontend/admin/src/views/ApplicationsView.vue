@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type Row } from '../api'
-import { columns, display } from '../columns'
-import { usePagedList } from '../list'
-import { busy, refreshPending, run } from '../session'
-import RecordTable from './RecordTable.vue'
-import DriverPapers from './DriverPapers.vue'
+import { api, type Row } from '../lib/api'
+import { columns, display } from '../lib/columns'
+import { usePagedList } from '../lib/list'
+import { busy, commit, refreshPending } from '../lib/session'
+import RecordTable from '../components/RecordTable.vue'
+import DriverPapers from '../components/DriverPapers.vue'
 
 // Drivers apply from the mini program after binding a phone; operators only approve or reject.
 // Name, plate or phone, applied with 查询.
@@ -32,7 +32,10 @@ type Applicant = {
   _id: string
   name: unknown
   plate: unknown
-  areas?: { id: string; name: string }[]
+  areaId?: string
+  areas?: { _id: string; name: string }[]
+  // Whether this account may approve a driver for every area.
+  global?: boolean
 }
 const approveDialog = ref<HTMLDialogElement>()
 const approval = reactive({
@@ -41,28 +44,29 @@ const approval = reactive({
   name: '',
   plate: '',
   areaId: '',
-  areas: [] as { id: string; name: string }[],
+  areas: [] as { _id: string; name: string }[],
+  global: false,
 })
 function approve(row: Applicant) {
-  void run(async () => {
-    const areas =
-      row.areas ??
-      (await api<{ areas?: { id: string; name: string }[] }>('applicantDetail', { id: row._id })).areas
-    Object.assign(approval, {
-      id: row._id,
-      revision: row.revision,
-      name: String(row.name ?? ''),
-      plate: String(row.plate ?? ''),
-      areaId: '',
-      areas: areas ?? [],
-    })
-    approveDialog.value?.showModal()
+  const areas = [...(row.areas ?? [])]
+  const areaId = row.areaId || ''
+  // Keep an area that is no longer offered visible, so approving never changes it unnoticed.
+  if (areaId && !areas.some((a) => a._id === areaId)) areas.unshift({ _id: areaId, name: areaId })
+  Object.assign(approval, {
+    id: row._id,
+    revision: row.revision,
+    name: String(row.name ?? ''),
+    plate: String(row.plate ?? ''),
+    areaId,
+    areas,
+    global: row.global === true,
   })
+  approveDialog.value?.showModal()
 }
 function confirmApprove() {
   const { id, areaId, revision } = approval
-  void run(async () => {
-    await api('reviewDriver', { id, revision, approve: true, ...(areaId ? { areaId } : {}) })
+  void commit(async () => {
+    await api('reviewDriver', { id, revision, approve: true, areaId })
     approveDialog.value?.close()
     void MessagePlugin.success('已通过，司机重新打开小程序即可接单')
     await load(page.value)
@@ -87,7 +91,7 @@ function openReject(row: Row) {
 function reject() {
   const row = target.value
   if (!row) return
-  void run(async () => {
+  void commit(async () => {
     await api('reviewDriver', { id: row._id, revision: row.revision, approve: false, reason: reason.value })
     dialog.value?.close()
     void MessagePlugin.success('已驳回，申请人会看到驳回原因')
@@ -136,9 +140,11 @@ function reject() {
     <form @submit.prevent="confirmApprove">
       <p>通过 {{ approval.name }}（{{ approval.plate }}）的司机申请？通过后司机重新打开小程序即可接单。</p>
       <label v-if="approval.areas.length"
-        >服务区域<select v-model="approval.areaId">
-          <option value="">不限区域</option>
-          <option v-for="a in approval.areas" :key="a.id" :value="a.id">{{ a.name }}</option>
+        >服务区域<select v-model="approval.areaId" :required="!approval.global">
+          <option value="" :disabled="!approval.global">
+            {{ approval.global ? '不限区域' : '请选择服务区域' }}
+          </option>
+          <option v-for="a in approval.areas" :key="a._id" :value="a._id">{{ a.name }}</option>
         </select></label
       >
       <t-button type="submit" :loading="busy" block>确认通过</t-button>

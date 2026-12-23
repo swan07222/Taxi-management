@@ -72,6 +72,9 @@ const reads: (keyof Operations)[] = [
   'application',
   'shared',
   'driverStats',
+  'blocklist',
+  'feed',
+  'myPosts',
   'help',
 ]
 export function deadline<T>(reply: Promise<T>, ms = 15000): Promise<T> {

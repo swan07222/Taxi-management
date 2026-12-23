@@ -62,6 +62,9 @@ module.exports = async function booking({ screen, input, tap, check, destination
   await driver('offline')
   await swap()
   await rider('done')
+  // A rating needs a star first; none is chosen for the passenger.
+  await tap('.star', 4)
+  await check((s) => s.stars === 5, 'five stars chosen')
   await tap('.btn-primary')
   await check((s) => s.rated && !s.busy, 'rating submitted')
   await tap('.tray-actions .btn-primary')

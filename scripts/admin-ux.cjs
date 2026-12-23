@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { chromium } = require('playwright')
-const { actionsFor, sections, builtin } = require('../backend/cloudfunctions/admin/operations')
+const { actionsFor, sections, builtin } = require('../backend/cloudfunctions/admin/core/operations')
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined })
@@ -13,7 +13,8 @@ async function main() {
     let hold
     const errors = [],
       calls = [],
-      fail = new Set(['pendingCount'])
+      fail = new Set(['pendingCount']),
+      expired = new Set()
     const data = {
       drivers: {
         items: [{ _id: 'd1', name: '测试司机', plate: '测试001', phone: '138****0000', status: 'active' }],
@@ -73,6 +74,7 @@ async function main() {
           ? Number(input.before.id.slice('urgent'.length)) + 1
           : input.offset
       if (hold?.action === action) await hold.promise
+      if (expired.has(action)) return route.fulfill({ status: 401, json: { message: '请重新登录' } })
       if (fail.has(action)) return route.fulfill({ status: 503, json: { message: '模拟加载失败' } })
       const role = builtin[input.username] || sections
       const result =
@@ -89,6 +91,7 @@ async function main() {
                         kind: 'sos',
                         locationVersion,
                         handled: false,
+                        responder: data.responder,
                       })).slice(first, first + 20),
                 more: data.pendingCount.sos > first + 20,
               }
@@ -361,15 +364,15 @@ async function main() {
         fail.clear()
         await button('重试').click()
         const field =
-          action === 'settings' ? loc('main input[type=number]').first() : page.getByLabel('起步价（元）')
+          action === 'settings' ? loc('main input[type=number]').first() : page.getByLabel('指派等待（秒）')
         await field.waitFor()
-        const value = action === 'settings' ? '2400' : '10.50'
-        assert.equal(Number(await field.inputValue()), action === 'settings' ? 2100 : 9)
+        const value = action === 'settings' ? '2400' : '30'
+        assert.equal(Number(await field.inputValue()), action === 'settings' ? 2100 : 20)
         await field.fill(value)
         const submit = async () => {
           await loc('main form button[type=submit]').click()
           if (action === 'rules') {
-            assert.match(await loc('dialog[open]').innerText(), /9.00 → 10.50/)
+            assert.match(await loc('dialog[open]').innerText(), /20 秒 → 30 秒/)
             await loc('dialog[open] button[type=submit]').click()
           }
         }
@@ -381,15 +384,90 @@ async function main() {
         fail.clear()
         await submit()
         await page
-          .getByText(action === 'rules' ? '派单与计价规则已保存' : '平台设置已保存', { exact: true })
+          .getByText(action === 'rules' ? '派单规则已保存' : '平台设置已保存', { exact: true })
           .last()
           .waitFor()
         assert.equal(
-          action === 'rules' ? last(save).data.fare.base : last(save).data.radiusMeters,
-          action === 'rules' ? 1050 : 2400,
+          action === 'rules' ? last(save).data.dispatch.assignSeconds : last(save).data.radiusMeters,
+          action === 'rules' ? 30 : 2400,
         )
       }
     }
+    // Approving starts from the area the applicant asked for.
+    data.applications = {
+      items: [{ _id: 'a1', name: '申请人', plate: '测试002', phone: '139****0000' }],
+      more: false,
+    }
+    data.applicantDetail = {
+      _id: 'a1',
+      revision: 'r1',
+      name: '申请人',
+      plate: '测试002',
+      expiry: {},
+      photos: {},
+      papers: { expired: [], expiring: [] },
+      areaId: 'n',
+      areas: [{ _id: 'n', name: '北区' }],
+      global: true,
+    }
+    await go('applications')
+    await button('查看证件').click()
+    await button('通过申请').click()
+    assert.equal(await loc('dialog[open] select').inputValue(), 'n')
+    await button('确认通过').click()
+    await loc('dialog[open]').waitFor({ state: 'hidden' })
+    assert.equal(last('reviewDriver').areaId, 'n')
+    // A mistyped boundary line is named, and nothing is saved.
+    data.hotSpots = {
+      items: [{ count: 9, address: '很长的地址'.repeat(9), longitude: 129.51234567, latitude: 42.9 }],
+    }
+    await go('areas')
+    await button('新增区域').click()
+    await loc('dialog[open] input').first().fill('测试区域')
+    await loc('dialog[open] textarea').fill('129.5,42.9\n129.55;42.9\n129.55,42.85\n129.5,42.8')
+    await page.getByText('第 2 行不是有效的').waitFor()
+    await button('保存区域').click()
+    assert.equal(count('saveArea'), 0)
+    await loc('dialog[open] textarea').fill('129.5,42.9\n129.55,42.9\n129.55,42.85')
+    await button('保存区域').click()
+    await loc('dialog[open]').waitFor({ state: 'hidden' })
+    assert.equal(last('saveArea').polygon.length, 3)
+    // A busy spot opens with values the form accepts.
+    await button('热门上车地点').click()
+    await loc('main td.actions button').first().click()
+    await button('保存地点').click()
+    await loc('dialog[open]').waitFor({ state: 'hidden' })
+    assert.equal(last('saveSpot').location.longitude, 129.512346)
+    // A handled alert confirmed during a background refresh is sent once that refresh ends.
+    data.responder = 'other'
+    data.pendingCount = { pending: 0, alerts: 1, sos: 1, unacknowledged: ['urgent0:0'] }
+    await go('alerts')
+    await button('处理').first().click()
+    await button('接管处理').click()
+    hold = { action: 'alerts', ...Promise.withResolvers() }
+    const reads = count('alerts')
+    const handled = count('handleAlert')
+    await page.clock.fastForward(15000)
+    while (count('alerts') === reads) await page.waitForTimeout(20)
+    await loc('dialog[open] textarea').fill('接替值班')
+    await button('确认接手').click()
+    assert.equal(count('handleAlert'), handled)
+    hold.resolve()
+    hold = undefined
+    await loc('dialog.incident[open]').waitFor()
+    assert.equal(count('handleAlert'), handled + 1)
+    await loc('dialog[open] header button').click()
+    // The session is extended while watching for SOS calls; if it ends anyway, the page says so.
+    data.renew = { token: 'fixture' }
+    await page.clock.fastForward(50 * 60000)
+    while (!count('renew')) await page.waitForTimeout(20)
+    expired.add('pendingCount')
+    await page.clock.fastForward(5000)
+    await page.getByText('紧急求助提醒已停止').waitFor()
+    await page.getByPlaceholder('请输入账号').waitFor()
+    expired.clear()
+    await login('owner')
+    await page.getByText('紧急求助提醒已停止').waitFor({ state: 'hidden' })
     await button('退出登录').click()
     const orderReads = count('orders')
     const fleetReads = count('dispatch')

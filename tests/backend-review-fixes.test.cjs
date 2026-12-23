@@ -8,13 +8,13 @@ const https = require('node:https')
 const { once } = require('node:events')
 const { randomBytes } = require('node:crypto')
 const { route } = require('../backend/cloudfunctions/orders')
-const { defaultFareRule } = require('../backend/cloudfunctions/orders/fare')
-const { record, lastLeg } = require('../backend/cloudfunctions/orders/trips')
-const integrations = require('../backend/cloudfunctions/orders/integrations')
-const throttle = require('../backend/cloudfunctions/orders/throttle')
-const privacy = require('../backend/cloudfunctions/orders/privacy')
+const { defaultFareRule } = require('../backend/cloudfunctions/orders/shared/fare')
+const { record, lastLeg } = require('../backend/cloudfunctions/orders/booking/trips')
+const integrations = require('../backend/cloudfunctions/orders/notify/integrations')
+const throttle = require('../backend/cloudfunctions/orders/core/throttle')
+const privacy = require('../backend/cloudfunctions/orders/safety/privacy')
 const { gateway } = require('../backend/realtime/index.cjs')
-const { ticket } = require('../backend/cloudfunctions/orders/realtime')
+const { ticket } = require('../backend/cloudfunctions/orders/core/realtime')
 const { WebSocket } = require('../backend/realtime/node_modules/ws')
 
 const pickup = { name: '广场', latitude: 42.9, longitude: 129.5 }
@@ -535,7 +535,7 @@ test('#15 B the demo store keeps one phone number, server limits and bounded lis
 })
 
 test('a driver at road speed stays in range between reports, but a far jump is refused', async () => {
-  const { driftMeters } = require('../backend/cloudfunctions/orders/contracts')
+  const { driftMeters } = require('../backend/cloudfunctions/orders/shared/contracts')
   assert.equal(driftMeters(0, 1000), 250)
   assert.equal(driftMeters(0, 9500), 332.5)
   assert.equal(driftMeters(0, 60000), 1000)

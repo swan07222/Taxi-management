@@ -396,7 +396,7 @@ test('copy: money reads ¥12.00, SOS reads 紧急求助 and fare lists have real
     firstRun: false,
     now: Date.now(),
   })
-  assert.equal(shown.estimate, '3.0 公里 · 约 ¥12.50')
+  assert.equal(shown.estimate, '3.0 公里')
   const contact = template.indexOf('class="contact row"')
   assert.ok(
     contact > 0 && contact < template.indexOf('<text class="caption">上车地点'),

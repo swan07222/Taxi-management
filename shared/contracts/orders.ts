@@ -92,6 +92,9 @@ export interface Detail extends Ticket {
   redispatched?: boolean
   // Passenger only, completed trips: masked contact with the driver works until then (lost items).
   contactUntil?: number
+  // Passenger only, completed trips with a driver: whether the driver can be blacklisted, and is.
+  blockable?: boolean
+  blocked?: boolean
 }
 export interface Offer {
   id: string
@@ -154,6 +157,22 @@ export interface DriverCenter {
   onlineMinutes: number
   rules: string[]
 }
+export interface FeedPost {
+  id: string
+  author: string
+  staff: boolean
+  content: string
+  createdAt: number
+  // Only on a driver's own posts.
+  status?: 'pending' | 'published' | 'rejected' | 'withdrawn'
+  reason?: string
+}
+export interface BlockedDriver {
+  id: string
+  name: string
+  plate: string
+  createdAt: number
+}
 export interface SharedTrip {
   status: Status
   pickup: string
@@ -175,8 +194,8 @@ export interface Application {
   plate: string
   model: string
   seats: number
-  photos: Photos
-  expiry: Expiry
+  photos?: Photos
+  expiry?: Expiry
   areaId?: string
 }
 // The applicant's own latest submission, to prefill the form after a rejection.
@@ -270,6 +289,15 @@ export interface Operations {
   // `before` as a bare number (strictly older than that createdAt) is still accepted from old clients.
   ratings: [{ before?: number | { createdAt: number; id: string } }, RatingView[]]
   driverStats: [Record<string, never>, DriverCenter]
+  // 黑名单: drivers this passenger never wants. A trip is the only way to name a driver to block.
+  // 动态: a feed of staff posts and driver posts staff have approved.
+  feed: [{ before?: { createdAt: number; id: string } }, { items: FeedPost[]; more: boolean }]
+  myPosts: [Record<string, never>, FeedPost[]]
+  postFeed: [{ content: string }, { submitted: true }]
+  withdrawPost: [{ id: string }, { withdrawn: true }]
+  blocklist: [Record<string, never>, BlockedDriver[]]
+  blockDriver: [{ id: string }, { blocked: true; driverId: string }]
+  unblockDriver: [{ driverId: string }, { removed: true }]
   share: [{ id: string }, { token: string }]
   shared: [{ token: string }, SharedTrip]
   sos: [

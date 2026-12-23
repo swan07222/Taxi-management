@@ -21,6 +21,8 @@ export function driverSide() {
   if (!simulator && (s.driver.online || s.driverOrder)) return true
   return preferredRole() === 'driver'
 }
+// When 客服 answers. Shown beside the hotline so nobody calls outside it.
+export const serviceHours = '9:00-17:00'
 function day(ms: number) {
   const d = new Date(ms + 8 * 3600000)
   return d.toISOString().slice(5, 16).replace('T', ' ')
@@ -36,6 +38,7 @@ Page({
     faq: [] as { q: string; a: string }[],
     open: -1,
     hotline: '',
+    serviceHours,
     tickets: [] as Record<string, unknown>[],
     // The FAQ still helps when only the complaint list fails, so that failure stays inside its section.
     ticketsError: '',

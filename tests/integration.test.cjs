@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 process.env.APP_ENV = 'dev'
 process.env.SMS_CODE_SECRET = 'fixture-secret-0123456789'
 const { route, sweep } = require('../backend/cloudfunctions/orders')
-const { distance } = require('../backend/cloudfunctions/orders/dispatch')
+const { distance } = require('../backend/cloudfunctions/orders/shared/dispatch')
 const Place = { name: '模拟上车点', latitude: 42, longitude: 129 }
 const driverPhone = '13900000000'
 const passengerPhone = '13800000000'
@@ -43,6 +43,7 @@ function fixture() {
     drivers: {},
     feedback: {},
     declines: {},
+    driverBlocks: {},
     ratings: {},
     tickets: {},
     alerts: {},
@@ -328,7 +329,7 @@ test('the test number 1234567890 binds with 123456 for several accounts, sends n
     await call('r3', 'login')
     await assert.rejects(call('r3', 'sendCode', { phone }), (e) => e.code === 'INVALID')
     Object.assign(process.env, { TEST_PHONE: '13312345678', TEST_CODE: '654321' })
-    const { isTestPhone } = require('../backend/cloudfunctions/orders/sms')
+    const { isTestPhone } = require('../backend/cloudfunctions/orders/account/sms')
     assert.equal(isTestPhone('13312345678'), false)
     delete process.env.APP_ENV
     assert.equal(isTestPhone('13312345678'), false)
@@ -505,7 +506,7 @@ test('timer resumes an interrupted deletion and stale workers cannot erase a new
   assert.ok(Object.values(tables.feedback).every((row) => !row.openid))
   await verify('p', driverPhone)
   await call('p', 'feedback', { content: 'new' })
-  await require('../backend/cloudfunctions/orders/deletion').finishDeletion(db, 'p', token)
+  await require('../backend/cloudfunctions/orders/account/deletion').finishDeletion(db, 'p', token)
   assert.equal(tables.feedback.feedback45.openid, 'p')
   assert.equal(tables.users.p.status, 'active')
 })
@@ -545,9 +546,89 @@ test('gateway requires explicit acceptance and invalidates undelivered challenge
   assert.equal(post.mock.callCount(), 2)
 })
 
+test('Tencent SMS signs the request, needs an Ok status and never logs the phone', async (t) => {
+  const { tencentAuthorization } = require('../backend/cloudfunctions/orders/account/sms')
+  // Expected value computed independently from Tencent's documented TC3-HMAC-SHA256 steps.
+  assert.equal(
+    tencentAuthorization('fixture-id', 'fixture-key', 1551113065, '{"a":1}'),
+    'TC3-HMAC-SHA256 Credential=fixture-id/2019-02-25/sms/tc3_request, SignedHeaders=content-type;host;x-tc-action, Signature=11e2227b2a771b4b965910f84bf6104235c64dc1677a9058a11d7c52cab68418',
+  )
+  const { db, call, tables } = fixture()
+  const settings = {
+    SMS_PROVIDER: 'tencent',
+    SMS_SECRET_ID: 'fixture-id',
+    SMS_SECRET_KEY: 'fixture-key',
+    SMS_SDK_APP_ID: '1400006666',
+    SMS_SIGN_NAME: '测试签名',
+    SMS_TEMPLATE_ID: '1110',
+  }
+  const saved = { ...process.env }
+  t.after(() => {
+    for (const key of Object.keys(settings)) {
+      if (saved[key] === undefined) delete process.env[key]
+      else process.env[key] = saved[key]
+    }
+  })
+  Object.assign(process.env, settings)
+  let sent
+  let reply = { SendStatusSet: [{ Code: 'Ok' }] }
+  const post = t.mock.method(global, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://sms.tencentcloudapi.com/')
+    const { headers, body } = options
+    assert.equal(headers['X-TC-Action'], 'SendSms')
+    assert.equal(headers['X-TC-Region'], 'ap-guangzhou')
+    assert.equal(
+      headers.Authorization,
+      tencentAuthorization('fixture-id', 'fixture-key', Number(headers['X-TC-Timestamp']), body),
+    )
+    sent = JSON.parse(body)
+    return Response.json({ Response: { ...reply, RequestId: 'r' } })
+  })
+  const logs = t.mock.method(console, 'error', () => {})
+  const request = (user, phone) =>
+    route(db, user, { action: 'sendCode', agreed: true, termsVersion: 'v1', phone })
+  await call('p', 'login')
+  await request('p', passengerPhone)
+  assert.deepEqual(sent, {
+    PhoneNumberSet: ['+86' + passengerPhone],
+    SmsSdkAppId: '1400006666',
+    SignName: '测试签名',
+    TemplateId: '1110',
+    TemplateParamSet: sent.TemplateParamSet,
+  })
+  await call('p', 'bindPhone', { phone: passengerPhone, code: sent.TemplateParamSet[0] })
+
+  await call('d', 'login')
+  const failures = [
+    [
+      { SendStatusSet: [{ Code: 'LimitExceeded.PhoneNumberDailyLimit', Message: driverPhone }] },
+      'LimitExceeded.PhoneNumberDailyLimit',
+    ],
+    [
+      { Error: { Code: 'AuthFailure.SignatureFailure', Message: driverPhone } },
+      'AuthFailure.SignatureFailure',
+    ],
+    [{ SendStatusSet: [] }, 'TencentSmsError'],
+  ]
+  for (const [answer, reason] of failures) {
+    reply = answer
+    await assert.rejects(request('d', driverPhone), { code: 'INTERNAL' })
+    assert.equal(tables.smsCodes.d.hash, undefined)
+    const line = logs.mock.calls.at(-1).arguments[0]
+    assert.equal(JSON.parse(line).reason, reason)
+    assert.equal(line.includes(driverPhone), false)
+    tables.smsCodes.d.sentAt -= 61000
+    for (const row of Object.values(tables.smsPhones)) row.sentAt -= 61000
+  }
+  const attempts = post.mock.callCount()
+  delete process.env.SMS_SIGN_NAME
+  await assert.rejects(request('d', driverPhone), { code: 'NOT_CONFIGURED' })
+  assert.equal(post.mock.callCount(), attempts)
+})
+
 test('admin exports preserve filters and order across concurrent inserts', async (t) => {
   const { db, tables } = fixture()
-  const { issue } = require('../backend/cloudfunctions/admin/policy')
+  const { issue } = require('../backend/cloudfunctions/admin/core/policy')
   const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
   const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
   const saved = process.env.ADMIN_TOKEN_SECRET
@@ -646,7 +727,7 @@ async function failedNotification(t) {
   wechat.openapi.subscribeMessage.send = send
   return { ...f, id }
 }
-const { retryNotifications } = require('../backend/cloudfunctions/orders/notifications')
+const { retryNotifications } = require('../backend/cloudfunctions/orders/notify/notifications')
 test('a failed notification retries once due, without repeating acceptance', async (t) => {
   const { db, id, tables, call, wechat, messages } = await failedNotification(t)
   const order = tables.orders[id]
@@ -689,7 +770,7 @@ test('notification retries stop after three attempts', async (t) => {
 
 test('only authorized staff can release a verified overdue reservation and audit it once', async (t) => {
   const { db, tables, call, verify, becomeDriver } = fixture()
-  const { issue } = require('../backend/cloudfunctions/admin/policy')
+  const { issue } = require('../backend/cloudfunctions/admin/core/policy')
   const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
   const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
   const saved = process.env.ADMIN_TOKEN_SECRET
@@ -741,7 +822,7 @@ test('only authorized staff can release a verified overdue reservation and audit
 
 test('cleanup respects batch boundaries and unrelated identities, and erases what the person wrote', async () => {
   const { db, tables } = fixture()
-  const { finishDeletion } = require('../backend/cloudfunctions/orders/deletion')
+  const { finishDeletion } = require('../backend/cloudfunctions/orders/account/deletion')
   tables.users.old = { status: 'deleting', token: 'first' }
   for (let i = 0; i < 41; i++) {
     const _id = String(i)
@@ -777,7 +858,7 @@ test('cleanup respects batch boundaries and unrelated identities, and erases wha
 })
 
 test('cleanup issues one parameterized update per nonempty batch', async () => {
-  const { repository } = require('../backend/cloudfunctions/orders/postgres.cjs')
+  const { repository } = require('../backend/cloudfunctions/orders/shared/postgres/index.cjs')
   const statements = []
   const repo = repository({ query: async (sql, params) => statements.push({ sql, params }) })
   const ids = Array.from({ length: 20 }, (_, i) => 'row-' + i)
@@ -797,7 +878,7 @@ test('cleanup issues one parameterized update per nonempty batch', async () => {
 
 // Staff login for the in-memory fixture. Returns a bearer header for handleAdmin.
 async function staffAuth(t, tables, staffRole = 'owner') {
-  const { issue } = require('../backend/cloudfunctions/admin/policy')
+  const { issue } = require('../backend/cloudfunctions/admin/core/policy')
   const bcrypt = require('../backend/cloudfunctions/admin/node_modules/bcryptjs')
   const saved = process.env.ADMIN_TOKEN_SECRET
   process.env.ADMIN_TOKEN_SECRET = 'local-unit-test-secret-never-used-on-cloud'
@@ -833,7 +914,7 @@ test('expired papers block going online and taking calls; reminders start 30 day
 test('drivers edit photo and tags at once; vehicle and paper changes wait for staff review', async (t) => {
   const { db, call, tables, becomeDriver } = fixture()
   const { handleAdmin } = require('../backend/cloudfunctions/admin/service')
-  const files = require('../backend/cloudfunctions/admin/files')
+  const files = require('../backend/cloudfunctions/admin/core/files')
   files.useResolver(async (ids) => Object.fromEntries(ids.map((id) => [id, 'https://tmp/' + id.slice(-12)])))
   await becomeDriver('d', driverPhone)
   const id = tables.users.d.applicationId
@@ -1229,8 +1310,8 @@ test('staff dispatch tools offer, extend and take back a call, and limited roles
 
 test('a running trip whose driver goes silent raises one alert and can be closed early', async (t) => {
   const { call, db, tables, verify, becomeDriver } = fixture()
-  const { watchTrips } = require('../backend/cloudfunctions/orders/trips')
-  const { transact } = require('../backend/cloudfunctions/orders/repository')
+  const { watchTrips } = require('../backend/cloudfunctions/orders/booking/trips')
+  const { transact } = require('../backend/cloudfunctions/orders/core/repository')
   await verify('p', passengerPhone)
   await becomeDriver('d', driverPhone)
   await call('d', 'duty', { online: true, location: Place })
@@ -1396,7 +1477,7 @@ test('regional rules include area 201 and announcements are targeted before choo
 
 test('a delayed acceptance cannot mark a failed arrival notification sent', async (t) => {
   const { db, tables } = fixture()
-  const { deliver } = require('../backend/cloudfunctions/orders/notifications')
+  const { deliver } = require('../backend/cloudfunctions/orders/notify/notifications')
   for (const key of ['ACCEPT', 'ARRIVE']) {
     process.env[key + '_TEMPLATE_ID'] = key
     process.env[key + '_TEMPLATE_FIELDS'] = '{"thing1":"pickup"}'
@@ -1488,7 +1569,7 @@ test('staff can reach row 21 across alerts, tickets and announcements despite ti
 test('a delayed erasure replay cannot delete a later registration', async () => {
   const { db, tables } = fixture()
   tables.users.r = { _id: 'r', createdAt: 300, status: 'active' }
-  const { deleteAccount } = require('../backend/cloudfunctions/orders/deletion')
+  const { deleteAccount } = require('../backend/cloudfunctions/orders/account/deletion')
   await deleteAccount(db, 'r', undefined, 200)
   assert.equal(tables.users.r.createdAt, 300)
 })

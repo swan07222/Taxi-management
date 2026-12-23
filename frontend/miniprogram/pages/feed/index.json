@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "动态",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "tab-dock": "/components/tab-dock/index"
+  }
+}

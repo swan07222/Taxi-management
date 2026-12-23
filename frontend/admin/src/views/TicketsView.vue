@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type Row } from '../api'
-import { columns, display, faults } from '../columns'
-import { confirmOnce, toFen, yuan } from '../confirm'
-import { usePagedList } from '../list'
-import { takeLookup, busy, run } from '../session'
-import RecordTable from './RecordTable.vue'
+import { api, type Row } from '../lib/api'
+import { columns, display, faults } from '../lib/columns'
+import { confirmOnce, toFen, yuan } from '../lib/confirm'
+import { usePagedList } from '../lib/list'
+import { takeLookup, busy, commit, run } from '../lib/session'
+import RecordTable from '../components/RecordTable.vue'
 
 // 工单: complaints and appeals from the Mini Program and tickets staff open from calls.
 // Open → assigned (处理中) → resolved with a judgment → closed.
@@ -51,18 +51,18 @@ function open(id: string) {
     if (!dialog.value?.open) dialog.value?.showModal()
   })
 }
-const act = (action: string, body: Record<string, unknown>, done: string) =>
-  run(async () => {
-    const id = detail.value!._id
+const act = (id: string, action: string, body: Record<string, unknown>, done: string) =>
+  commit(async () => {
     await api(action, { id, ...body })
     void MessagePlugin.success(done)
     await load(page.value)
     detail.value = await api<Detail>('ticketDetail', { id })
   })
 function assign() {
-  void act('assignTicket', {}, '已分派给我')
+  void act(detail.value!._id, 'assignTicket', {}, '已分派给我')
 }
 async function resolve() {
+  const id = detail.value!._id
   const appeal = detail.value?.kind === 'appeal'
   const body = appeal
     ? { overturn: judgment.overturn, resolution: judgment.resolution }
@@ -78,11 +78,13 @@ async function resolve() {
       : '维持原投诉结果'
     : `${faults[judgment.fault]}，补偿 ${judgment.compensation || 0} 元，扣 ${body.deduction} 分`
   if (!(await confirmOnce('确认处理结果：' + summary + '？', { confirmText: '确认处理' }))) return
-  void act('resolveTicket', body, '工单已处理')
+  void act(id, 'resolveTicket', body, '工单已处理')
 }
 async function close() {
+  const id = detail.value!._id
+  const note = closing.value
   if (!(await confirmOnce('关闭后不能再处理，确认关闭？', { danger: true, confirmText: '关闭工单' }))) return
-  void act('closeTicket', { note: closing.value }, '工单已关闭')
+  void act(id, 'closeTicket', { note }, '工单已关闭')
 }
 
 // Staff open a ticket for a phone call or a problem they found themselves.

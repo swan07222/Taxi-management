@@ -68,16 +68,18 @@ export function inside(p: Point, ring: Ring) {
   return hit
 }
 // Where a pickup belongs. A blocked zone wins over everything. When any city boundary is
-// configured, points outside all of them are out of service. Key areas refine the city.
+// configured, points outside all of them are out of service. A key area inside a city is returned
+// as `zone`: the call still belongs to the city, whose drivers and staff serve it.
 export function locate(p: Point, areas: Area[]) {
   const live = areas.filter((a) => a.enabled && validRing(a.polygon))
   const blocked = live.find((a) => a.kind === 'blocked' && inside(p, a.polygon))
-  if (blocked) return { allowed: false, area: blocked, reason: blocked.name + '暂不提供服务' }
+  if (blocked) return { allowed: false, area: blocked, zone: null, reason: blocked.name + '暂不提供服务' }
   const key = live.find((a) => a.kind === 'key' && inside(p, a.polygon))
   const cities = live.filter((a) => a.kind === 'city')
   const city = cities.find((a) => inside(p, a.polygon))
-  if (cities.length && !city) return { allowed: false, area: null, reason: '该地点不在服务范围内' }
-  return { allowed: true, area: key || city || null, reason: '' }
+  if (cities.length && !city)
+    return { allowed: false, area: null, zone: null, reason: '该地点不在服务范围内' }
+  return { allowed: true, area: city || key || null, zone: (city && key) || null, reason: '' }
 }
 export function dispatchRulesInput(input: unknown): DispatchRules | null {
   if (!input || typeof input !== 'object') return null
@@ -188,12 +190,13 @@ export const risk = {
   fatigueMinutes: 240,
   // Cancellations a driver may make in one China business day before staff are alerted.
   driverCancelsPerDay: 3,
+  // No report at all for this long ends a shift, so the next report starts a new one.
+  shiftGapMinutes: 20,
   // No location from the driver this long during a trip: staff are alerted and may close it.
   silentMinutes: 5,
   // Staff may close a trip early once the driver has been silent this long.
   closeSilentMinutes: 10,
 }
-export type AlertKind = 'detour' | 'longStop' | 'fatigue' | 'frequentCancel' | 'fareChange' | 'sos' | 'silent'
 export function stoppedSince(track: Track, now: number, radius = 50) {
   const last = track[track.length - 1]
   if (!last) return 0

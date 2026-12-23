@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ReadState } from '../read'
+import type { ReadState } from '../lib/read'
 defineProps<{ state: ReadState; label: string }>()
 defineEmits<{ retry: [] }>()
 </script>
