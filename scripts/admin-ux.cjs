@@ -203,6 +203,7 @@ async function main() {
     assert.ok(count('pendingCount') > n)
     fail.add('driverAreas')
     await go('drivers')
+    await loc('td.actions summary').click()
     await button('派单设置').click()
     await page.getByText(/区域加载失败/).waitFor()
     assert.ok(await button('保存').isDisabled())
@@ -213,7 +214,9 @@ async function main() {
     await page.getByText(/正在加载区域/).waitFor({ state: 'hidden' })
     assert.ok(await button('保存').isEnabled())
     await button('关闭').click()
+    // The first action is in the row; the rest open from 更多.
     const actions = loc('td.actions button')
+    const menu = loc('td.actions details')
     await actions.first().waitFor()
     assert.equal(await actions.count(), 5)
     for (const width of [320, 360, 375, 390, 414, 768, 860, 861, 1024, 1031, 1280, 1366]) {
@@ -222,6 +225,7 @@ async function main() {
         await loc('.driver-records').evaluate((el) => el.scrollWidth <= el.clientWidth),
         'Driver table overflow at ' + width,
       )
+      if (!(await menu.evaluate((el) => el.open))) await loc('td.actions summary').click()
       for (const action of await actions.all()) {
         await action.focus()
         assert.ok(
@@ -312,17 +316,22 @@ async function main() {
       fail.add('announcementAreas')
       await go('announcements')
       await page.getByText(/公告区域加载失败/).waitFor()
-      await loc('main input').first().fill('测试公告')
-      await loc('main textarea').fill('测试内容')
-      assert.ok(await button('发布').isDisabled())
+      // 动态 on the same page has a form of its own.
+      const form = loc('main form').filter({ hasText: '发布新公告' })
+      const publish = form.getByRole('button', { name: '发布', exact: true })
+      await form.locator('input').first().fill('测试公告')
+      await form.locator('textarea').fill('测试内容')
+      assert.ok(await publish.isDisabled())
       data.announcementAreas = { items: [{ _id: 'n', name: '北区' }], global: width === 1280 }
       fail.clear()
       await button('重试').click()
       await loc('option[value=n]').waitFor({ state: 'attached' })
-      assert.ok(await button('发布').isDisabled())
-      assert.equal(await loc('main option[value=""]').count(), width === 1280 ? 1 : 0)
-      await loc('main select').last().selectOption('n')
-      await button('发布').click()
+      assert.ok(await publish.isDisabled())
+      assert.equal(await form.locator('option[value=""]').count(), width === 1280 ? 1 : 0)
+      // Only an account for every area may post to everyone.
+      assert.equal(await page.getByRole('heading', { name: '发布动态' }).count(), width === 1280 ? 1 : 0)
+      await form.locator('select').last().selectOption('n')
+      await publish.click()
       assert.match(await loc('dialog[open]').innerText(), /全部用户.*测试公告[\s\S]*北区[\s\S]*长期有效/)
       await button('取消').click()
       assert.equal(count('saveAnnouncement'), 0)

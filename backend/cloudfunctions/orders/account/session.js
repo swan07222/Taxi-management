@@ -75,7 +75,15 @@ async function bindPhone(db, uid, input) {
       if (row) await repo.update('smsPhones', id, { boundTo: uid })
       else await repo.set('smsPhones', id, { boundTo: uid, count: 0, day: 0 })
     }
-    if (user) await repo.update('users', uid, { phone, sharedPhone: shared, ...terms })
+    if (user)
+      await repo.update('users', uid, {
+        phone,
+        sharedPhone: shared,
+        ...terms,
+        // Deleted while blocked and reinstated since: a new account, which a restored backup's list of
+        // deletions must not erase again.
+        ...(user.deletedAt ? { createdAt: now, deletedAt: null } : {}),
+      })
     else
       await repo.set('users', uid, {
         sharedPhone: shared,

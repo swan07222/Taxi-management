@@ -99,6 +99,15 @@ async function run(job) {
         manifest.stdout.includes('TABLE jdl deletionLog ')
       )
         throw Error('Restore pre-019 backups in isolation and migrate first')
+      // pg_restore cannot replace a table that a newer one refers to.
+      const live = await db.pool.query("SELECT tablename FROM pg_tables WHERE schemaname='jdl'")
+      const missing = live.rows
+        .map((row) => row.tablename)
+        .filter((name) => !manifest.stdout.includes('TABLE jdl ' + name + ' '))
+      if (missing.length)
+        throw Error(
+          'Backup predates the current schema (no ' + missing.join(', ') + '). Restore in isolation',
+        )
       tool('pg_restore', [
         '--clean',
         '--if-exists',

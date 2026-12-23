@@ -176,7 +176,7 @@ export function act(
     o = s.orders[0]
   if (!o || o.id !== id || !active(o)) fail('订单已结束', 'STATE_CHANGED')
   const role = s.role === 'driver' ? s.driver : null
-  // The demo has no real GPS, so 已到达 is taken at the pickup instead of checking the distance.
+  // One phone plays both sides, so 已到达 is taken at the pickup instead of checking the distance.
   const driver = role && event === 'arrive' ? { ...role, place: o.pickup } : role
   const now = Date.now()
   let next = change(o, event, driver ? driver.id : passenger, driver, now, radius, reason)

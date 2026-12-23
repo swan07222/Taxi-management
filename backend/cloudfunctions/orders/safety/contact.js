@@ -18,6 +18,8 @@ async function parties(repo, uid, id, now = Date.now()) {
   check(order && (active(order) || recent) && order.driverId, '订单已结束', 'STATE_CHANGED')
   const driver = await repo.read('drivers', order.driverId)
   check(passenger || driver?.boundOpenid === uid, '无权执行该操作')
+  // A deleted account keeps a placeholder instead of a phone number.
+  check(driver && driver.status !== 'deleted', '司机已注销，请联系客服', 'STATE_CHANGED')
   return { order, driver, passenger }
 }
 // Bind outside the transaction. A unique claim belongs to just one assignment.

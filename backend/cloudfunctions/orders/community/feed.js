@@ -61,9 +61,10 @@ async function myPosts(db, uid) {
 async function postFeed(db, uid, { content }) {
   const text = typeof content === 'string' ? content.trim() : ''
   check(text.length > 0 && text.length <= maxContent, '请输入 1 至 500 字的内容', 'INVALID')
-  const user = await member(db, uid)
-  const driver = await driverFor(db, uid, user)
   await transact(db, async (repo, now) => {
+    // Locks the account, so posts sent at the same moment are counted one after another.
+    const user = await member(repo, uid)
+    const driver = await driverFor(repo, uid, user)
     const mine = await repo.find(
       'feedPosts',
       { driverId: driver._id },

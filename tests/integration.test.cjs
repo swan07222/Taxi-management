@@ -89,6 +89,10 @@ function fixture() {
       lt: (x) => (y) => y < x,
       gte: (x) => (y) => y >= x,
       lte: (x) => (y) => y <= x,
+      before:
+        ({ createdAt, id }) =>
+        (row) =>
+          row.createdAt < createdAt || (row.createdAt === createdAt && row._id < id),
       gt: (x) => (y) => y > x,
       in: (values) => (y) => values.includes(y),
       contains: (text) => (y) => typeof y === 'string' && y.includes(text),
@@ -97,6 +101,7 @@ function fixture() {
     runTransaction: async (fn) => fn(db),
     read: async (t, id) => structuredClone(tables[t][id] || null),
     advisory: async () => undefined,
+    eraseDriverPosts: async () => {},
     async eraseDriverSos(driverId, uid) {
       assert.equal(tables.drivers[driverId].boundOpenid, uid)
     },
@@ -431,6 +436,13 @@ test('account deletion erases personal data, waits for active trips and cannot l
   assert.equal(tables.users.b.status, 'blocked')
   assert.equal(tables.users.b.phone, '')
   await assert.rejects(call('b', 'sendCode', { phone: '13700000000' }))
+  // Reinstated by staff and bound again, it counts as a new account: a restore replays old deletions only
+  // on accounts created before them.
+  const deletedAt = tables.users.b.deletedAt
+  tables.users.b.status = 'active'
+  await verify('b', '13600000077')
+  assert.ok(tables.users.b.createdAt >= deletedAt)
+  assert.equal(tables.users.b.deletedAt, null)
 })
 
 test('history cursor survives new calls, equal timestamps and other passengers', async () => {

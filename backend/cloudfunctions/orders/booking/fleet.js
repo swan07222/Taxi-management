@@ -12,7 +12,7 @@ const { announcementFor } = require('../account/session')
 const { offerRules, rulesAt, dispatchRules } = require('../core/config')
 const { record, fatigue, ruleOf, shiftEnded } = require('./trips')
 const { dispatchTransaction } = require('../notify/notifications')
-const { release } = require('./assign')
+const { release, lockHeld } = require('./assign')
 
 function presenceUpdate(driver, point, now, toPoint, force = false) {
   const changes = {}
@@ -33,6 +33,7 @@ async function duty(db, uid, { online, location }, cloud = undefined) {
   return dispatchTransaction(db, cloud, async (repo, now) => {
     const user = await repo.read('users', uid)
     if (!user?.driverId && !online) return {}
+    if (!online) await lockHeld(repo, user.driverId)
     const driver = await driverFor(repo, uid, user)
     check(!driver.activeOrderId && !user.activeOrderId, '请先完成当前订单', 'ACTIVE_ORDER')
     if (online) requireTerms(user)
@@ -184,7 +185,9 @@ function coordinates(point) {
 async function pause(db, uid, { paused }, cloud = undefined) {
   check(typeof paused === 'boolean', '参数不正确', 'INVALID')
   return dispatchTransaction(db, cloud, async (repo, now) => {
-    const d = await driverFor(repo, uid, await repo.read('users', uid))
+    const user = await repo.read('users', uid)
+    if (paused) await lockHeld(repo, user?.driverId)
+    const d = await driverFor(repo, uid, user)
     check(d.online, '请先开始接单', 'STATE_CHANGED')
     check(!d.activeOrderId, '请先完成当前订单', 'ACTIVE_ORDER')
     if (!paused) requirePapers(d, now)

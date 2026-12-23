@@ -178,6 +178,8 @@ async function resetPassword(tx, input, admin, mine) {
   const target = await tx.read('admins', id)
   requireValue(target, '账号不存在')
   requireWithin(admin, mine, target.staffRole, await grantOf(tx, target.staffRole))
+  // Whoever sets the password can sign in as the account, so it must not hold more than the caller.
+  if (target.canResolveOrders && !admin.canResolveOrders && !isOwner(admin)) throw deny()
   await tx.update('admins', id, {
     passwordHash: await hashPassword(input.password),
     sessionVersion: (target.sessionVersion ?? 0) + 1,
@@ -215,6 +217,8 @@ async function saveRole(tx, input, admin, mine) {
     requireValue(await tx.read('areas', area), '区域不存在')
   }
   const existing = await tx.read('staffRoles', id)
+  // A new role must not silently replace one that people already hold.
+  requireValue(!input.create || !(existing || Object.hasOwn(builtin, id)), '角色编号已存在')
   const permissions = [...new Set(input.permissions)]
   // Both what the role holds now and what it would hold must be within the caller's own.
   if (existing || Object.hasOwn(builtin, id)) requireWithin(admin, mine, id, await grantOf(tx, id))

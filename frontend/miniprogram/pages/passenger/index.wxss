@@ -150,7 +150,8 @@
 .search-icon { width: 52px; height: 52px; background: var(--action); border-radius: 18px; margin: 0 auto 12px; }
 .caption { font-size: calc(var(--fs-s) - 1px); margin-top: 5px; }
 .search-radar { width: min(80vw, 38vh, 288px); height: min(80vw, 38vh, 288px); }
-.radar-here { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; z-index: 1; }
+/* The pickup, with its tip at the centre the map is focused on. */
+.radar-here { position: absolute; left: 50%; top: 50%; width: 24px; height: 30px; margin: -30px 0 0 -12px; z-index: 1; }
 .radar-here image { width: 100%; height: 100%; }
 .search-radar .ring { inset: 0; border: 3px solid #efbc09; background: rgba(255,205,20,.16); opacity: 0; animation: ripple 2.4s ease-out infinite; }
 .search-radar .ring-2 { animation-delay: .8s; }
@@ -472,7 +473,7 @@
 .elder-call.button-hover {
   background: var(--action-down);
 }
-.elder-call[disabled] {
+.elder-call[disabled]:not([type]) {
   background: var(--disabled);
   box-shadow: none;
 }

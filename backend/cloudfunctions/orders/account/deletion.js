@@ -110,6 +110,7 @@ async function deleteAccount(db, uid, storage = undefined, replayAt = undefined)
       if (await repo.read('driverPresence', driverId)) await repo.remove('driverPresence', driverId)
       if (driver) {
         await repo.eraseDriverSos(driverId, uid)
+        await repo.eraseDriverPosts(driverId)
         // repo.set keeps columns it is not given, so name every personal column explicitly.
         await repo.set('drivers', driverId, {
           status: 'deleted',

@@ -73,12 +73,13 @@ async function toggle(row: Row) {
     await load(page.value)
   })
 }
+const ended = (row: Row) => !!row.expiresAt && Number(row.expiresAt) <= Date.now()
 const areaName = (id: unknown) =>
   areas.value.find((a) => a._id === id)?.name || (id ? String(id) : '全部区域')
 </script>
 <template>
   <header><h1>公告与动态</h1></header>
-  <FeedPanel />
+  <FeedPanel :limited="state === 'ready' && !globalAllowed" />
   <form class="card settings" @submit.prevent="publish">
     <h2>发布新公告</h2>
     <fieldset class="edit-fields" :disabled="busy">
@@ -127,10 +128,15 @@ const areaName = (id: unknown) =>
           <td data-label="对象">{{ audiences[row.audience as keyof typeof audiences] }}</td>
           <td data-label="区域">{{ areaName(row.areaId) }}</td>
           <td data-label="截止">{{ display(row, 'expiresAt') }}</td>
-          <td data-label="状态">{{ row.active ? '展示中' : '已撤下' }}</td>
+          <td data-label="状态">{{ !row.active ? '已撤下' : ended(row) ? '已过期' : '展示中' }}</td>
           <td class="actions">
             <span v-if="row.retired">已归档</span
-            ><button v-else :class="{ danger: row.active }" :disabled="busy" @click="toggle(row)">
+            ><button
+              v-else
+              :class="{ danger: row.active }"
+              :disabled="busy || (!row.active && ended(row))"
+              @click="toggle(row)"
+            >
               {{ row.active ? '撤下' : '重新发布' }}
             </button>
           </td>

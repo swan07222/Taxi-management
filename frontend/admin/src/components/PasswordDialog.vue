@@ -26,7 +26,12 @@ function save() {
 defineExpose({ open })
 </script>
 <template>
-  <dialog ref="dialog" @cancel="required && $event.preventDefault()">
+  <!-- Browsers close a dialog on a second Esc even when the first was refused. -->
+  <dialog
+    ref="dialog"
+    @cancel="required && $event.preventDefault()"
+    @close="required && mustChangePassword && dialog?.showModal()"
+  >
     <header>
       <h2>{{ required ? '请先设置新密码' : '修改密码' }}</h2>
       <button v-if="!required" @click="dialog?.close()">关闭</button>

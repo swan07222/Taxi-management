@@ -35,6 +35,26 @@ const fields = {
   feedback: ['_id', 'createdAt', 'content', 'handled'],
   adminLogs: ['_id', 'createdAt', 'adminId', 'action', 'target', 'detail'],
 }
+// Counting a long order history costs more than reading the page. Orders arrive all the time, so a
+// total a few seconds old is as good; turning pages reuses it for longer. One per filter and scope.
+const firstPageMs = 10000
+const laterPageMs = 60000
+const maxTotals = 200
+const totals = new WeakMap()
+function orderTotal(db, query, key, now, later) {
+  if (!totals.has(db)) totals.set(db, new Map())
+  const cache = totals.get(db)
+  const known = cache.get(key)
+  if (known && now - known.at < (later ? laterPageMs : firstPageMs)) return known.promise
+  const promise = db.count('orders', query)
+  cache.delete(key)
+  cache.set(key, { at: now, promise })
+  if (cache.size > maxTotals) cache.delete(cache.keys().next().value)
+  promise.catch(() => {
+    if (cache.get(key)?.promise === promise) cache.delete(key)
+  })
+  return promise
+}
 /** @param {unknown} keyword */
 function keywordQuery(keyword) {
   const k = value(keyword, 30).replace(/\s+/g, '')
@@ -212,7 +232,16 @@ async function list(db, adminId, { action, filter = {}, offset = 0, before }, no
     }
   })
   // Pages counted by offset know their total; the 证件到期 scan and export pages do not.
-  const total = expiring || exporting ? undefined : await db.count(table, query)
+  let total
+  if (table === 'orders' && !exporting)
+    total = await orderTotal(
+      db,
+      query,
+      JSON.stringify([filter, [...scope].sort()]),
+      now,
+      !!before || offset > 0,
+    )
+  else if (!expiring && !exporting) total = await db.count(table, query)
   return { items, more: data.length === limit, ...(total === undefined ? {} : { total }) }
 }
 

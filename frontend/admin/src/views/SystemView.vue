@@ -37,14 +37,16 @@ function show(next: typeof tab.value) {
 onMounted(() => show('dictionary'))
 
 function saveEntry(e: Entry & { text: string }) {
-  const items = e.text
+  const entered = e.text
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
+  const items = [...new Set(entered)]
   void run(async () => {
     await api('saveDictionary', { id: e._id, items })
     void MessagePlugin.success(items.length ? '已保存' : '已恢复默认选项')
-    await loaders.dictionary()
+    // Only this list: reloading all of them would drop unsaved edits in the others.
+    Object.assign(e, { items, text: items.join('\n') })
   })
 }
 

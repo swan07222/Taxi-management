@@ -1,15 +1,19 @@
-import { deadline, request, simulator } from './api'
+import { codeOf, deadline, request, simulator } from './api'
 import { config } from '../config'
 import { Place, distance } from '../shared/domain/dispatch'
 
+// Always the device's own position, in the demo as well. A failure is reported, never replaced by a sample.
 export async function position(driver = false): Promise<Place> {
-  if (simulator) return driver ? simulator.driverLocation() : simulator.places[0]
-  const p = await deadline(wx.getLocation({ type: 'gcj02' }), 12000)
-  return { latitude: p.latitude, longitude: p.longitude, name: '当前位置' }
+  const p = await deadline(wx.getLocation({ type: 'gcj02' }), 12000).catch((error) => {
+    // No fix in time is a location problem. The code for a lost connection would hide the location help.
+    throw codeOf(error) === 'NETWORK' ? Error('定位超时，请到开阔处重试') : error
+  })
+  const here = { latitude: p.latitude, longitude: p.longitude, name: '当前位置' }
+  simulator?.located(here, driver)
+  return here
 }
 // A failed GPS fix alone doesn't mean WeChat permission was denied.
 export async function locationDenied(): Promise<boolean> {
-  if (simulator) return false
   try {
     const { authSetting } = await deadline(wx.getSetting({}), 2000)
     return authSetting['scope.userLocation'] === false
@@ -34,17 +38,9 @@ export async function address(onFix: (p: Place) => void): Promise<Place> {
   onFix(point)
   return resolveAddress(point)
 }
-// Search for a place. The simulator offers its sample places instead of the map picker.
-export async function choose(kind: 'pickup' | 'destination' = 'pickup'): Promise<Place> {
-  if (simulator) {
-    const list = simulator.places.slice(0, 6)
-    const { tapIndex } = await wx.showActionSheet({
-      alertText: kind === 'pickup' ? '选择上车地点' : '选择目的地',
-      itemList: list.map((p) => p.name),
-    })
-    return list[tapIndex]
-  }
-  const p = await wx.chooseLocation({})
+// Search for a place on the map, starting around `near` instead of the device when given.
+export async function choose(near?: { latitude: number; longitude: number } | null): Promise<Place> {
+  const p = await wx.chooseLocation(near ? { latitude: near.latitude, longitude: near.longitude } : {})
   // A dropped pin can come back with neither a name nor an address.
   const name = (p.name || p.address || '').trim() || '地图选点'
   return { name: name.slice(0, 120), latitude: p.latitude, longitude: p.longitude }
@@ -78,10 +74,11 @@ export class DutyTracker {
   private timer?: number
   private moving?: (p: WechatMiniprogram.OnLocationChangeListenerResult) => void
   async start(failed: (e: unknown) => void, reported: (point: Place) => void) {
-    if (simulator || this.timer !== undefined) return
+    if (this.timer !== undefined) return
     const generation = ++this.generation
     this.requested = generation
     let background = false
+    let streaming = true
     if (config.background) {
       try {
         await wx.startLocationUpdateBackground({ type: 'gcj02' })
@@ -90,9 +87,17 @@ export class DutyTracker {
         if (generation !== this.generation) return
         await wx.startLocationUpdate({ type: 'gcj02' })
       }
-    } else await wx.startLocationUpdate({ type: 'gcj02' })
+    } else {
+      try {
+        await wx.startLocationUpdate({ type: 'gcj02' })
+      } catch (error) {
+        // The demo also runs before WeChat grants continuous updates: take single fixes instead.
+        if (!simulator) throw error
+        streaming = false
+      }
+    }
     if (generation !== this.generation) {
-      if (this.timer === undefined && this.requested === generation) wx.stopLocationUpdate({})
+      if (streaming && this.timer === undefined && this.requested === generation) wx.stopLocationUpdate({})
       return
     }
     this.background = background
@@ -151,7 +156,8 @@ export class DutyTracker {
         if (this.hold === 'alert') this.stop()
         else failed(e)
       })
-    wx.onLocationChange(this.moving)
+    if (streaming) wx.onLocationChange(this.moving)
+    else this.moving = undefined
     this.timer = setInterval(report, 5000)
     await send()
   }
@@ -171,9 +177,11 @@ export class DutyTracker {
     if (this.timer !== undefined) {
       clearInterval(this.timer)
       this.timer = undefined
-      if (this.moving) wx.offLocationChange(this.moving)
+      if (this.moving) {
+        wx.offLocationChange(this.moving)
+        wx.stopLocationUpdate({})
+      }
       this.moving = undefined
-      wx.stopLocationUpdate({})
     }
     this.latest = null
     this.last = null

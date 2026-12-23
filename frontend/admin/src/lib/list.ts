@@ -15,6 +15,8 @@ export function usePagedList(area: Area, filter: () => Record<string, string> = 
   // Publish the filter only alongside rows successfully returned for it.
   const resultFilter = ref<Record<string, string>>()
   async function load(next = 0, query = { ...filter() }) {
+    // Cursors belong to the filter they were read with: a retry after a failed filter change starts over.
+    if (resultFilter.value && JSON.stringify(query) !== JSON.stringify(resultFilter.value)) next = 0
     const before = next ? cursors[next] : undefined
     failed.value = false
     let list: List

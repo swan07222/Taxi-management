@@ -54,7 +54,7 @@ function versionLabel() {
   return envVersion === 'develop' ? '开发版' : '体验版'
 }
 const passengerHelp = [
-  { title: '在哪里上车？', text: '拖动地图对准上车点，也可以点「更改」搜索地点。目的地可不填。' },
+  { title: '在哪里上车？', text: '拖动地图对准上车点，也可以点「上车地点」搜索。目的地可不填。' },
   { title: '如何联系司机？', text: '接单后点「联系司机」。上车前请核对车牌号。' },
   { title: '一直没有司机接单怎么办？', text: '本次叫车超时后可更改上车点或重新叫车。' },
   {

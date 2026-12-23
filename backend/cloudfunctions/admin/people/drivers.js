@@ -159,7 +159,9 @@ async function changeStatus(tx, { id, action, enabled, reason: note }, _admin, r
 async function driverRules(tx, { id, dispatchEnabled, areaId }, _admin, role) {
   requireValue(typeof dispatchEnabled === 'boolean')
   const record = await tx.read('drivers', id)
-  requireValue(record && ['active', 'disabled'].includes(record.status), '司机不存在')
+  // A banned driver can still be moved, or their area could never be removed.
+  requireValue(record && ['active', 'disabled', 'banned'].includes(record.status), '司机不存在')
+  requireValue(record.status !== 'banned' || !dispatchEnabled, '司机已封禁，不能开启接单')
   inScope(role, record.areaId)
   const area = areaId ? value(areaId, 100) : ''
   // A limited role can move a driver only between its own areas, never to 不限区域.

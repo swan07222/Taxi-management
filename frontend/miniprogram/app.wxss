@@ -104,8 +104,12 @@ button::after {
 }
 .button-hover {
   background: var(--pressed);
+  /* WeChat darkens pressed text, which disappears at night. */
+  color: inherit;
 }
-button[disabled] {
+/* :not([type]) outranks WeChat's own near-white disabled button. */
+button[disabled]:not([type]) {
+  background: transparent;
   color: var(--disabled-ink);
 }
 .row,
@@ -214,7 +218,7 @@ button[disabled] {
   font-size: var(--fs-l);
   font-weight: 750;
 }
-.btn[disabled] {
+.btn[disabled]:not([type]) {
   background: var(--disabled);
   color: var(--disabled-ink);
 }
@@ -306,7 +310,7 @@ button[disabled] {
   background: var(--action);
   box-shadow: 0 0 0 6px var(--surface), 0 8px 22px rgba(236,181,0,.26);
 }
-.orb[disabled] { background: var(--disabled); box-shadow: none; }
+.orb[disabled]:not([type]) { background: var(--disabled); box-shadow: none; }
 .grip { width: 39px; height: 4px; background: var(--line); margin: 0 auto 12px; border-radius: 4px; }
 .radar {
   position: absolute;

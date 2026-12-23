@@ -82,9 +82,10 @@ export function pageStyle(dark = isDark()) {
   return [typeScale(), themeVars(dark)].filter(Boolean).join(';')
 }
 // Keep the native status bar and overscroll area in sync with the day and night headers.
-export function paintChrome(dark: boolean) {
+// WeChat's map stays light at night: `overLight` keeps the clock and menu button dark above it.
+export function paintChrome(dark: boolean, overLight = false) {
   const backgroundColor = dark ? '#1a1a1d' : '#ffffff'
-  wx.setNavigationBarColor?.({ frontColor: dark ? '#ffffff' : '#000000', backgroundColor })
+  wx.setNavigationBarColor?.({ frontColor: dark && !overLight ? '#ffffff' : '#000000', backgroundColor })
   wx.setBackgroundColor?.({
     backgroundColor: dark ? '#0c0c0e' : '#f4f6f9',
     backgroundColorTop: backgroundColor,

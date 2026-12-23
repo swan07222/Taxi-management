@@ -26,7 +26,7 @@ import {
   maxExtraTotal,
   driverExtras,
 } from '../shared/domain/fare'
-import type { Order } from '../shared/domain/dispatch'
+import type { Order, Place } from '../shared/domain/dispatch'
 import {
   ratingInput,
   scoreRules,
@@ -118,11 +118,14 @@ function execute(input: Command): unknown {
       }
     }
     case 'availability':
-      return { available: eligible(d, input.location, radius) ? 1 : 0 }
+      beside(input.location)
+      // A resting driver is off the nearby list, the same as on the server.
+      return { available: !s.paused && eligible(load().driver, input.location, radius) ? 1 : 0 }
     case 'reverse': {
       const nearest = [...places].sort((a, b) => distance(a, input.location) - distance(b, input.location))[0]
       // Outside the small fixture set, ask for a named stop instead of inventing an address.
-      return { address: distance(nearest, input.location) <= 35 ? nearest.name : '' }
+      if (distance(nearest, input.location) <= 35) return { address: nearest.name }
+      return { address: here && distance(here, input.location) <= 35 ? here.name : '' }
     }
     case 'sendCode':
       if (!validPhone(input.phone)) fail('请输入正确的手机号', 'INVALID')
@@ -231,6 +234,7 @@ function execute(input: Command): unknown {
       save({ ...s, paused: input.paused })
       return { paused: input.paused }
     case 'report':
+      located(input.location, true)
       return {}
     case 'nearby':
       return offers(s).map((o) => ({
@@ -514,6 +518,25 @@ function execute(input: Command): unknown {
       return { deleted: true }
   }
 }
+// Where the phone last was. Without the map helper that point is only called 当前位置.
+let here: Place | null = null
+function located(point: Place, driver: boolean) {
+  here = point
+  if (!driver) return beside(point)
+  const s = load()
+  // One phone plays both sides: a call booked elsewhere keeps its driver nearby until it is over.
+  const call = s.orders.find((o) => o.status === 'pending')
+  if (call && distance(point, call.pickup) > radius) return beside(call.pickup)
+  s.driver.place = point
+  save(s)
+}
+// Keeps the idle demo driver close enough to be offered a call from this point.
+function beside(point: { latitude: number; longitude: number }) {
+  const s = load()
+  if (s.driver.activeId || distance(s.driver.place, { ...point, name: '' }) <= radius) return
+  s.driver.place = { ...s.driver.place, latitude: point.latitude + 0.004, longitude: point.longitude }
+  save(s)
+}
 // Demo stand-in for the live offer feed: notices when the set of open demo calls changes.
 function watchOffers(changed: () => void) {
   let last = offers(load())
@@ -530,12 +553,38 @@ function watchOffers(changed: () => void) {
   }, 2000)
   return () => clearInterval(timer)
 }
+// scripts/map-helper.cjs answers with real addresses and road routes on this computer. Without it, or on
+// a phone, the demo's own answers stand.
+const helper = 'http://127.0.0.1:8788/'
+const helperRetryMs = 15000
+let helperDownUntil = 0
+function mapped(action: 'reverse' | 'route', data: object): Promise<unknown> {
+  // Developer Tools, or a preview opened in WeChat for Windows or Mac.
+  const computer = ['devtools', 'windows', 'mac'].includes(wx.getDeviceInfo?.().platform)
+  if (!computer || Date.now() < helperDownUntil) return Promise.resolve(null)
+  return new Promise((resolve) =>
+    wx.request({
+      url: helper + action,
+      method: 'POST',
+      header: { 'x-map-helper': '1' },
+      data,
+      timeout: 5000,
+      success: ({ statusCode, data }) => resolve(statusCode === 200 ? data : null),
+      fail: () => {
+        helperDownUntil = Date.now() + helperRetryMs
+        resolve(null)
+      },
+    }),
+  )
+}
 export const local = {
-  request: (async (action, input) => execute({ ...input, action } as Command)) as Request,
+  request: (async (action, input) => {
+    const real = action === 'reverse' || action === 'route' ? await mapped(action, input) : null
+    return real || execute({ ...input, action } as Command)
+  }) as Request,
   watchOffers,
-  places,
   role: () => load().role,
   changeRole: (role: Role) => save({ ...load(), role }),
   reset,
-  driverLocation: () => load().driver.place,
+  located,
 }

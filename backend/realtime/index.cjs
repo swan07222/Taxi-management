@@ -133,8 +133,12 @@ function gateway(secret, claim, ready = () => true) {
   }
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy())
-    const reject = () => socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
-    if (!available()) return socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
+    // Sockets here are half-open: end() alone waits forever for a client that never closes its side,
+    // and one such client would also keep the server from shutting down.
+    const refuse = (status) =>
+      socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\n\r\n', () => socket.destroy())
+    const reject = () => refuse('401 Unauthorized')
+    if (!available()) return refuse('503 Service Unavailable')
     try {
       const ticket = readTicket(req, secret)
       if (!ticket) return reject()

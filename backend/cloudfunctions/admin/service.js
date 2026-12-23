@@ -41,7 +41,7 @@ const readers = {
   hotSpots: (db, _input, role) => rules.hotSpots(db, Date.now(), role.scope),
   announcementAreas: areaOptions,
   announcements: (db, input) => content.announcements(db, input),
-  feedPosts: (db, input) => content.feedPosts(db, input),
+  feedPosts: (db, input, role) => content.feedPosts(db, input, role),
   dictionary: (db) => system.dictionary(db),
   versions: (db, input) => system.versions(db, input),
   jobs: (db, input) => system.jobs(db, input),
@@ -71,7 +71,9 @@ async function pendingCount(db, role, includeIds) {
   // The console asks every few seconds: count side by side rather than one after another.
   const [posts, pending, alerts, sos] = await Promise.all([
     // Driver posts waiting for review (公告与动态). Only the current console asks with includeIds.
-    includeIds && can('announcements') ? db.count('feedPosts', { status: 'pending' }) : undefined,
+    includeIds && can('announcements')
+      ? content.feedQuery(db, role, { status: 'pending' }).then((query) => db.count('feedPosts', query))
+      : undefined,
     can('applications') ? db.count('drivers', scoped(db, role, { status: 'pending' }, 'drivers')) : 0,
     can('alerts') ? db.count('alerts', open()) : 0,
     can('alerts') ? db.count('alerts', open('sos')) : 0,

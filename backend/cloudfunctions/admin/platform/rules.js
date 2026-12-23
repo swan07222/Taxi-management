@@ -92,6 +92,16 @@ async function removeArea(tx, input, _admin, role) {
   await tx.advisory('area:' + id)
   const row = await tx.read('areas', id)
   requireValue(row, '区域不存在')
+  // A rejected applicant chooses an area again when applying again, and staff cannot move them.
+  const rejected = await tx.find(
+    'drivers',
+    { areaId: id, status: 'rejected' },
+    { fields: ['_id'], limit: null },
+  )
+  for (const { _id } of rejected) {
+    const driver = await tx.read('drivers', _id)
+    if (driver?.status === 'rejected' && driver.areaId === id) await tx.update('drivers', _id, { areaId: '' })
+  }
   // Drivers and staff roles refer to areas by id with no foreign key; keep those links valid.
   requireValue(
     !(await tx.find('drivers', { areaId: id }, { fields: ['_id'], limit: 1 })).length,

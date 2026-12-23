@@ -29,6 +29,8 @@ const view = (p: FeedPost) => ({
   initial: p.author.slice(0, 1),
   canWithdraw: p.status === 'pending' || p.status === 'published',
 })
+// Bumped by every reload, so an older page that arrives late cannot overwrite the new list.
+let generation = 0
 Page({
   data: {
     font: pageStyle(),
@@ -59,25 +61,29 @@ Page({
     void this.load().finally(() => wx.stopPullDownRefresh())
   },
   async load() {
+    const current = ++generation
     this.setData({ error: '' })
     try {
       const [feed, mine] = await Promise.all([
         request('feed', {}),
         this.data.driver ? request('myPosts', {}) : Promise.resolve([] as FeedPost[]),
       ])
+      if (current !== generation) return
       this.setData({ ready: true, items: feed.items.map(view), more: feed.more, mine: mine.map(view) })
       if (feed.items.length) markSeen(feed.items[0].createdAt)
     } catch (e) {
-      this.setData({ error: message(e) })
+      if (current === generation) this.setData({ error: message(e) })
     }
   },
   async loadMore() {
     const { items, more, loadingMore } = this.data
     const last = items[items.length - 1]
     if (!more || loadingMore || !last) return
+    const current = generation
     this.setData({ loadingMore: true })
     try {
       const feed = await request('feed', { before: { createdAt: last.createdAt, id: last.id } })
+      if (current !== generation) return
       this.setData({ items: items.concat(feed.items.map(view)), more: feed.more })
     } catch (e) {
       toast(message(e))

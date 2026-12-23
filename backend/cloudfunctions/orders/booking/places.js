@@ -81,4 +81,4 @@ async function route(db, uid, input) {
     return straight
   }
 }
-module.exports = { spots, route }
+module.exports = { spots, route, directions, routeLimitMeters }

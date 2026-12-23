@@ -81,7 +81,7 @@ const load = () =>
     }
   })
 function refresh() {
-  if (!document.hidden) void load()
+  if (!document.hidden && can('dashboard')) void load()
 }
 let timer: number
 onMounted(() => {

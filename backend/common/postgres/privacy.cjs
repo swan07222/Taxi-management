@@ -39,6 +39,13 @@ module.exports = function privacy(run) {
         [driverId, uid],
       )
     },
+    // The driver row outlives the account, so its 动态 posts are taken down and blanked here.
+    async eraseDriverPosts(driverId) {
+      await run(
+        `UPDATE jdl."feedPosts" SET status='withdrawn', content='已注销', reason='' WHERE "driverId"=$1`,
+        [driverId],
+      )
+    },
     // Keep the ownership predicate even though the deleting account is locked.
     async anonymize(name, ids, uid) {
       if (!ids.length) return

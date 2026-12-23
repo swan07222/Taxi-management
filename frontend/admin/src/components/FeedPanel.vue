@@ -15,6 +15,8 @@ const states = { pending: '待审核', published: '展示中', rejected: '已拒
 const { items, more, page, failed, total, reload, load } = usePagedList('feedPosts', () => ({
   status: status.value,
 }))
+// A role limited to some areas reviews its own drivers' posts but cannot post to everyone.
+defineProps<{ limited?: boolean }>()
 onMounted(() => void reload(0))
 watch(status, () => void reload(0))
 const content = ref('')
@@ -93,7 +95,7 @@ async function decide(row: Row, decision: 'approve' | 'reject' | 'remove') {
     </table>
     <Pager :page="page" :more="more" :empty="!items.length" :failed="failed" :total="total" @go="reload" />
   </section>
-  <form class="card settings" @submit.prevent="publish">
+  <form v-if="!limited" class="card settings" @submit.prevent="publish">
     <h2>发布动态</h2>
     <fieldset class="edit-fields" :disabled="busy">
       <label>内容<textarea v-model.trim="content" required maxlength="500" /></label>

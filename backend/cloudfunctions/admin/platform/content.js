@@ -2,7 +2,7 @@
 // Announcements and the 动态 feed.
 const { byIds } = require('../shared/records.cjs')
 const { requireValue, value } = require('../core/policy')
-const { inScope } = require('../core/operations')
+const { inScope, scoped, limited, requireUnlimited } = require('../core/operations')
 const { pageOf } = require('../core/pagination')
 
 // Announcements target passengers, drivers or both, optionally one area. The newest active one
@@ -17,6 +17,10 @@ async function saveAnnouncement(tx, input, admin, role) {
     requireValue(row && !row.retired, '公告不存在或已归档')
     inScope(role, row.areaId)
     requireValue(typeof input.active === 'boolean')
+    requireValue(
+      !input.active || !row.expiresAt || row.expiresAt > Date.now(),
+      '公告已过截止时间，请重新发布新公告',
+    )
     await tx.update('announcements', id, { active: input.active })
     return (input.active ? '重新发布：' : '撤下：') + row.title
   }
@@ -46,12 +50,23 @@ async function saveAnnouncement(tx, input, admin, role) {
 
 // 动态: staff post straight to the feed. A driver's post waits here until staff approve or refuse it.
 const feedStates = ['pending', 'published', 'rejected', 'withdrawn']
-/** @param {any} db @param {{ offset?: number, before?: any, filter?: { status?: string } }} input */
-async function feedPosts(db, { offset = 0, before = undefined, filter = {} }) {
+// The feed has no areas: everyone reads every post. A role limited to some areas moderates only the
+// posts of its own drivers.
+/** @param {any} db @param {any} role @param {Record<string, any>} query */
+async function feedQuery(db, role, query) {
+  if (!role || !limited(role)) return query
+  const drivers = await db.find('drivers', scoped(db, role, {}, 'drivers'), { fields: ['_id'], limit: null })
+  return { ...query, driverId: db.command.in(drivers.map((d) => d._id)) }
+}
+/**
+ * @param {any} db @param {{ offset?: number, before?: any, filter?: { status?: string } }} input
+ * @param {any} [role]
+ */
+async function feedPosts(db, { offset = 0, before = undefined, filter = {} }, role) {
   requireValue(filter && typeof filter === 'object')
   const status = filter.status || 'pending'
   requireValue(feedStates.includes(status), '状态无效')
-  const page = await pageOf(db, 'feedPosts', { status }, { offset, before })
+  const page = await pageOf(db, 'feedPosts', await feedQuery(db, role, { status }), { offset, before })
   const drivers = await byIds(
     db,
     'drivers',
@@ -68,8 +83,9 @@ async function feedPosts(db, { offset = 0, before = undefined, filter = {} }) {
     items: page.items.map((r) => ({ ...r, author: authorOf(r) })),
   }
 }
-async function saveFeedPost(tx, input, admin) {
+async function saveFeedPost(tx, input, admin, role) {
   if (!input.id) {
+    requireUnlimited(role)
     const text = value(input.content, 500)
     await tx.insert('feedPosts', {
       kind: 'staff',
@@ -83,6 +99,10 @@ async function saveFeedPost(tx, input, admin) {
   }
   const row = await tx.read('feedPosts', value(input.id, 100))
   requireValue(row, '动态不存在')
+  if (role && limited(role)) {
+    if (!row.driverId) requireUnlimited(role)
+    inScope(role, (await tx.read('drivers', row.driverId))?.areaId)
+  }
   const review = { reviewerId: admin._id, reviewedAt: Date.now() }
   if (input.decision === 'approve') {
     requireValue(row.status === 'pending', '这条动态已处理')
@@ -100,4 +120,4 @@ async function saveFeedPost(tx, input, admin) {
   await tx.update('feedPosts', row._id, { ...review, status: 'withdrawn' })
   return '撤下动态：' + row.content.slice(0, 20)
 }
-module.exports = { announcements, saveAnnouncement, feedPosts, saveFeedPost }
+module.exports = { announcements, saveAnnouncement, feedPosts, feedQuery, saveFeedPost }

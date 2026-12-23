@@ -57,6 +57,10 @@ function fixture() {
       lte: (x) => (y) => y <= x,
       lt: (x) => (y) => y < x,
       gte: (x) => (y) => y >= x,
+      before:
+        ({ createdAt, id }) =>
+        (row) =>
+          row.createdAt < createdAt || (row.createdAt === createdAt && row._id < id),
       gt: (x) => (y) => y > x,
       or: (queries) => (row) => queries.some((q) => matches(row, q)),
       and: (queries) => (row) => queries.every((q) => matches(row, q)),
@@ -210,12 +214,15 @@ test('map lookup limits are counted in the database, so every function instance 
     throw Error('offline')
   })
   for (let n = 0; n < 20; n++) await call('p', 'route', { from: pickup, to: north(3000) })
-  assert.equal(tables.rateLimits['route:p'].count, 20)
+  const [row] = Object.values(tables.rateLimits)
+  assert.equal(row.count, 20)
+  // The row must not name the caller: it outlives a deleted account.
+  assert.match(row._id, /^[0-9a-f]{32}$/)
   // A fresh instance has no local memory of the caller, but the shared count still refuses.
   throttle.reset()
   await assert.rejects(call('p', 'route', { from: pickup, to: north(3000) }), { code: 'RATE_LIMITED' })
   // The next window starts over.
-  tables.rateLimits['route:p'].since -= 61000
+  tables.rateLimits[row._id].since -= 61000
   throttle.reset()
   assert.equal((await call('p', 'route', { from: pickup, to: north(3000) })).points.length, 2)
 })
@@ -547,4 +554,32 @@ test('a driver at road speed stays in range between reports, but a far jump is r
   await assert.rejects(call('d', 'nearby', { location: north(1500) }), { code: 'OUT_OF_RANGE' })
   tables.driverPresence.dr1.lastSeenAt = Date.now()
   await assert.rejects(call('d', 'nearby', { location: north(300) }), { code: 'OUT_OF_RANGE' })
+})
+
+test('a passenger cannot be connected to a driver who has deleted their account', async () => {
+  const { call, user, driver, order, tables } = fixture()
+  user('p')
+  driver('d', 'dr1')
+  order('o1', { status: 'completed', driverId: 'dr1', completedAt: Date.now() - 60000 })
+  assert.equal((await call('p', 'contact', { id: 'o1' })).phone, tables.drivers.dr1.phone)
+  Object.assign(tables.drivers.dr1, { status: 'deleted', phone: 'deleted:dr1', boundOpenid: '' })
+  await assert.rejects(call('p', 'contact', { id: 'o1' }), { message: /司机已注销/ })
+})
+
+test('a failed expiry run still raises the alert for a trip whose driver went silent', async () => {
+  const { db, user, driver, order, tables } = fixture()
+  const { sweep } = require('../backend/cloudfunctions/orders/maintenance')
+  user('p')
+  driver('d', 'dr1', { activeOrderId: 'o1' })
+  order('o1', { status: 'riding', driverId: 'dr1', boardedAt: Date.now() - 3600000 })
+  tables.driverPresence.dr1 = { _id: 'dr1', lastSeenAt: Date.now() - 3600000 }
+  db.silentTrips = async () => ['o1']
+  db.expireBatch = async () => {
+    throw Object.assign(Error('busy'), { code: 'POOL_BUSY' })
+  }
+  await assert.rejects(sweep(db), { code: 'POOL_BUSY' })
+  assert.deepEqual(
+    Object.values(tables.alerts).map((a) => a.kind),
+    ['silent'],
+  )
 })

@@ -92,7 +92,10 @@ Page({
               },
             ]
           : [],
-        updated: trip.updatedAt ? new Date(trip.updatedAt + 8 * 3600000).toISOString().slice(11, 16) : '',
+        updated:
+          trip.location && trip.updatedAt
+            ? new Date(trip.updatedAt + 8 * 3600000).toISOString().slice(11, 16)
+            : '',
       })
     } catch (e) {
       if (current !== generation) return

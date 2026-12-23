@@ -14,6 +14,7 @@
     "package:wechat": "npm run build:wechat && node scripts/release.cjs",
     "format:check": "prettier --check \"frontend/admin/vite.config.ts\" \"frontend/admin/src/**/*.{ts,vue}\" \"frontend/miniprogram/**/*.ts\" \"backend/cloudfunctions/**/*.js\" \"shared/**/*.ts\" \"backend/common/**/*.{cjs,ts}\" \"scripts/*.cjs\" \"tests/*.cjs\" \"backend/realtime/index.cjs\" \"eslint.config.cjs\"",
     "format": "prettier --write \"frontend/admin/vite.config.ts\" \"frontend/admin/src/**/*.{ts,vue}\" \"frontend/miniprogram/**/*.ts\" \"backend/cloudfunctions/**/*.js\" \"shared/**/*.ts\" \"backend/common/**/*.{cjs,ts}\" \"scripts/*.cjs\" \"tests/*.cjs\" \"backend/realtime/index.cjs\" \"eslint.config.cjs\"",
+    "map:helper": "node scripts/map-helper.cjs",
     "build:wechat": "npm run components && npm run build"
   },
   "devDependencies": {

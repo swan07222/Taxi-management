@@ -24,9 +24,6 @@ function olderThan(db, query, before) {
     'INVALID',
   )
   const c = db.command
-  return c.or([
-    { ...query, createdAt: c.lt(before.createdAt) },
-    { ...query, createdAt: before.createdAt, _id: c.lt(before.id) },
-  ])
+  return c.and([query, c.before(before)])
 }
 module.exports = { transact, newest, olderThan }

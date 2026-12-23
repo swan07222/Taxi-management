@@ -30,10 +30,13 @@ type Detail = Row & {
 type Candidate = { _id: string; name: string; plate: string; meters: number }
 const dialog = ref<HTMLDialogElement>()
 const detail = ref<Detail>()
-async function show(id: string) {
+// `refreshing`: closing the dialog while it reloads must not reopen it.
+async function show(id: string, refreshing = false) {
   reason.value = ''
   candidates.value = undefined
-  detail.value = await api<Detail>('orderDetail', { id })
+  const latest = await api<Detail>('orderDetail', { id })
+  if (refreshing && !dialog.value?.open) return
+  detail.value = latest
   judgment.fault = String(detail.value.fault || 'none')
   judgment.reason = ''
   if (!dialog.value?.open) dialog.value?.showModal()
@@ -71,8 +74,7 @@ async function judge() {
   void commit(async () => {
     await api('judgeFault', { id: row._id, fault: judgment.fault, reason: judgment.reason })
     void MessagePlugin.success('责任已更新')
-    // Refresh the dialog only if it is still open; closing it meanwhile must not reopen it.
-    if (dialog.value?.open) await show(row._id)
+    if (dialog.value?.open) await show(row._id, true)
     await props.reload()
   })
 }
@@ -80,7 +82,7 @@ async function judge() {
 // back from its driver. The dialog shows the new state afterwards.
 async function changed(id: string, message: string) {
   void MessagePlugin.success(message)
-  if (dialog.value?.open) await show(id)
+  if (dialog.value?.open) await show(id, true)
   await props.reload()
 }
 const candidates = ref<Candidate[]>()
@@ -119,6 +121,7 @@ async function requeue() {
   const row = detail.value
   if (!row?.canRequeue) return
   const note = await askReason('改派订单', '改派原因', {
+    input: { label: '改派原因', maxlength: 60 },
     message: '订单将从当前司机处收回并重新派给其他司机，当前司机会收到通知。',
     danger: true,
     typed: true,
@@ -143,7 +146,7 @@ function outline(track: [number, number, number][]) {
   const scale = 220 / Math.max(x1 - x0, y1 - y0, 1e-6)
   return track.map(([x, y]) => `${10 + (x - x0) * scale},${230 - (y - y0) * scale}`).join(' ')
 }
-defineExpose({ show })
+defineExpose({ show: (id: string) => show(id) })
 </script>
 <template>
   <dialog ref="dialog" @close="detail = undefined">

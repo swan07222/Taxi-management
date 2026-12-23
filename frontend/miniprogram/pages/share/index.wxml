@@ -11,7 +11,7 @@
   <view class="t-xl">{{status}}</view>
   <view wx:if="{{stale}}" class="problem" aria-role="alert">{{stale}}</view>
   <view wx:if="{{updated}}" class="muted t-s">车辆位置更新于 {{updated}}</view>
-  <view class="row between vehicle"><plate-badge plate="{{trip.plate}}"/><text class="muted">{{trip.model}} {{trip.driver}}</text></view>
+  <view wx:if="{{trip.plate}}" class="row between vehicle"><plate-badge plate="{{trip.plate}}"/><text class="muted">{{trip.model}} {{trip.driver}}</text></view>
   <view class="data-line"><view class="muted t-s">上车地点</view><view class="t-l">{{trip.pickup}}</view></view>
   <view wx:if="{{trip.destination}}" class="data-line"><view class="muted t-s">目的地</view><view class="t-l">{{trip.destination}}</view></view>
   <view class="muted t-s">行程结束后此页面不再显示车辆位置。如遇紧急情况请拨打 110。</view>

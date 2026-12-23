@@ -73,7 +73,8 @@ module.exports = function dispatch(run, postgis) {
     },
     // Drivers who could take an assigned call: on duty, free, fresh location, inside the radius,
     // not the passenger and not already tried. Ranked by the caller.
-    // A driver holding a live offer on another call is busy until it is answered or lapses.
+    // A driver holding a live offer on another call is busy until it is answered or lapses. Those
+    // drivers are read once: a correlated check can rescan every waiting call for each driver.
     async candidates(
       point,
       radius,
@@ -97,7 +98,7 @@ module.exports = function dispatch(run, postgis) {
         chinaDay(now),
       ]
       const result = await run(
-        `SELECT d._id, d.name,d.plate, d.score, d.stats, d."areaId", coalesce(d."lastTripAt", d."onlineSince", 0) AS since,
+        `SELECT d._id, d.name,d.plate, d.score, d.stats, d."areaId", coalesce(greatest(d."lastTripAt", d."onlineSince"), 0) AS since,
           jdl.metres(p.location, point($1,$2)) AS meters
         FROM jdl."driverPresence" p JOIN jdl.drivers d ON d._id = p._id
         WHERE p.online AND d.online AND NOT d.paused AND d.status = 'active' AND d."dispatchEnabled"
@@ -107,8 +108,8 @@ module.exports = function dispatch(run, postgis) {
           AND NOT EXISTS (SELECT 1 FROM jdl.declines x WHERE x."orderId"=$8 AND x."driverId"=d._id)
           AND NOT EXISTS (SELECT 1 FROM jdl."driverBlocks" k WHERE k."passengerOpenid"=$6 AND k."driverId"=d._id)
           ${driverFilter(areaId, zoneId, args)}
-          AND NOT EXISTS (SELECT 1 FROM jdl.orders o WHERE o.status = 'pending'
-            AND o."assignedTo" = d._id AND o."assignedUntil" > $7)` +
+          AND d._id <> ALL(ARRAY(SELECT o."assignedTo" FROM jdl.orders o WHERE o.status = 'pending'
+            AND o."assignedTo" IS NOT NULL AND o."assignedUntil" > $7))` +
           near('p.location', point, args) +
           ` AND jdl.metres(p.location, point($1,$2)) <= $3::double precision + 1e-7
         ORDER BY meters, d._id LIMIT 50`,

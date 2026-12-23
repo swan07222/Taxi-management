@@ -73,6 +73,15 @@ module.exports = function tables(run, locked) {
       }
       return decode(row)
     },
+    // Lock and return the first of `ids` that no other transaction holds, or null. Never waits, so
+    // requests choosing between the same rows in different orders cannot deadlock.
+    async claimFirst(name, ids) {
+      const sql =
+        'SELECT * FROM ' +
+        table(name) +
+        ' WHERE _id=ANY($1::text[]) ORDER BY array_position($1::text[],_id) LIMIT 1 FOR UPDATE SKIP LOCKED'
+      return decode((await run(sql, [ids])).rows[0])
+    },
     async update(name, id, fields) {
       const params = [id]
       const set = Object.entries(fields)

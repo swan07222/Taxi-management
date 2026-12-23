@@ -1,6 +1,7 @@
 // @ts-check
 // Limits and caches for the paid map key. `limit` is a cheap guard inside one warm instance; `shared`
 // adds a count in PostgreSQL, so a client spread over many instances meets the same cap.
+const { createHash } = require('node:crypto')
 const { check } = require('./errors')
 const { transact } = require('./repository')
 
@@ -19,12 +20,14 @@ function limit(key, max, windowMs, now = Date.now()) {
 // At most `max` calls per key in a fixed window, counted once for every function instance.
 async function shared(db, key, max, windowMs) {
   limit(key, max, windowMs)
+  // The key names a person. Store a digest, so nothing identifies them after they delete their account.
+  const id = createHash('sha256').update(key).digest('hex').slice(0, 32)
   await transact(db, async (repo, now) => {
-    const row = await repo.read('rateLimits', key)
+    const row = await repo.read('rateLimits', id)
     const current = row && row.since > now - windowMs
     const count = current ? row.count : 0
     check(count < max, '操作过于频繁，请稍后再试', 'RATE_LIMITED')
-    await repo.set('rateLimits', key, { since: current ? row.since : now, count: count + 1 })
+    await repo.set('rateLimits', id, { since: current ? row.since : now, count: count + 1 })
   })
 }
 // A small least-recently-used cache with expiry.

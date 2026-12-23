@@ -23,6 +23,13 @@ global.wx = {
     navigation = 'back'
   },
   showActionSheet: async () => ({ tapIndex: 1 }),
+  // A phone standing at the first sample place; the map picker returns the second one.
+  getLocation: async () => ({ ...demo.places[0] }),
+  chooseLocation: async () => ({ ...demo.places[1] }),
+  startLocationUpdate: async () => {},
+  stopLocationUpdate: noop,
+  onLocationChange: noop,
+  offLocationChange: noop,
   showToast: noop,
   showLoading: noop,
   hideLoading: noop,
@@ -94,13 +101,10 @@ test('a fresh preview turns off the persistent debug overlay', (t) => {
   require('../.test-build/app')
   assert.deepEqual(switches, [false])
 })
-test('the demo picker labels pickup and destination separately and a note survives collapse', async (t) => {
+test('the map picker sets pickup and destination separately and a note survives collapse', async (t) => {
   await verify()
-  const labels = []
-  t.mock.method(wx, 'showActionSheet', async ({ alertText }) => {
-    labels.push(alertText)
-    return { tapIndex: labels.length }
-  })
+  let picks = 0
+  t.mock.method(wx, 'chooseLocation', async () => ({ ...demo.places[++picks] }))
   const p = page('passenger')
   p.onLoad()
   t.after(() => p.onUnload())
@@ -110,7 +114,8 @@ test('the demo picker labels pickup and destination separately and a note surviv
     p.choose({ detail: { kind } })
     await wait()
   }
-  assert.deepEqual(labels, ['选择上车地点', '选择目的地'])
+  assert.equal(p.data.pickup, demo.places[1].name)
+  assert.equal(p.data.destination, demo.places[2].name)
   p.toggleSheet()
   p.openNote()
   p.noteInput({ detail: { value: '在路口等' } })

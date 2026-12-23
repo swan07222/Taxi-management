@@ -83,6 +83,7 @@ function fixture() {
       return id
     },
     eraseDriverSos: async () => {},
+    eraseDriverPosts: async () => {},
     async recordDeletion(uid, at) {
       await db.set('deletionLog', uid, {
         requestedAt: Math.max(at, tables.deletionLog[uid]?.requestedAt || 0),

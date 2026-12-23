@@ -1,4 +1,5 @@
 // @ts-check
+const { setTimeout: pause } = require('node:timers/promises')
 // 指派 mode: the server offers each call to one driver at a time, best ranked first. A driver who
 // declines or does not answer in time is skipped and the call passes to the next one.
 const { leaseMs } = require('../shared/contracts')
@@ -17,6 +18,9 @@ const { options, rulesFor } = require('../core/config')
 
 // An unassigned call is looked at again at most this often, however fast the passenger polls.
 const retryMs = 10000
+// The timer function may run 20 s. Start no new work after these marks, so a pass always finishes.
+const passBudgetMs = 8000
+const retryBudgetMs = 12000
 
 // Ranked candidates, best first.
 async function ranked(repo, order, settings, rules, now, exclude) {
@@ -45,14 +49,32 @@ async function ranked(repo, order, settings, rules, now, exclude) {
     }))
   return rank(list, rules, radius)
 }
+// Lock the best ranked driver nobody else is using. Waiting for a locked one while holding others
+// deadlocks nearby calls, so locked drivers are passed over. When all of them are locked (the only
+// driver nearby may just be reporting a location) look again briefly before giving up.
+async function claimDriver(repo, ids) {
+  if (!repo.claimFirst) return repo.read('drivers', ids[0])
+  for (let attempt = 1; ; attempt++) {
+    const driver = await repo.claimFirst('drivers', ids)
+    if (driver || attempt > 3) return driver
+    await pause(20 * attempt)
+  }
+}
 // The best candidate still free once their driver row is locked. Two calls booked at the same
 // moment can both rank the same driver first: the second sees the first one's offer here.
 async function best(repo, order, settings, rules, now, exclude) {
   const list = await ranked(repo, order, settings, rules, now, exclude)
-  for (const candidate of list.slice(0, 5)) {
-    if (!repo.find) return candidate
-    const d = await repo.read('drivers', candidate.id)
-    if (!d || expiryState(d.expiry, now).expired.length) continue
+  if (!repo.find) return list[0]
+  let left = list
+  for (let checked = 0; checked < 5 && left.length; checked++) {
+    const d = await claimDriver(
+      repo,
+      left.map((row) => row.id),
+    )
+    if (!d) break
+    const candidate = left.find((row) => row.id === d._id)
+    left = left.filter((row) => row !== candidate)
+    if (!candidate || expiryState(d.expiry, now).expired.length) continue
     const live = await repo.read('driverPresence', candidate.id)
     if (
       !canOffer(d, live, order.passenger, order, order.pickup, settings?.radiusMeters, now - leaseMs) ||
@@ -141,6 +163,17 @@ async function passOn(repo, order, now) {
   await assignNext(repo, order, settings, dispatch, now, missed)
   return true
 }
+// Lock the calls this driver holds. Every path locks the order before the driver, so do this before
+// reading the driver for update.
+async function lockHeld(repo, driverId) {
+  if (!repo.find || !driverId) return
+  const held = await repo.find(
+    'orders',
+    { status: 'pending', assignedTo: driverId },
+    { fields: ['_id'], sort: [['_id', 'asc']], limit: 5 },
+  )
+  for (const row of held) await repo.read('orders', row._id)
+}
 // A driver who goes off duty or takes a break cannot answer an offer they still hold. Pass it on
 // now, without counting a miss, instead of making the passenger wait out the offer.
 async function release(repo, driverId, now) {
@@ -173,11 +206,14 @@ async function retryUnassigned(repo, order, now) {
 async function decline(db, uid, input, cloud = undefined) {
   return dispatchTransaction(db, cloud, async (repo, now) => {
     const user = await repo.read('users', uid)
+    check(user?.driverId)
+    // The order before the driver, the same order as accepting and passing on.
+    const row = await repo.read('orders', input.id)
     const d = await driverFor(repo, uid, user)
     requireTerms(user)
     const { declineReasons } = await options(repo)
     check(declineReasons.includes(input.reason), '请选择拒单原因', 'INVALID')
-    const order = decode(await repo.read('orders', input.id))
+    const order = decode(row)
     check(order.passenger !== uid, '参数不正确', 'INVALID')
     const key = order.id + ':' + d._id
     if (await repo.read('declines', key)) return { declined: true }
@@ -218,33 +254,57 @@ async function sweepAssignments(db, cloud = undefined) {
   if (!db.staleAssignments) return { passed: 0, assignFailures: 0 }
   const sends = []
   let assignFailures = 0
-  async function processBatch(ids, attempt, event) {
+  const started = Date.now()
+  // Leave a connection for the other timer jobs, which share this pool.
+  const workers = Math.min(8, Math.max(1, (db.pool?.options?.max || 4) - 1))
+  // Read pages until nothing new is due or the time is up. A call that failed stays due: try it once.
+  async function drain(nextPage, attempt, event, budget) {
+    const seen = new Set()
     let changed = 0
-    for (const id of ids) {
-      try {
-        const updated = await dispatchTransaction(
-          db,
-          cloud,
-          async (repo, now) => {
-            const row = await repo.read('orders', id)
-            return row?.status === 'pending' && attempt(repo, decode(row), now)
-          },
-          sends,
-        )
-        if (updated) changed++
-      } catch (error) {
-        assignFailures++
-        console.error(JSON.stringify({ event, order: id, code: error.code || error.name }))
+    const inTime = () => Date.now() - started < budget
+    while (inTime()) {
+      const ids = (await nextPage()).filter((id) => !seen.has(id))
+      if (!ids.length) break
+      for (const id of ids) seen.add(id)
+      const work = async () => {
+        while (ids.length && inTime()) if (await processOne(ids.shift(), attempt, event)) changed++
       }
+      await Promise.all(Array.from({ length: workers }, work))
     }
     return changed
   }
+  async function processOne(id, attempt, event) {
+    try {
+      return await dispatchTransaction(
+        db,
+        cloud,
+        async (repo, now) => {
+          const row = await repo.read('orders', id)
+          return row?.status === 'pending' && attempt(repo, decode(row), now)
+        },
+        sends,
+      )
+    } catch (error) {
+      assignFailures++
+      console.error(JSON.stringify({ event, order: id, code: error.code || error.name }))
+      return false
+    }
+  }
   try {
-    const passed = await processBatch(await db.staleAssignments(Date.now(), 200), passOn, 'assign.failed')
+    const passed = await drain(
+      () => db.staleAssignments(Date.now(), 200),
+      passOn,
+      'assign.failed',
+      passBudgetMs,
+    )
     if (!db.unassignedCalls) return { passed, assignFailures }
     const now = Date.now()
-    const ids = await db.unassignedCalls(now, now - retryMs, 100)
-    const retried = await processBatch(ids, retryUnassigned, 'assign.retry_failed')
+    const retried = await drain(
+      () => db.unassignedCalls(Date.now(), now - retryMs, 100),
+      retryUnassigned,
+      'assign.retry_failed',
+      retryBudgetMs,
+    )
     return { passed, assignFailures, retried }
   } finally {
     await Promise.all(sends)
@@ -254,6 +314,7 @@ module.exports = {
   assignNext,
   passOn,
   release,
+  lockHeld,
   retryUnassigned,
   retryDue,
   retryMs,

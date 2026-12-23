@@ -8,7 +8,12 @@ const props = defineProps<{ query?: Record<string, string>; scope: string; expor
 const picker = ref<HTMLDialogElement>()
 const picked = ref(Object.keys(exportColumns))
 const progress = ref('')
-defineExpose({ show: () => picker.value?.showModal() })
+function show() {
+  // The last result may belong to another filter. Keep it only while that export still runs.
+  if (!busy.value) progress.value = ''
+  picker.value?.showModal()
+}
+defineExpose({ show })
 function download() {
   const query = props.query
   if (!props.exportable || !query) return

@@ -6,6 +6,8 @@ import { cameraBounds } from '../../services/map-view'
 import { now } from '../../services/api'
 import { hasAssignedDriver, type Phase } from './rules'
 
+// WeChat for Windows can tilt a marker that leaves its angle and anchor out.
+export const upright = { rotate: 0, anchor: { x: 0.5, y: 1 } }
 // Round first so 999.6 m reads 1.0 公里, not 1000 米.
 export function meters(n: number) {
   const m = Math.round(n)
@@ -60,7 +62,7 @@ export function present(input: {
   const start = order?.pickup || pickup
   const markers: Record<string, unknown>[] = []
   if (phase !== 'idle' && phase !== 'calling' && start)
-    markers.push({ id: 1, ...start, iconPath: '/assets/pickup.png', width: 32, height: 40 })
+    markers.push({ id: 1, ...start, iconPath: '/assets/pickup.png', width: 32, height: 40, ...upright })
   if (d?.location)
     markers.push({
       id: 2,

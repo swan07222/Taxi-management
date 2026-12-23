@@ -30,6 +30,13 @@ const store = new Map(),
   noop = () => {}
 let route = ''
 Object.assign(global.wx, {
+  // A phone standing at the first sample place, with the second one picked on the map.
+  getLocation: async () => ({ latitude: 42.90765, longitude: 129.49828 }),
+  chooseLocation: async () => ({ latitude: 42.90168, longitude: 129.4964, name: '松涛园 · 东侧路口' }),
+  startLocationUpdate: async () => {},
+  stopLocationUpdate: noop,
+  onLocationChange: noop,
+  offLocationChange: noop,
   getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }),
   getSystemInfoSync: () => ({ SDKVersion: '2.30.4' }),
   getAppBaseInfo: () => ({ fontSizeSetting: 16, SDKVersion: '2.30.4' }),

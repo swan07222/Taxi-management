@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { api, type List, type Row } from '../lib/api'
+import { api, can, type List, type Row } from '../lib/api'
 import { display, permissionLabels } from '../lib/columns'
 import { confirmTwice } from '../lib/confirm'
 import { busy, commit, run } from '../lib/session'
@@ -20,7 +20,7 @@ const areas = ref<{ _id: string; name: string }[]>([])
 const logins = ref<Row[]>([])
 const loginsPage = ref(0)
 const loginsMore = ref(false)
-const failed = reactive({ accounts: false, logins: false })
+const failed = reactive({ accounts: false, logins: false, roles: false, areas: false })
 
 async function loadAccounts(page = accountsPage.value) {
   failed.accounts = false
@@ -33,7 +33,11 @@ async function loadAccounts(page = accountsPage.value) {
   accountsPage.value = page
 }
 async function loadRoles() {
-  const result = await api<{ items: Role[]; sections: string[] }>('roles')
+  failed.roles = false
+  const result = await api<{ items: Role[]; sections: string[] }>('roles').catch((error) => {
+    failed.roles = true
+    throw error
+  })
   roles.value = result.items
   sectionList.value = result.sections
 }
@@ -49,17 +53,23 @@ async function loadLogins(page = 0) {
 }
 onMounted(() =>
   run(async () => {
-    await Promise.all([loadAccounts(0), loadRoles()])
-    // Area scopes need the area list; staff without that section just see area ids.
-    areas.value = await api<{ items: { _id: string; name: string }[] }>('areas').then(
-      (r) => r.items,
-      () => [],
-    )
+    await Promise.all([loadAccounts(0), loadRoles(), loadAreas()])
   }),
 )
+// Area scopes need the area list; staff without that section just see area ids. Never rejects: the role
+// form says when the list is missing, because a role saved without areas can see all of them.
+async function loadAreas() {
+  try {
+    areas.value = (await api<{ items: { _id: string; name: string }[] }>('areas')).items
+    failed.areas = false
+  } catch {
+    failed.areas = true
+  }
+}
 function show(next: typeof tab.value) {
   tab.value = next
   if (next === 'logins') void run(() => loadLogins(0), { queue: true })
+  if (next === 'roles' && failed.roles) void run(loadRoles, { queue: true })
 }
 const roleName = (id: unknown) => roles.value.find((r) => r._id === id)?.name || String(id)
 
@@ -151,8 +161,16 @@ function editRole(r?: Role) {
   roleDialog.value?.showModal()
 }
 function saveRole() {
+  if (!role.existing && roles.value.some((r) => r._id === role.id))
+    return void MessagePlugin.error('角色编号已存在')
   void run(async () => {
-    await api('saveRole', { id: role.id, name: role.name, permissions: role.permissions, scope: role.scope })
+    await api('saveRole', {
+      id: role.id,
+      name: role.name,
+      permissions: role.permissions,
+      scope: role.scope,
+      create: !role.existing,
+    })
     roleDialog.value?.close()
     void MessagePlugin.success('角色已保存，相关账号重新登录后生效')
     await loadRoles()
@@ -240,6 +258,9 @@ const areaName = (id: string) => areas.value.find((a) => a._id === id)?.name || 
         </tr>
       </tbody>
     </table>
+    <p v-if="failed.roles && !busy" class="empty">
+      加载失败 · <button type="button" @click="run(loadRoles)">重试</button>
+    </p>
   </section>
   <section v-if="tab === 'logins'" class="card records">
     <table>
@@ -358,6 +379,12 @@ const areaName = (id: string) => areas.value.find((a) => a._id === id)?.name || 
           ><input v-model="role.scope" type="checkbox" :value="a._id" />{{ a.name }}</label
         >
       </div>
+      <p v-if="failed.areas" role="alert">
+        无法读取区域列表。保存后数据范围为：{{
+          role.scope.length ? role.scope.map(areaName).join('、') : '全部区域'
+        }}
+        <button v-if="can('areas')" type="button" :disabled="busy" @click="run(loadAreas)">重试</button>
+      </p>
       <p>不选区域表示可查看全部区域的订单和司机。选择区域后，只能查看这些区域的订单和司机。</p>
       <t-button type="submit" :loading="busy" block>保存角色</t-button>
     </form>

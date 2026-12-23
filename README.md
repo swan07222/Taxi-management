@@ -12,7 +12,7 @@ npm ci --prefix frontend/miniprogram
 npm run build:wechat
 ```
 
-Open the repository root in WeChat Developer Tools. [project.config.json](project.config.json) selects the mobile client and the cloud functions. Reopen the project after migrating from the previous layout. The checked-in configuration uses local sample data in the development environment. No cloud account, location permission or phone call is required for this walkthrough.
+Open the repository root in WeChat Developer Tools. [project.config.json](project.config.json) selects the mobile client and the cloud functions. Reopen the project after migrating from the previous layout. The checked-in configuration uses local sample accounts and trips in the development environment, around the device's real position. Allow location access when asked. No cloud account or phone call is required for this walkthrough. For real addresses and road routes in Developer Tools, set `TENCENT_MAP_KEY` in the terminal and run `npm run map:helper`. The helper listens on this computer only. Turn off domain checking in the project's local settings to reach it.
 
 1. Sign in with a test mobile number, accept the terms, request the demo SMS code and enter `123456`. This local build does not send a text message.
 2. Select a pickup, optionally select a destination, then tap 一键叫车. Use the 司机端 shortcut to view the same request in the demo driver role.

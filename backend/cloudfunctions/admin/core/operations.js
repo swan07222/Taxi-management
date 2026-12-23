@@ -142,7 +142,12 @@ async function authorize(db, admin, action) {
   if (!Object.hasOwn(sectionOf, action) || !role.permissions.includes(sectionOf[action])) throw deny()
   return role
 }
-const redact = (s) => s?.replace(/1\d{10}/g, mask)
+// Masks phone numbers. Record ids and page cursors also hold long digit runs, and an audit entry is
+// useless without them, so those are kept whole.
+const redact = (s) =>
+  s?.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|"createdAt":\d{13}(?!\d)|1\d{10}/gi, (found) =>
+    found.length === 11 ? mask(found) : found,
+  )
 
 // Data scope. A role limited to some areas sees and changes only records of those areas.
 // Records without an area (new applicants, staff tickets without an order) are outside every

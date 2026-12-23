@@ -17,6 +17,12 @@ const command = {
   // Case-insensitive substring match. LIKE wildcards in the input are matched literally.
   contains: (text) => (key, bind) =>
     column(key) + " ILIKE '%' || " + bind(String(text).replace(/[\\%_]/g, (c) => '\\' + c)) + " || '%'",
+  // Rows after a cursor in a newest-first list. A row comparison lets the index start at the cursor;
+  // the equivalent OR walks every newer row first.
+  before:
+    ({ createdAt, id }) =>
+    (bind) =>
+      '("createdAt",_id) < (' + bind(createdAt) + '::bigint,' + bind(id) + '::text)',
   within:
     ({ west, south, east, north }) =>
     (key, bind) =>

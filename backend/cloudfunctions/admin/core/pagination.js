@@ -6,10 +6,7 @@ function olderRows(db, query, before, offset) {
   requireValue(offset === 0 && Number.isSafeInteger(before?.createdAt), '分页参数无效')
   const id = value(before.id, 100)
   const c = db.command
-  const boundary = c.or([
-    { createdAt: c.lt(before.createdAt) },
-    { createdAt: before.createdAt, _id: c.lt(id) },
-  ])
+  const boundary = c.before({ createdAt: before.createdAt, id })
   return typeof query === 'function' || Object.keys(query).length ? c.and([query, boundary]) : boundary
 }
 

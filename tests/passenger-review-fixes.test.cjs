@@ -301,3 +301,111 @@ test('an interrupted map gesture does not leave booking disabled', async (t) => 
   t.mock.timers.tick(5000)
   assert.equal(c.resolving, false)
 })
+
+test('a dragged pickup survives leaving the page while its address is still loading', async (t) => {
+  const { c } = passenger(t)
+  const slow = Promise.withResolvers()
+  let lookups = 0
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'login') return session
+    if (action === 'reverse') {
+      if (++lookups === 2) return slow.promise
+      return { address: input.location.latitude === 42.5 ? '远处路口' : '广场' }
+    }
+    return {}
+  })
+  await c.show()
+  assert.equal(c.pickup.name, '广场')
+  void c.endGesture(Promise.resolve({ latitude: 42.5, longitude: 129.5 }))
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(lookups, 2)
+  c.hide()
+  await c.show()
+  assert.equal(c.pickup.name, '远处路口')
+  assert.equal(c.pickup.latitude, 42.5)
+  slow.resolve({ address: '过期结果' })
+})
+
+test('a booking key is dropped once the server says no call is open', async (t) => {
+  const { c } = passenger(t)
+  const keys = []
+  t.mock.method(api, 'watchOrder', () => noop)
+  t.mock.method(api, 'subscribeTrip', async () => [])
+  t.mock.method(api, 'request', async (action, input) => {
+    if (action === 'login') return session
+    if (action === 'reverse') return { address: '广场' }
+    if (action === 'create') {
+      keys.push(input.requestId)
+      throw Object.assign(Error('连接失败'), { code: 'NETWORK' })
+    }
+    return {}
+  })
+  await c.show()
+  await assert.rejects(c.call())
+  await assert.rejects(c.call())
+  // An immediate retry repeats the key, so a lost reply cannot book twice.
+  assert.equal(keys[0], keys[1])
+  await c.show()
+  await assert.rejects(c.call())
+  assert.notEqual(keys[2], keys[0])
+})
+
+test('undoing a block does not carry over to the next trip', (t) => {
+  const { c, data } = passenger(t)
+  c.session = session
+  data.undoId = 'driver-1'
+  c.order = ride('second')
+  c.paint()
+  assert.equal(data.undoId, '')
+})
+
+test('a new map element gets the centre offset again, so the pin marks the real pickup', () => {
+  let offsets = 0
+  Object.assign(global.wx, {
+    createMapContext: () => ({
+      setCenterOffset: ({ success }) => {
+        offsets++
+        success()
+      },
+    }),
+    createSelectorQuery: () => {
+      const query = {
+        in: () => query,
+        select: () => query,
+        boundingClientRect: () => query,
+        exec: (done) =>
+          done([
+            { top: 0, height: 800 },
+            { top: 480, height: 320 },
+          ]),
+      }
+      return query
+    },
+    getWindowInfo: () => ({ windowWidth: 375, windowHeight: 800 }),
+  })
+  let view
+  const file = require.resolve('../.test-build/pages/passenger/controller')
+  const original = require.cache[file].exports.PassengerController
+  require.cache[file].exports.PassengerController = class {
+    constructor(v) {
+      view = v
+    }
+  }
+  try {
+    const p = page()
+    p.paintBar = noop
+    p.onLoad()
+    view.render({ ready: true })
+    assert.equal(p.data.centerY, 30)
+    assert.equal(offsets, 1)
+    view.render({ connection: 'x' })
+    assert.equal(offsets, 1)
+    view.render({ ready: false })
+    view.render({ ready: true })
+    assert.equal(p.data.centerY, 30)
+    assert.equal(offsets, 2)
+  } finally {
+    require.cache[file].exports.PassengerController = original
+  }
+})

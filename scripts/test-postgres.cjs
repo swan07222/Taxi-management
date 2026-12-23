@@ -85,7 +85,7 @@ async function restoreDrill(db, url, folder, total) {
       false,
     )
     // Exercise the actual schema-only worker with deletion requests outside the archive.
-    const job = async (kind, file = null, expected = 'done') => {
+    const job = async (kind, file = null, expected = 'done', reason = /Pending restorations/) => {
       const id = await restored.insert('maintenanceJobs', {
         kind,
         file,
@@ -106,7 +106,7 @@ async function restoreDrill(db, url, folder, total) {
       assert.equal(worker.status, 0, worker.stderr)
       const done = await restored.read('maintenanceJobs', id)
       assert.equal(done.status, expected, worker.stderr)
-      if (expected === 'failed') assert.match(done.note, /Pending restorations/)
+      if (expected === 'failed') assert.match(done.note, reason)
       return done.file
     }
     await restored.recordDeletion('repeat-user', 100)
@@ -149,6 +149,10 @@ async function restoreDrill(db, url, folder, total) {
       'UPDATE jdl.users SET "activeOrderId"=NULL WHERE _id=(SELECT _id FROM jdl.offers LIMIT 1)',
     )
     assert.equal((await restored.pool.query(diagnostic)).rows[0].missing_passenger, 1)
+    // A table added after the backup was taken: refused by name, before pg_restore touches anything.
+    await restored.pool.query('CREATE TABLE jdl.newer (_id text PRIMARY KEY)')
+    await job('restore', backup, 'failed', /no newer/)
+    await restored.pool.query('DROP TABLE jdl.newer')
     await restored.recordDeletion('restore-driver', 300)
     await job('restore', backup, 'failed')
     assert.equal((await restored.read('users', 'restore-driver')).status, 'erase_pending')
@@ -1150,7 +1154,44 @@ async function reviewFixes(db, owner) {
   assert.deepEqual(await ids(), ['rf1', 'rf2'])
   await q("UPDATE jdl.orders SET status='expired', \"expiredAt\"=$1 WHERE _id='rf_held'", [now])
   await db.update('orders', 'rf_held', { assignCheckedAt: now })
+  // Going on duty restarts the idle clock, even for a driver whose last trip was days ago.
+  await q('UPDATE jdl.drivers SET "lastTripAt"=$1,"onlineSince"=$2 WHERE _id=\'rf1\'', [now - 172800000, now])
+  const fresh = (await db.candidates(here, 2500, now - 60000, [], 'rf_p', now)).find((r) => r._id === 'rf1')
+  assert.equal(Number(fresh.since), now)
+  await db.set('rateLimits', 'rf_old', { since: now - 7200000, count: 1 })
+  await db.set('rateLimits', 'rf_new', { since: now, count: 1 })
+  assert.equal(await db.clearRateLimits(now - 3600000), 1)
+  assert.equal((await db.read('rateLimits', 'rf_new')).count, 1)
+  await db.remove('rateLimits', 'rf_new')
   console.log('PASS assignment candidates skip drivers holding a live offer, with a spatial prefilter')
+  // Two calls that rank the same drivers in opposite order never wait for each other.
+  await db.runTransaction(async (one) => {
+    assert.equal((await one.claimFirst('drivers', ['rf1', 'rf2']))._id, 'rf1')
+    await db.runTransaction(async (two) => {
+      assert.equal((await two.claimFirst('drivers', ['rf1', 'rf2']))._id, 'rf2')
+      assert.equal(await one.claimFirst('drivers', ['rf2']), null)
+      assert.equal(await two.claimFirst('drivers', ['rf1']), null)
+    })
+    assert.equal((await one.claimFirst('drivers', ['rf2', 'rf1']))._id, 'rf2')
+  })
+  console.log('PASS driver claims skip locked rows in rank order')
+  // The cursor continues inside equal timestamps and starts the index at the cursor.
+  await q(`INSERT INTO jdl.orders (_id,status,pickup,"pickupAddress","createdAt","expiresAt")
+    SELECT 'page'||i,'cancelled',point(100.5,30),'x',CASE WHEN i<4 THEN 7 ELSE 6 END,8 FROM generate_series(1,5) i`)
+  const older = await db.find('orders', db.command.before({ createdAt: 7, id: 'page2' }), {
+    fields: ['_id'],
+    sort: [
+      ['createdAt', 'desc'],
+      ['_id', 'desc'],
+    ],
+    limit: 3,
+  })
+  assert.deepEqual(
+    older.map((row) => row._id),
+    ['page1', 'page5', 'page4'],
+  )
+  await q("DELETE FROM jdl.orders WHERE _id LIKE 'page%'")
+  console.log('PASS keyset cursor pages through equal timestamps')
   // A due call whose passenger points elsewhere is expired by the leftover pass, not left pending.
   await q(`INSERT INTO jdl.orders (_id,"passengerOpenid",status,pickup,"pickupAddress","createdAt","expiresAt") VALUES
     ('rf_o1','rf_p','pending',point(100.5,30),'x',1,2),('rf_o2','rf_p2','pending',point(100.5,30),'x',1,2)`)
@@ -1212,7 +1253,17 @@ async function reviewFixes(db, owner) {
     idCard: 'cloud://env/p/id.jpg',
   }))
     await db.add('uploads', id, { kind, owner: 'rf_d2', createdAt: Date.now() })
+  await db.add('feedPosts', 'rf_post', {
+    kind: 'driver',
+    driverId: 'rf2',
+    content: '私人内容',
+    status: 'published',
+    createdAt: 1,
+  })
   await route(db, 'rf_d2', { action: 'deleteAccount' }, storage)
+  const post = await db.read('feedPosts', 'rf_post')
+  assert.equal(post.status, 'withdrawn')
+  assert.equal(post.content, '已注销')
   const gone = await db.read('drivers', 'rf2')
   for (const key of ['photos', 'changes', 'faceCheck', 'expiry', 'seats', 'avatar', 'tags', 'stats'])
     assert.equal(gone[key], undefined, key)

@@ -180,6 +180,7 @@ async function main() {
     assert.equal(await page.locator('.rows button').count(), 1)
     await page.locator('.rows button').first().click()
     await go('司机管理')
+    await page.locator('td.actions summary').first().click()
     await click('编辑车辆')
     await page.locator('dialog[open] input').first().fill('王师傅')
     const reloaded = page.waitForRequest(

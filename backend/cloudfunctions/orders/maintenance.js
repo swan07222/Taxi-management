@@ -37,10 +37,13 @@ async function drain(db, cutoff) {
   return drainIndividually(db, cutoff, checked)
 }
 
+// Another request may hold a call that has only just run out; the next run takes it. Name only calls
+// that a whole earlier run has already missed.
+const stuckAfterMs = 120000
 async function reportStuck(db, cutoff) {
   const rows = await db.find(
     'orders',
-    { status: 'pending', expiresAt: db.command.lte(cutoff) },
+    { status: 'pending', expiresAt: db.command.lte(cutoff - stuckAfterMs) },
     { fields: ['_id'], sort: [['expiresAt', 'asc']], limit: 20 },
   )
   if (rows.length)
@@ -100,10 +103,28 @@ async function drainIndividually(db, cutoff, checked) {
   if (stuck.length) console.error(JSON.stringify({ event: 'expiry.stuck', orders: stuck.slice(0, 20) }))
   return { checked, failed }
 }
+// Every counting window is a minute long.
+const rateLimitKeepMs = 3600000
 async function sweep(db, storage = undefined) {
-  const result = await drain(db, Date.now())
   let cleanupFailed = 0
+  // Safety first: a failure further down must not hide a trip whose driver went silent.
+  let watched = { silentTrips: 0 }
+  try {
+    watched = await watchTrips(db, transact)
+  } catch (error) {
+    cleanupFailed++
+    console.error(JSON.stringify({ event: 'watch.failed', code: error?.code || error?.name }))
+  }
+  const result = await drain(db, Date.now())
   if (db.clearExpiredCodes) await db.clearExpiredCodes(Date.now())
+  if (db.clearRateLimits) {
+    try {
+      await db.clearRateLimits(Date.now() - rateLimitKeepMs)
+    } catch (error) {
+      cleanupFailed++
+      console.error(JSON.stringify({ event: 'limits.failed', code: error?.code || error?.name }))
+    }
+  }
   // Never hold up expiry behind a large deletion. Resume at most two batches per user per tick.
   const pending = await db.find('users', { status: 'deleting' }, { fields: ['_id', 'token'], limit: 5 })
   for (const user of pending) {
@@ -127,13 +148,6 @@ async function sweep(db, storage = undefined) {
   }
   if (storage && db.claimUploads)
     cleanupFailed += await removeFiles(db, storage, await db.claimUploads(Date.now()))
-  let watched = { silentTrips: 0 }
-  try {
-    watched = await watchTrips(db, transact)
-  } catch (error) {
-    cleanupFailed++
-    console.error(JSON.stringify({ event: 'watch.failed', code: error?.code || error?.name }))
-  }
   return { ...result, cleanupFailed, ...watched }
 }
 module.exports = { sweep }

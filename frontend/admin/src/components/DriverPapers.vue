@@ -105,7 +105,11 @@ async function faceCheck(passed: boolean) {
   if (!d) return
   const note = passed
     ? ''
-    : await askReason('人脸核验不通过', '未通过原因', { danger: true, confirmText: '记录' })
+    : await askReason('人脸核验不通过', '未通过原因', {
+        input: { label: '未通过原因', maxlength: 60 },
+        danger: true,
+        confirmText: '记录',
+      })
   if (!passed && !note) return
   void commit(async () => {
     await api('faceCheck', { id: d._id, revision: d.revision, passed, note })
@@ -171,7 +175,9 @@ defineExpose({ open })
           <a v-if="detail.photos[kind]" :href="detail.photos[kind]" target="_blank" rel="noopener noreferrer">
             <img :src="detail.photos[kind]" :alt="label" />
           </a>
-          <div v-else class="photo-missing">未上传</div>
+          <div v-else class="photo-missing">
+            {{ kind in detail.photos ? '暂时无法加载，请重新打开' : '未上传' }}
+          </div>
           <figcaption>{{ label }}</figcaption>
         </figure>
       </div>
@@ -199,9 +205,10 @@ defineExpose({ open })
         </ul>
         <div class="photo-grid">
           <figure v-for="(url, kind) in detail.changes.photos" :key="kind">
-            <a :href="url" target="_blank" rel="noopener noreferrer"
+            <a v-if="url" :href="url" target="_blank" rel="noopener noreferrer"
               ><img :src="url" :alt="photoLabels[kind]"
             /></a>
+            <div v-else class="photo-missing">暂时无法加载，请重新打开</div>
             <figcaption>新{{ photoLabels[kind] }}</figcaption>
           </figure>
         </div>

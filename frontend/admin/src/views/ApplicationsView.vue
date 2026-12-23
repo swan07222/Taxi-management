@@ -157,7 +157,7 @@ function reject() {
     </header>
     <form @submit.prevent="reject">
       <p>{{ target?.name }} · {{ target?.plate }}</p>
-      <label>驳回原因（申请人可见）<textarea v-model.trim="reason" required maxlength="100" /></label>
+      <label>驳回原因（申请人可见）<textarea v-model.trim="reason" required maxlength="60" /></label>
       <t-button type="submit" theme="danger" :loading="busy" block>确认驳回</t-button>
     </form>
   </dialog>

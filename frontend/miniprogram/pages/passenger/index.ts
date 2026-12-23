@@ -1,5 +1,5 @@
 import { now, simulator } from '../../services/api'
-import { isDark, pageStyle, syncTheme } from '../../services/display'
+import { isDark, pageStyle, paintChrome, syncTheme } from '../../services/display'
 import { PassengerController } from './controller'
 import { cancelNotice } from './view'
 import { openedRole } from '../../services/session'
@@ -34,7 +34,9 @@ function modeTop() {
 }
 let ride: PassengerController
 let pannedAt = 0,
-  framed = ''
+  framed = '',
+  // The centre offset the booking map really has. A new map element starts at the true centre, 50.
+  mapCenterY = 50
 Page({
   // Strings the first render binds into components, so they never receive null before the first paint.
   data: {
@@ -55,6 +57,7 @@ Page({
     connection: '',
     phase: 'idle',
     mapLat: 0,
+    locationOff: false,
     mapLng: 0,
     pickup: '',
     destination: '',
@@ -71,6 +74,7 @@ Page({
     sheetOpen: false,
     // Pin position as a share of the map height; matches the map's centre offset.
     centerY: 50,
+    mapScale: 16,
     points: [] as { latitude: number; longitude: number }[],
     ratingTags,
     complaintCategories,
@@ -84,6 +88,7 @@ Page({
     complaint: '',
   },
   onLoad() {
+    mapCenterY = 50
     ride = new PassengerController({
       render: (data) => {
         const diff = changes(this.data, data)
@@ -94,17 +99,30 @@ Page({
           diff.noteFocus = false
           framed = ''
         }
-        // Recenter on the booked pickup once the waiting screen has replaced the picker.
-        this.setData(diff, () => this.fitMap(diff.phase === 'calling', 'points' in diff))
+        // The splash and the trip map take the booking map away; the next one starts afresh.
+        if (diff.ready === false || (Array.isArray(diff.points) && diff.points.length)) mapCenterY = 50
+        // Recenter on the booked pickup when the waiting screen replaces the picker, and after it.
+        const focus = diff.phase === 'calling' || diff.phase === 'closed'
+        this.setData(diff, () => this.fitMap(focus, 'points' in diff))
+        if (['ready', 'phase', 'mapLat', 'locationOff'].some((key) => key in diff)) this.paintBar()
       },
       leave: (url) => wx.reLaunch({ url }),
+      center: (p) =>
+        wx.createMapContext('map', this).moveToLocation({ latitude: p.latitude, longitude: p.longitude }),
     })
   },
   onShow() {
     openedRole('passenger')
     syncTheme(this)
     if (readElder() !== this.data.elder) this.setData({ elder: readElder() })
+    this.paintBar()
     void ride.show()
+  },
+  // The map and the yellow 助老模式 header are light even at night; the other screens are not.
+  paintBar() {
+    const { ready, phase, mapLat, elder, locationOff } = this.data
+    const header = elder && phase === 'idle' && !locationOff
+    paintChrome(isDark(), ready && phase !== 'calling' && phase !== 'done' && (!!mapLat || header))
   },
   onHide() {
     if (this.data.undoId) this.setData({ undoId: '' })
@@ -120,28 +138,36 @@ Page({
   },
   // The map always fills the screen. In booking, move the map's centre (and the pin with it)
   // to the middle of the part the panel leaves uncovered. On the trip map, frame the pickup,
-  // the taxi and the passenger inside that same uncovered part.
+  // the taxi and the passenger inside that same uncovered part. While calling, the pickup sits
+  // in the middle of the radar.
   fitMap(focus: boolean, reframe = false) {
     const done = () => focus && this.focusPickup()
-    if (!this.data.ready || this.data.sheetOpen || this.data.phase === 'calling') return done()
+    if (!this.data.ready || this.data.sheetOpen) return done()
+    const calling = this.data.phase === 'calling'
     wx.createSelectorQuery()
       .in(this)
       .select('.stage')
       .boundingClientRect()
-      .select('.sheet')
+      .select(calling ? '.search-radar' : '.sheet')
       .boundingClientRect()
       .exec((res: (WechatMiniprogram.BoundingClientRectCallbackResult | null)[]) => {
         const [stage, sheet] = res
         if (!stage || !sheet || !stage.height) return done()
         const visible = Math.max(0, sheet.top - stage.top)
-        if (this.data.points.length) {
+        if (!calling && this.data.points.length) {
           if (reframe) this.frameTrip(stage.height - visible)
           return done()
         }
-        const share = Math.min(maxCenter, Math.max(minCenter, visible / 2 / stage.height))
+        const share = calling
+          ? Math.min(1 - minCenter, Math.max(minCenter, (visible + sheet.height / 2) / stage.height))
+          : Math.min(maxCenter, Math.max(minCenter, visible / 2 / stage.height))
         const centerY = Math.round(share * 1000) / 10
-        if (Math.abs(centerY - this.data.centerY) < 0.5) return done()
-        const apply = () => this.setData({ centerY }, done)
+        const settled = (y: number) => Math.abs(centerY - y) < 0.5
+        if (settled(this.data.centerY) && settled(mapCenterY)) return done()
+        const apply = () => {
+          mapCenterY = centerY
+          this.setData({ centerY }, done)
+        }
         const map = wx.createMapContext('map', this) as WechatMiniprogram.MapContext & {
           setCenterOffset?: (o: { offset: number[]; success?: () => void; fail?: () => void }) => void
         }
@@ -175,6 +201,10 @@ Page({
       // The choice then lasts until the page closes.
     }
     this.setData({ elder, sheetOpen: false, noteFocus: false }, () => this.fitMap(false, true))
+    this.paintBar()
+  },
+  usePin() {
+    ride.usePin()
   },
   retryLookup() {
     void ride.retryLookup()
@@ -190,17 +220,27 @@ Page({
     void ride.show()
   },
   // Only dragging selects a new pickup. Pinching can shift the map under the fixed pin.
-  region(e: { type: string; causedBy?: string; detail?: { type?: string; causedBy?: string } }) {
+  region(e: {
+    type: string
+    causedBy?: string
+    detail?: { type?: string; causedBy?: string; scale?: number }
+  }) {
     const kind = e.detail?.type || e.type
     const cause = e.detail?.causedBy || e.causedBy
-    if (ride.actions.running || ride.phase !== 'idle') return
     if (cause && !['drag', 'gesture', 'scale'].includes(cause)) return
+    if (ride.actions.running || ride.phase !== 'idle') {
+      // Looking around after a trip leaves the map away from the coordinates bound to it.
+      if (cause) ride.adrift = true
+      return
+    }
     if (kind === 'begin') {
       this.openSheet(false)
       return ride.beginGesture()
     }
     if (kind !== 'end' || (!cause && !ride.resolving)) return
     if (cause === 'scale') {
+      // Keep the bound zoom in step with the map, so choosing a pickup can zoom back in.
+      if (e.detail?.scale) this.setData({ mapScale: e.detail.scale })
       ride.endGesture()
       return this.focusPickup()
     }

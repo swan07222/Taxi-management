@@ -56,6 +56,10 @@ function fixture() {
       lt: (x) => (y) => y < x,
       gte: (x) => (y) => y >= x,
       lte: (x) => (y) => y <= x,
+      before:
+        ({ createdAt, id }) =>
+        (row) =>
+          row.createdAt < createdAt || (row.createdAt === createdAt && row._id < id),
       gt: (x) => (y) => y > x,
       in: (values) => (y) => values.includes(y),
       contains: (text) => (y) => typeof y === 'string' && y.includes(text),
@@ -735,4 +739,124 @@ test('staff of a city or of its key area can both work on a call there', () => {
   for (const scope of [[], ['city'], ['station']]) inScope({ scope }, 'city', 'station')
   assert.throws(() => inScope({ scope: ['other'] }, 'city', 'station'), outside)
   assert.throws(() => inScope({ scope: ['station'] }, 'city'), outside)
+})
+
+test('a role limited to one area moderates only the posts of its own drivers', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  tables.areas = { n: { _id: 'n', name: '北区' }, s: { _id: 's', name: '南区' } }
+  tables.drivers = {
+    dn: { _id: 'dn', name: '北师傅', plate: 'N', areaId: 'n', status: 'active' },
+    ds: { _id: 'ds', name: '南师傅', plate: 'S', areaId: 's', status: 'active' },
+  }
+  const post = (id, extra) => ({ _id: id, content: id, status: 'pending', createdAt: 1, ...extra })
+  tables.feedPosts = {
+    north: post('north', { kind: 'driver', driverId: 'dn' }),
+    south: post('south', { kind: 'driver', driverId: 'ds' }),
+    notice: post('notice', { kind: 'staff', status: 'published' }),
+  }
+  tables.staffRoles.local = { _id: 'local', name: '北区', permissions: ['announcements'], scope: ['n'] }
+  const local = await account(tables, 'l', 'local')
+  const owner = await account(tables, 'o', 'owner')
+  const ask = (auth, action, input = {}) => handleAdmin(db, auth, { action, ...input })
+  const ids = async (auth) => (await ask(auth, 'feedPosts')).items.map((r) => r._id).sort()
+  assert.deepEqual(await ids(local), ['north'])
+  assert.deepEqual(await ids(owner), ['north', 'south'])
+  assert.equal((await ask(local, 'pendingCount', { includeIds: true })).posts, 1)
+  const denied = { status: 403 }
+  await assert.rejects(ask(local, 'saveFeedPost', { content: '全城' }), denied)
+  await assert.rejects(ask(local, 'saveFeedPost', { id: 'south', decision: 'approve' }), denied)
+  await assert.rejects(ask(local, 'saveFeedPost', { id: 'notice', decision: 'remove' }), denied)
+  await ask(local, 'saveFeedPost', { id: 'north', decision: 'approve' })
+  assert.equal(tables.feedPosts.north.status, 'published')
+  await ask(owner, 'saveFeedPost', { id: 'south', decision: 'approve' })
+})
+
+test('a new role cannot replace an existing one', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  const owner = await account(tables, 'o', 'owner')
+  const save = (id, extra = {}) =>
+    handleAdmin(db, owner, {
+      action: 'saveRole',
+      id,
+      name: '夜班',
+      permissions: ['dashboard'],
+      scope: [],
+      ...extra,
+    })
+  await save('night', { create: true })
+  await assert.rejects(save('night', { create: true }), { message: '角色编号已存在' })
+  await assert.rejects(save('support', { create: true }), { message: '角色编号已存在' })
+  await save('night')
+})
+
+test('only an owner or a holder resets the password of an account that may resolve orders', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  tables.staffRoles.lead = { _id: 'lead', name: '组长', permissions: ['dashboard', 'staff'], scope: [] }
+  const lead = await account(tables, 'lead', 'lead')
+  const owner = await account(tables, 'o', 'owner')
+  await account(tables, 'v', 'viewer', { canResolveOrders: true })
+  const reset = (auth) =>
+    handleAdmin(db, auth, { action: 'resetPassword', id: 'v', password: 'abcdefgh123', confirmed: true })
+  await assert.rejects(reset(lead), { status: 403 })
+  await reset(owner)
+  tables.admins.v.canResolveOrders = false
+  await reset(lead)
+})
+
+test('rejected applicants and banned drivers do not keep an area from being removed', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  db.retireAnnouncements = async () => {}
+  tables.announcements = {}
+  tables.drivers = {
+    r: { _id: 'r', status: 'rejected', areaId: 's' },
+    b: { _id: 'b', status: 'banned', areaId: 's' },
+  }
+  const owner = await account(tables, 'o', 'owner')
+  const remove = () => handleAdmin(db, owner, { action: 'removeArea', id: 's', confirmed: true })
+  const move = (dispatchEnabled) =>
+    handleAdmin(db, owner, { action: 'driverRules', id: 'b', dispatchEnabled, areaId: 'n' })
+  await assert.rejects(remove(), { message: /仍有司机/ })
+  await assert.rejects(move(true), { message: /已封禁/ })
+  await move(false)
+  await remove()
+  assert.equal(tables.areas.s, undefined)
+  assert.equal(tables.drivers.r.areaId, '')
+})
+
+test('an expired announcement cannot be published again', async (t) => {
+  useSecret(t)
+  const { db, tables } = fixture()
+  tables.announcements = { a: { _id: 'a', title: '通知', active: false, expiresAt: Date.now() - 1 } }
+  const owner = await account(tables, 'o', 'owner')
+  const toggle = () => handleAdmin(db, owner, { action: 'saveAnnouncement', id: 'a', active: true })
+  await assert.rejects(toggle(), { message: /已过截止时间/ })
+  tables.announcements.a.expiresAt = null
+  await toggle()
+  assert.equal(tables.announcements.a.active, true)
+})
+
+test('audit entries mask phone numbers but keep record ids and page cursors', () => {
+  const { redact } = require('../backend/cloudfunctions/admin/core/operations')
+  const id = '0f8fad5b-d9cb-469f-a165-179630069049'
+  assert.equal(redact(id), id)
+  assert.equal(redact('{"id":"x","createdAt":1766480000123}'), '{"id":"x","createdAt":1766480000123}')
+  for (const text of ['电话13812345678', 'phone:13812345678', '+8613812345678', '13812345678，' + id])
+    assert.ok(!redact(text).includes('13812345678'), text)
+})
+
+test('a call record we fail to store is reported as our failure, not a bad request', async (t) => {
+  const { main } = require('../backend/cloudfunctions/admin/index')
+  const saved = process.env.DATABASE_URL
+  delete process.env.DATABASE_URL
+  t.after(() => saved !== undefined && (process.env.DATABASE_URL = saved))
+  const logged = t.mock.method(console, 'error', () => {})
+  const post = (body) => main({ path: '/api/call-record', httpMethod: 'POST', body })
+  assert.equal((await post('{broken')).statusCode, 400)
+  assert.equal(logged.mock.callCount(), 0)
+  assert.equal((await post('{}')).statusCode, 503)
+  assert.match(logged.mock.calls[0].arguments[0], /callrecord\.failed/)
 })

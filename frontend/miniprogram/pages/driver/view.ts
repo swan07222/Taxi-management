@@ -2,7 +2,7 @@
 import { distance, Place } from '../../shared/domain/dispatch'
 import type { Detail, Offer, Session } from '../../shared/contracts/orders'
 import { cameraBounds } from '../../services/map-view'
-import { meters } from '../passenger/view'
+import { meters, upright } from '../passenger/view'
 import { yuan } from '../../shared/domain/fare'
 import { deadline, openOffers, restMinutes, type Phase } from './rules'
 export function receipt(trip: NonNullable<Detail['trip']>) {
@@ -165,7 +165,7 @@ export function present(input: {
           latitude: at.latitude,
           longitude: at.longitude,
           markers: [
-            { id: 1, ...at, iconPath: '/assets/pickup.png', width: 28, height: 35 },
+            { id: 1, ...at, iconPath: '/assets/pickup.png', width: 28, height: 35, ...upright },
             ...(current && distance(current, at) > 25
               ? [
                   {
@@ -188,7 +188,7 @@ export function present(input: {
     pickupPoint: order?.pickup || null,
     pickupMarkers: order
       ? [
-          { id: 1, ...order.pickup, iconPath: '/assets/pickup.png', width: 28, height: 35 },
+          { id: 1, ...order.pickup, iconPath: '/assets/pickup.png', width: 28, height: 35, ...upright },
           ...(separate
             ? [
                 {
@@ -227,7 +227,16 @@ export function present(input: {
                 anchor: { x: 0.5, y: 0.5 },
               },
               ...(order?.destination
-                ? [{ id: 3, ...order.destination, iconPath: '/assets/pickup.png', width: 28, height: 35 }]
+                ? [
+                    {
+                      id: 3,
+                      ...order.destination,
+                      iconPath: '/assets/pickup.png',
+                      width: 28,
+                      height: 35,
+                      ...upright,
+                    },
+                  ]
                 : []),
             ],
             points: order?.destination ? cameraBounds(order.destination, current) : [],

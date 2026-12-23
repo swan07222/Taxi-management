@@ -22,6 +22,16 @@ module.exports = function lifecycle(run) {
       )
       return result.rowCount
     },
+    // Map lookup counts from windows that ended long ago.
+    async clearRateLimits(cutoff) {
+      const result = await run(
+        `DELETE FROM jdl."rateLimits" WHERE _id IN (
+          SELECT _id FROM jdl."rateLimits" WHERE since <= $1 LIMIT 1000 FOR UPDATE SKIP LOCKED
+        )`,
+        [cutoff],
+      )
+      return result.rowCount
+    },
     // Each batch is a single atomic statement. Skip reservations being changed
     // by another request. Never clear a passenger's replacement reservation.
     async expireBatch(cutoff, limit) {

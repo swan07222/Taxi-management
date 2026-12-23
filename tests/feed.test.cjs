@@ -26,17 +26,23 @@ function fixture() {
   const command = {
     lt: (v) => ({ lt: v }),
     in: (v) => ({ in: v }),
+    before:
+      ({ createdAt, id }) =>
+      (row) =>
+        row.createdAt < createdAt || (row.createdAt === createdAt && row._id < id),
     or: (list) => ({ or: list }),
     and: (list) => ({ and: list }),
   }
   const match = (row, q) =>
-    q.or
-      ? q.or.some((x) => match(row, x))
-      : q.and
-        ? q.and.every((x) => match(row, x))
-        : Object.entries(q).every(([k, v]) =>
-            v?.in ? v.in.includes(row[k]) : v?.lt !== undefined ? row[k] < v.lt : row[k] === v,
-          )
+    typeof q === 'function'
+      ? q(row)
+      : q.or
+        ? q.or.some((x) => match(row, x))
+        : q.and
+          ? q.and.every((x) => match(row, x))
+          : Object.entries(q).every(([k, v]) =>
+              v?.in ? v.in.includes(row[k]) : v?.lt !== undefined ? row[k] < v.lt : row[k] === v,
+            )
   const repo = {
     command,
     read: async (t, id) => (data[t][id] ? { _id: id, ...structuredClone(data[t][id]) } : undefined),
@@ -195,4 +201,69 @@ test('every migration after 008 names the jdl schema for its tables', () => {
     const bare = /(?:CREATE TABLE|ALTER TABLE|REFERENCES) (?:IF NOT EXISTS )?(?!jdl\.)["a-z]/.test(sql)
     assert.ok(!bare || /search_path\s*=\s*jdl/.test(sql), file)
   }
+})
+
+test('the account is locked before its posts are counted, so parallel posts keep the limit', async () => {
+  const { db, data } = fixture()
+  const run = db.runTransaction
+  let inside = false
+  let queue = Promise.resolve()
+  db.runTransaction = (fn) => {
+    const next = queue.then(() =>
+      run(async (repo) => {
+        inside = true
+        try {
+          return await fn(repo)
+        } finally {
+          inside = false
+        }
+      }),
+    )
+    queue = next.catch(() => {})
+    return next
+  }
+  const read = db.read
+  db.read = async (...args) => {
+    assert.ok(inside, 'the account must be read inside the transaction')
+    return read(...args)
+  }
+  const sent = await Promise.allSettled(
+    ['一', '二', '三', '四'].map((c) => postFeed(db, 'u1', { content: c })),
+  )
+  assert.equal(sent.filter((r) => r.status === 'fulfilled').length, 2)
+  assert.equal(Object.values(data.feedPosts).filter((r) => r.status === 'pending').length, 3)
+})
+
+test('an older page that arrives after a refresh does not bring back the old list', async (t) => {
+  const api = require('../.test-build/services/api')
+  let definition
+  global.Page = (def) => (definition = def)
+  global.wx = { getStorageSync: () => '', setStorageSync: () => {}, showToast: () => {} }
+  const file = require.resolve('../.test-build/pages/feed/index')
+  delete require.cache[file]
+  const older = Promise.withResolvers()
+  let first = 'old'
+  t.mock.method(api, 'request', async (action, input) => {
+    if (input.before) return older.promise
+    return { items: [{ id: first, author: '平台', content: first, createdAt: 5 }], more: true }
+  })
+  require(file)
+  const page = {
+    ...definition,
+    data: structuredClone(definition.data),
+    setData(v) {
+      Object.assign(this.data, v)
+    },
+  }
+  await page.load()
+  const more = page.loadMore()
+  first = 'new'
+  await page.load()
+  older.resolve({ items: [{ id: 'older', author: '平台', content: '', createdAt: 1 }], more: false })
+  await more
+  assert.deepEqual(
+    page.data.items.map((r) => r.id),
+    ['new'],
+  )
+  assert.equal(page.data.loadingMore, false)
 })

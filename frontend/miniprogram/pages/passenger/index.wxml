@@ -22,20 +22,20 @@
   <button class="mode-tab {{!elder?'mode-on':''}}" aria-role="tab" aria-selected="{{!elder}}" data-mode="taxi" bindtap="setMode"><app-icon name="taxi" size="17px"/>打车</button>
   <button class="mode-tab {{elder?'mode-on':''}}" aria-role="tab" aria-selected="{{elder}}" data-mode="elder" bindtap="setMode">助老模式</button>
  </view>
- <view wx:if="{{phase==='idle'&&!blocked&&elder}}" class="mode-note" style="top:{{modeTop+48}}px">大字、简单操作</view>
+ <view wx:if="{{phase==='idle'&&!blocked&&elder&&!locationOff&&!unnamed}}" class="mode-note" style="top:{{modeTop+48}}px">大字、简单操作</view>
  <view class="stage phase-{{phase}}">
  <!-- The map fills the screen. The pin sits at the map's centre offset, read by getCenterLocation. -->
  <view class="map-zone">
   <!-- Keep the fitted two-marker camera separate from the pickup picker. The page frames it above the panel. -->
   <map wx:if="{{(mapLat||mapLng)&&points.length}}" id="trip-map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" bindregionchange="tripRegion" aria-label="上车点、司机和我的位置"/>
-  <map wx:elif="{{mapLat||mapLng}}" id="map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="16" markers="{{markers}}" enable-scroll="{{phase!=='calling'&&!busy}}" enable-zoom="{{phase!=='calling'&&!busy}}" bindregionchange="region" aria-label="地图，拖动选择上车点"/>
+  <map wx:elif="{{mapLat||mapLng}}" id="map" class="map" latitude="{{mapLat}}" longitude="{{mapLng}}" scale="{{mapScale}}" markers="{{markers}}" enable-scroll="{{phase!=='calling'&&!busy}}" enable-zoom="{{phase!=='calling'&&!busy}}" bindregionchange="region" aria-label="地图，拖动选择上车点"/>
   <view wx:else class="map center map-empty">
    <view class="gps-symbol center"><app-icon name="gps" size="32px" color="var(--brand)"/></view>
    <view class="muted">{{locationOff?'尚未选择上车点':'正在定位…'}}</view>
   </view>
   <view wx:if="{{phase==='idle'&&!blocked&&(mapLat||mapLng)}}" class="pin" style="top:{{centerY}}%">
    <!-- The pickup stays at the tip, independent of the label height. -->
-   <view class="pin-label">{{unnamed?'请搜索上车地点':'上车地点'}}</view>
+   <view class="pin-label">{{unnamed?'请确认上车地点':'上车地点'}}</view>
    <image class="pin-marker" src="/assets/pickup.png" mode="aspectFit" aria-hidden="true"/>
   </view>
  </view>
@@ -70,7 +70,7 @@
   <view class="search-body center">
    <view class="radar search-radar">
     <view class="ring ring-1"/><view class="ring ring-2"/><view class="ring ring-3"/>
-    <view class="radar-here" aria-hidden="true"><image src="/assets/here.png" mode="aspectFit"/></view>
+    <view class="radar-here" aria-hidden="true"><image src="/assets/pickup.png" mode="aspectFit"/></view>
     <view class="search-chip search-clock row num"><app-icon name="time" size="17px"/>{{title}}　{{remaining}}</view>
     <view class="search-chip search-trip row"><view class="route-stop"/><text class="grow ellipsis">{{pickup}}</text></view>
    </view>
@@ -94,10 +94,11 @@
    <view wx:elif="{{locationOff||unnamed}}" class="notice card enter">
     <view class="t-xl">{{unnamed?'请确认上车地点':'暂时无法定位'}}</view>
     <view class="muted" wx:if="{{unnamed&&lookupFailed}}">网络异常，暂时无法获取这里的地址。</view>
-    <view class="muted" wx:elif="{{unnamed}}">没有找到这里的地址，请搜索附近的地标或路口。</view>
+    <view class="muted" wx:elif="{{unnamed}}">没有找到这里的地址。可以搜索附近的地标，或直接在标记处上车。</view>
     <view class="muted" wx:elif="{{locationDenied}}">请允许微信小程序使用位置信息，或手动选择上车点。</view>
     <view class="muted" wx:else>请检查手机定位服务后重试，或手动选择上车点。</view>
     <button class="btn btn-primary" bindtap="searchPickup">手动选择上车点</button>
+    <button wx:if="{{unnamed&&!lookupFailed}}" class="btn btn-outline" bindtap="usePin">就在标记处上车</button>
     <button wx:if="{{unnamed&&lookupFailed}}" class="btn-text" bindtap="retryLookup">重新获取地址</button>
     <button wx:elif="{{locationDenied}}" class="btn-text" bindtap="settings">打开定位设置</button>
     <button wx:elif="{{locationOff}}" class="btn-text" bindtap="locate">重新定位</button>

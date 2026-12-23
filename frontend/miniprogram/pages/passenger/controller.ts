@@ -2,7 +2,7 @@
 //   idle -> calling -> matched -> arrived -> riding -> done
 //                \-> closed (cancelled or expired) -> idle
 import { deadline, message, now, request, subscribeTrip, toast, watchOrder, codeOf } from '../../services/api'
-import { active, Place } from '../../shared/domain/dispatch'
+import { active, distance, Place } from '../../shared/domain/dispatch'
 import type { Detail, Session, Spot } from '../../shared/contracts/orders'
 import { call, sendSos } from '../../services/device'
 import { choose, locationDenied, position } from '../../services/location'
@@ -19,8 +19,17 @@ type ShareLink =
 export interface View {
   render(data: Record<string, unknown>): void
   leave(url: string): void
+  // Moves a map the passenger has panned: binding unchanged coordinates again does nothing.
+  center?(p: Point): void
 }
 type Point = { latitude: number; longitude: number }
+// Close enough to tell one doorway from the next.
+export const pickupScale = 16
+// The name of a pickup known only by its place on the map.
+const pinName = '地图选点'
+// Different places can share a name, above all two unnamed pins.
+const samePlace = (a: Place | null, b: Place | null) =>
+  !!a && !!b && a.name === b.name && distance(a, b) < 300
 
 export class PassengerController {
   session: Session | null = null
@@ -33,6 +42,13 @@ export class PassengerController {
   private hereAt = 0
   // The last map centre whose address lookup failed on the network, for an explicit retry.
   private lookupCenter: Point | null = null
+  // The settled map centre, and whether the passenger dragged it there.
+  private center: Point | null = null
+  private dragged = false
+  // The page was hidden before the dragged pin got its address.
+  private interrupted = false
+  // Set by the page when a map outside booking was panned.
+  adrift = false
   private searching = false
   private gestureTimer?: number
   private pickupNotice?: { pickup: Place; text: string }
@@ -100,7 +116,15 @@ export class PassengerController {
     if (id === this.trackedId) return
     this.trackedId = id
     this.link = undefined
-    this.view.render({ stars: 0, tagChoices: [], picked: [], comment: '', complaining: false })
+    this.view.render({
+      stars: 0,
+      tagChoices: [],
+      picked: [],
+      comment: '',
+      complaining: false,
+      // 撤销 belongs to the driver of the previous trip.
+      undoId: '',
+    })
   }
   private prepareShare() {
     this.track()
@@ -140,6 +164,8 @@ export class PassengerController {
   // Keep the bound coordinates in sync so reselecting the pre-drag point moves the map back.
   private recenter(p: Point) {
     this.view.render({ mapLat: p.latitude, mapLng: p.longitude })
+    if (this.adrift) this.view.center?.(p)
+    this.adrift = false
   }
   async show() {
     this.hide()
@@ -186,13 +212,23 @@ export class PassengerController {
           this.recenter(order.pickup)
         }
       } else if (!this.order || active(this.order) || s.blocked) this.order = null
+      // The server holds no open call. If an earlier booking did reach it, that call is over, and
+      // sending its key again would return it instead of calling a taxi.
+      if (!s.passengerOrder) this.requestKey = ''
       const selected = takePickup()
       if (selected && !this.order && !s.blocked) this.pickup = selected
       this.network.ready()
       this.view.render({ ready: true, error: '', connection: '' })
       this.paint()
       this.poller.start()
-      if (this.phase === 'idle' && !this.pickup && !s.blocked) await this.locate()
+      // Closing the place picker must not throw away a pin still waiting to be confirmed.
+      const waiting = this.dragged && !!this.center
+      const interrupted = this.interrupted
+      this.interrupted = false
+      // Finish naming the spot the passenger dragged to, instead of replacing it with their own position.
+      if (this.phase === 'idle' && !this.pickup && !s.blocked && interrupted && this.center)
+        await this.moved(this.center)
+      else if (this.phase === 'idle' && !this.pickup && !s.blocked && !waiting) await this.locate()
       else if (this.pickup) this.recenter(this.pickup)
     } catch (e) {
       if (this.epoch.stale(token)) return
@@ -212,6 +248,7 @@ export class PassengerController {
     this.gesturing = false
     clearTimeout(this.gestureTimer)
     if (this.locating) {
+      this.interrupted = this.dragged && !!this.center
       this.pickup = null
       this.locating = false
     }
@@ -298,6 +335,7 @@ export class PassengerController {
     this.view.render({ unnamed: false })
     const selection = ++this.selection
     this.locationFailure = null
+    this.dragged = false
     this.locating = true
     this.paint()
     const token = this.epoch.current
@@ -306,6 +344,7 @@ export class PassengerController {
       if (this.epoch.stale(token) || selection !== this.selection || this.phase !== 'idle') return
       this.here = p
       this.hereAt = Date.now()
+      this.view.render({ mapScale: pickupScale })
       this.recenter(p)
       await this.moved(p)
     } catch {
@@ -329,7 +368,7 @@ export class PassengerController {
   pickRecent(index: number) {
     const place = this.recent[index]
     if (!place || this.phase !== 'idle') return
-    if (place.name === this.pickup?.name) return toast('目的地与上车点相同')
+    if (samePlace(place, this.pickup)) return toast('目的地与上车点相同')
     this.destination = place
     this.requestKey = ''
     this.paint()
@@ -353,13 +392,17 @@ export class PassengerController {
   endGesture(center?: Promise<Point>) {
     clearTimeout(this.gestureTimer)
     this.gesturing = false
-    if (center) return this.moved(center)
+    if (center) {
+      this.dragged = true
+      return this.moved(center)
+    }
     this.paint()
   }
   async moved(center: Point | Promise<Point>) {
     if (this.phase !== 'idle') return
     const selection = ++this.selection
     this.pickup = null
+    this.center = null
     this.locationFailure = null
     this.locating = true
     this.available = null
@@ -367,11 +410,12 @@ export class PassengerController {
     this.paint()
     const p = await deadline(Promise.resolve(center), 4000).catch(() => null)
     if (selection !== this.selection || this.phase !== 'idle') return
+    this.center = p
     // Tell "no address here" apart from a failed request, which deserves a retry.
     let failed = false
     const place: Place | null = p
-      ? await request('reverse', { location: { ...p, name: '地图选点' } }).then(
-          (info) => ({ latitude: p.latitude, longitude: p.longitude, name: info?.address || '地图选点' }),
+      ? await request('reverse', { location: { ...p, name: pinName } }).then(
+          (info) => ({ latitude: p.latitude, longitude: p.longitude, name: info?.address || pinName }),
           () => {
             failed = true
             return null
@@ -379,7 +423,7 @@ export class PassengerController {
         )
       : null
     if (selection !== this.selection || this.phase !== 'idle') return
-    this.pickup = place?.name === '地图选点' ? null : place
+    this.pickup = place?.name === pinName ? null : place
     this.lookupCenter = failed && p ? p : null
     this.spots = []
     this.spotsFor = ''
@@ -387,12 +431,18 @@ export class PassengerController {
     this.view.render({ unnamed: !this.pickup, lookupFailed: failed })
     this.locating = false
     this.requestKey = ''
-    if (this.destination && place && this.destination.name === place.name) {
+    if (samePlace(this.destination, this.pickup)) {
       this.destination = null
       toast('目的地与上车点相同，已清除目的地')
     }
     this.paint()
     this.poller.soon()
+  }
+  // No address is known here, but the passenger confirms the spot under the pin.
+  usePin() {
+    if (this.phase !== 'idle' || this.resolving || this.pickup) return
+    if (!this.center) return toast('无法读取标记位置，请搜索上车地点')
+    this.selectPickup({ latitude: this.center.latitude, longitude: this.center.longitude, name: pinName })
   }
   retryLookup() {
     if (this.lookupCenter) return this.moved(this.lookupCenter)
@@ -403,7 +453,8 @@ export class PassengerController {
     this.searching = true
     let place: Place
     try {
-      place = await choose(kind)
+      const pickup = this.pickup || this.center || this.here
+      place = await choose((kind === 'destination' && this.destination) || pickup)
     } catch (e) {
       if (!String((e as { errMsg?: string }).errMsg).includes('cancel'))
         toast('未能打开地点搜索，请检查定位权限')
@@ -415,7 +466,7 @@ export class PassengerController {
     if (kind === 'pickup') {
       return this.selectPickup(place)
     }
-    if (place.name === this.pickup?.name) {
+    if (samePlace(place, this.pickup)) {
       toast('目的地与上车点相同')
       return
     }
@@ -495,8 +546,8 @@ export class PassengerController {
     this.pickup = place
     this.spots = []
     this.spotsFor = ''
-    this.view.render({ unnamed: false, lookupFailed: false })
-    if (this.destination?.name === place.name) {
+    this.view.render({ unnamed: false, lookupFailed: false, mapScale: pickupScale })
+    if (samePlace(this.destination, place)) {
       this.destination = null
       toast('目的地与上车点相同，已清除目的地')
     }
@@ -579,6 +630,7 @@ export class PassengerController {
     this.view.render({ connection: '', unnamed: false, lookupFailed: false, noted: false })
     this.destination = null
     this.pickup = null
+    this.center = null
     this.available = null
     this.paint()
     void this.locate()

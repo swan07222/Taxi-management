@@ -75,6 +75,13 @@ function connect(
         admit()
         const client = await pool.connect()
         let discard = false
+        // The pool stops listening once a client is checked out. Without a listener, a dropped
+        // connection is an unhandled 'error' event and ends the whole process.
+        const dropped = (err) => {
+          discard = true
+          console.error('PostgreSQL connection error', err.code)
+        }
+        client.on('error', dropped)
         try {
           await client.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
           const tx = repository(client, !readOnly, postgis)
@@ -91,6 +98,8 @@ function connect(
           if (attempt >= 4 || !['40001', '40P01'].includes(err.code)) throw err
         } finally {
           client.release(discard)
+          // A discarded client is still closing and may yet report an error.
+          if (!discard) client.removeListener('error', dropped)
         }
         await pause((10 + Math.random() * 20) * 2 ** attempt)
       }

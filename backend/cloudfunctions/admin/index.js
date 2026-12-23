@@ -13,17 +13,27 @@ let database
 exports.main = async (event) => {
   // Server-to-server callback from the masked-number provider; no browser origin involved.
   if (typeof event?.path === 'string' && event.path.endsWith('/call-record') && event.httpMethod === 'POST') {
+    let input
     try {
       const raw = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body
-      const result = await callRecord((database ||= connect()), event.headers || {}, JSON.parse(raw || '{}'))
+      input = JSON.parse(raw || '{}')
+    } catch {
+      return { isBase64Encoded: false, statusCode: 400, headers: {}, body: '{"message":"invalid"}' }
+    }
+    try {
+      const result = await callRecord((database ||= connect()), event.headers || {}, input)
       return {
         isBase64Encoded: false,
         statusCode: result.status,
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
         body: JSON.stringify(result.body),
       }
-    } catch {
-      return { isBase64Encoded: false, statusCode: 400, headers: {}, body: '{"message":"invalid"}' }
+    } catch (error) {
+      // Our own failure, not a bad request: a provider may send a 5xx again but gives up on a 4xx.
+      console.error(
+        JSON.stringify({ event: 'callrecord.failed', reason: error.code || error.errCode || error.name }),
+      )
+      return { isBase64Encoded: false, statusCode: 503, headers: {}, body: '{"message":"unavailable"}' }
     }
   }
   const origin = process.env.ADMIN_ORIGIN

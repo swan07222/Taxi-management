@@ -207,7 +207,10 @@ onUnmounted(() => document.removeEventListener('click', closeOutside))
             </div>
           </details>
         </template>
-        <button v-else-if="row.status === 'banned'" :disabled="busy" @click="toggle(row)">解除封禁</button>
+        <template v-else-if="row.status === 'banned'">
+          <button :disabled="busy" @click="editRules(row)">派单设置</button>
+          <button :disabled="busy" @click="toggle(row)">解除封禁</button>
+        </template>
         <router-link v-else-if="row.status === 'pending'" to="/applications">去审核</router-link>
       </template>
     </RecordTable>

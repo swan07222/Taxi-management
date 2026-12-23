@@ -28,10 +28,16 @@ export const router = createRouter({
     { path: '/:rest(.*)', redirect: '/dashboard' },
   ],
 })
+// The overview, or the first section the role may open when it does not include the overview.
+function home() {
+  if (can('dashboard')) return '/dashboard'
+  const open = router.getRoutes().find((r) => can(r.path.slice(1)))
+  return open?.path || '/dashboard'
+}
 router.beforeEach((to) => {
   if (!to.meta.public && !loggedIn()) return '/login'
-  if (!to.meta.public && to.path !== '/dashboard' && !can(to.path.slice(1))) return '/dashboard'
-  if (to.path === '/login' && loggedIn()) return '/dashboard'
+  if (!to.meta.public && to.path !== home() && !can(to.path.slice(1))) return home()
+  if (to.path === '/login' && loggedIn()) return home()
 })
 // A confirmation left open by one page must not follow the operator to the next.
 router.afterEach(() => settle(undefined))

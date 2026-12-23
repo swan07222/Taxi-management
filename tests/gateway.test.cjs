@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
+const { connect } = require('node:net')
 const { randomBytes } = require('node:crypto')
 const { WebSocket } = require('../backend/realtime/node_modules/ws')
 const { gateway } = require('../backend/realtime/index.cjs')
@@ -113,3 +114,37 @@ test('shutdown closes an upgrade still waiting for a ticket claim', { timeout: 3
   live.close()
   assert.equal(await result, 'closed')
 })
+
+test(
+  'a refused client that never closes its side cannot hold a socket or block shutdown',
+  {
+    timeout: 5000,
+  },
+  async (t) => {
+    let ready = true
+    const live = gateway(
+      randomBytes(32).toString('hex'),
+      async () => true,
+      () => ready,
+    )
+    t.after(() => live.close())
+    live.server.listen(0, '127.0.0.1')
+    await once(live.server, 'listening')
+    const upgrade =
+      'GET /live HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+      'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
+    const clients = []
+    t.after(() => clients.forEach((c) => c.destroy()))
+    for (const status of [/401/, /503/]) {
+      const client = connect({ port: live.server.address().port, host: '127.0.0.1', allowHalfOpen: true })
+      client.on('error', () => {})
+      clients.push(client)
+      client.write(upgrade)
+      assert.match(String((await once(client, 'data'))[0]), status)
+      ready = false
+    }
+    const closed = once(live.server, 'close')
+    live.close()
+    await closed
+  },
+)
